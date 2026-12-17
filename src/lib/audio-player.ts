@@ -183,7 +183,7 @@ class AudioPlayer {
               state.setCurrentTime(0);
               return;
             }
-            if (state.playMode === "single") this.replay();
+            if (state.playMode === "single" && state.currentSong && !state.blacklist.includes(state.currentSong.id)) this.replay();
             else state.nextSong(true);
           }, 100);
         },

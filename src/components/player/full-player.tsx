@@ -7,6 +7,7 @@ import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 import { cn, coverImage, fallbackCover, getCoverUrl } from "@/lib/utils";
 import { ProgressFill } from "./progress";
+import { SourcePicker } from "./source-picker";
 import { CommentsDialog } from "./comments-dialog";
 import { VisualizerBars } from "./visualizer-bars";
 import { useDominantColor } from "@/hooks/use-dominant-color";
@@ -295,9 +296,10 @@ export function FullPlayer() {
       {/* 歌名 + 歌手（与歌词区拉开距离） */}
       <div className="relative z-10 px-8 mt-4 pb-2 text-center">
         <h2 className="text-2xl font-bold text-white truncate">{currentSong.name}</h2>
-        <p className="text-white/60 text-sm mt-1">
-          {currentSong.artists?.map((a) => a.name).join(" / ")}
-        </p>
+        <div className="flex items-center gap-2 justify-center text-white/75 text-sm mt-1">
+          <SourcePicker full />
+          <span className="truncate">{currentSong.artists?.map((a) => a.name).join(" / ")}</span>
+        </div>
       </div>
 
       {/* 底部控制区（悬停时保持显示） */}

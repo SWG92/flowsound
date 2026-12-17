@@ -49,6 +49,9 @@ async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promis
       const url = `${origin}/fixture-${id}-${searchParams.get("br")}.wav`;
       return route.fulfill({ json: { data: [{ url }] } });
     }
+    if (fn === "search" && searchParams.get("platform") === "kugou") {
+      return route.fulfill({ json: { songs: [{ ...tracks[0], id: 201, platform: "kugou", platformId: "201" }] } });
+    }
     if (fn === "lyric") return route.fulfill({ json: [{ time: 0, text: `歌词 ${id}` }] });
     await route.fulfill({ json: { songs: [] } });
   });
@@ -125,4 +128,59 @@ test("取消正在取址的点播后，延迟回包不会自行起播", async ({
   await (await completed).finished();
   await expect(player.getByText("还没有播放歌曲")).toBeVisible();
   await expect(button("暂停")).toHaveCount(0);
+});
+
+test("暂停时手动换源，失败保留进度，切换成功可续播并同步歌词", async ({ page }) => {
+  const { button, player, position } = await openPlayer(page);
+  await expect.poll(position).toBeGreaterThan(0.5);
+  await button("暂停").click();
+  const start = await position();
+  const dialog = page.getByRole("dialog", { name: "切换音源" });
+  await button("切换音源，网易云").click();
+  await dialog.getByRole("button", { name: "QQ音乐" }).click();
+  await expect(page.getByText(/已保留原音源/)).toBeVisible();
+  await button("切换音源，网易云").click();
+  await dialog.getByRole("button", { name: "酷狗" }).click();
+  await expect(button("切换音源，酷狗")).toBeVisible();
+  await expect(button("播放")).toBeVisible();
+  await expect.poll(position).toBeCloseTo(start, 0);
+  await expect(player.getByText("声轨 101")).toBeVisible();
+  await button("播放").click();
+  await expect.poll(position).toBeGreaterThan(start + 0.6);
+  await button("展开播放器").click();
+  await expect(page.getByText("歌词 201", { exact: true })).toBeVisible();
+});
+
+test("手机队列筛选、定位、移除及二次确认清空", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const { player } = await openPlayer(page);
+  await player.getByTitle("播放队列").click();
+  const queue = page.getByRole("region", { name: "播放队列" });
+  const search = queue.getByRole("searchbox");
+  await search.fill("102");
+  await expect(queue.getByText("匹配 1 首")).toBeVisible();
+  await queue.getByRole("button", { name: "下一首播放 声轨 102" }).click();
+  await queue.getByRole("button", { name: "定位当前歌曲" }).click();
+  await expect(search).toHaveValue("");
+  await expect(queue.locator("[aria-current=true]")).toContainText("声轨 101");
+  await queue.getByTitle(/清空队列/).click();
+  await queue.getByRole("button", { name: "取消" }).click();
+  await search.fill("102");
+  await queue.getByRole("button", { name: "从队列移除 声轨 102" }).click();
+  await expect(queue.getByText("队列中没有匹配的歌曲")).toBeVisible();
+  await queue.getByTitle(/清空队列/).click();
+  await queue.getByRole("button", { name: "确认清空" }).click();
+  await expect(queue.getByText(/当前第 1 首 · 共 1 首/)).toBeVisible();
+});
+
+test("目标音频链接失效时换源不会打断原曲", async ({ page }) => {
+  const { button, position } = await openPlayer(page);
+  await expect.poll(position).toBeGreaterThan(0.5);
+  await page.route("**/fixture-201-*.wav", (route) => route.fulfill({ status: 403 }));
+  await button("切换音源，网易云").click();
+  await page.getByRole("dialog", { name: "切换音源" }).getByRole("button", { name: "酷狗" }).click();
+  await expect(page.getByText(/已保留原音源/)).toBeVisible();
+  await expect(button("切换音源，网易云")).toBeVisible();
+  const time = await position();
+  await expect.poll(position).toBeGreaterThan(time + 0.5);
 });

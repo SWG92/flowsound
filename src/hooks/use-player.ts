@@ -33,7 +33,7 @@ export function useAudioPlayer() {
     const state = usePlayerStore.getState();
     if (handledNonce.current !== replayNonce) {
       handledNonce.current = replayNonce;
-      if (isPlaying && audioPlayer.canReplay(url)) {
+      if (isPlaying && !state.currentTime && audioPlayer.canReplay(url)) {
         audioPlayer.replay();
       } else {
         void audioPlayer.play(url, state.volume, state.speed, { startAt: state.currentTime });

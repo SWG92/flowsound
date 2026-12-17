@@ -270,3 +270,59 @@ test("收藏保留另一窗口刚写入的歌曲，拒绝写入时不会误亮�
   assert.deepEqual(state().favorites, [2, 1]);
   saved.delete(key);
 });
+
+test("切换音源保留暂停进度、歌曲身份、队列与计数，排除时长不匹配版本", async (t) => {
+  globalThis.Audio = class {
+    duration = 200;
+    set src(_value) { queueMicrotask(() => this.onloadedmetadata?.()); }
+    removeAttribute() {}
+    load() {}
+  };
+  t.after(() => { delete globalThis.Audio; });
+  const queue = [song(1), song(2)];
+  await state().playSong(queue[0], queue, queue);
+  state().setPlaying(false);
+  state().setCurrentTime(17);
+  const counts = state().playCounts;
+  respond = (p) => p.fn === "search" ? { songs: [
+    { ...song(1), id: 5, duration: 90000 }, { ...song(1), id: 6, platformId: "newMid" }
+  ] } : success(p);
+  await state().switchSource("qq");
+  await setImmediate();
+  assert.equal(state().currentSong.id, 1);
+  assert.equal(state().audioSource.platformId, "newMid");
+  assert.equal(state().currentTime, 17);
+  assert.equal(state().isPlaying, false);
+  assert.equal(state().queue, queue);
+  assert.equal(state().playCounts, counts);
+  assert.equal(state().lyrics[0].text, "newMid");
+});
+
+test("换源无匹配或取消时保留原音轨，切歌后旧的换源结果失效", async () => {
+  await state().playSong(song(1), [song(1)]);
+  const original = state().currentSong;
+  await state().switchSource("qq");
+  assert.equal(state().currentSong, original);
+  const pending = Promise.withResolvers();
+  respond = (p) => p.fn === "search" ? pending.promise : success(p);
+  const switchA = state().switchSource("kugou");
+  await state().switchSource(null);
+  assert.equal(state().switchingSource, null);
+  const switchB = state().switchSource("kugou");
+  await state().playSong(song(2), [song(2)]);
+  pending.resolve({ songs: [{ ...song(1), id: 6 }] });
+  await Promise.all([switchA, switchB]);
+  assert.equal(state().currentSong.id, 2);
+  assert.equal(state().audioSource.id, 2);
+});
+
+test("清空队列后结束播放不会继续原歌单", async () => {
+  const queue = [song(1), song(2)];
+  await state().playSong(queue[0], queue, queue);
+  state().clearQueue();
+  state().nextSong(true);
+  await setImmediate();
+  assert.equal(state().currentSong.id, 1);
+  assert.equal(state().isPlaying, false);
+  assert.deepEqual(state().sourceList, []);
+});

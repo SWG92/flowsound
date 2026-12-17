@@ -7,11 +7,15 @@ import { STORAGE_KEYS, MAX_HISTORY, THEME_COOKIE, AUDIO_QUALITY } from "./consta
 import { useToastStore } from "./toast-store";
 import type { AudioQuality } from "./constants";
 import { logError } from "./logger";
+import { PLATFORMS } from "./platforms/types";
 import { readBlacklist } from "./song-list";
 
 interface PlayerState {
   // 当前播放
   currentSong: Song | null;
+  audioSource: Song | null;
+  switchingSource: MusicPlatform | null;
+  switchSource: (platform: MusicPlatform | null) => Promise<void>;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -157,6 +161,33 @@ const initialFavorites = initialFavoriteSongs.map((s) => s.id);
 
 // 防止并发播放的 generation counter
 let playGeneration = 0;
+let sourceProbe: AbortController | undefined;
+
+// 仅在用户手动换源时预检。拿到地址不代表浏览器能解码，预检期间不卸载原音轨。
+function checkSource(url: string, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    const finish = (ok: boolean) => {
+      audio.onloadedmetadata = audio.onerror = null;
+      signal.removeEventListener("abort", cancel);
+      clearTimeout(timer);
+      audio.removeAttribute("src");
+      audio.load();
+      resolve(ok);
+    };
+    const cancel = () => finish(false);
+    const timer = setTimeout(cancel, 8000);
+    signal.addEventListener("abort", cancel, { once: true });
+    audio.preload = "metadata";
+    audio.onerror = cancel;
+    audio.onloadedmetadata = () => {
+      const position = usePlayerStore.getState().currentTime;
+      finish(!Number.isFinite(audio.duration) || audio.duration > position);
+    };
+    audio.src = url;
+  });
+}
 
 function songKey(song: Song) {
   return `${song.platform || "netease"}:${song.platformId || song.id}`;
@@ -175,25 +206,31 @@ function sameRecording(a: Song, b: Song) {
 
 const platforms: MusicPlatform[] = ["netease", "qq", "kugou"];
 
-async function resolveAudio(song: Song, gen: number, freshUrl = false) {
+async function resolveAudio(song: Song, gen: number, freshUrl = false, target?: MusicPlatform, signal?: AbortSignal) {
   const platform = song.platform || "netease";
+  const stale = () => gen !== playGeneration || signal?.aborted;
   let receivedResponse = false;
-  try {
-    const url = await getSongUrl(song.id, undefined, platform, song.platformId, freshUrl);
-    receivedResponse = true;
-    if (url) return { url, match: song };
-  } catch (error) { logError("源平台 URL 取址失败", { platform, error }); }
+  if (!target || target === platform) {
+    try {
+      const url = await getSongUrl(song.id, undefined, platform, song.platformId, freshUrl);
+      receivedResponse = true;
+      if (url) return { url, match: song };
+    } catch (error) { logError("源平台 URL 取址失败", { platform, error }); }
+  }
 
   for (const other of platforms) {
-    if (gen !== playGeneration) return;
-    if (other === platform) continue;
+    if (stale()) return;
+    if (other === platform || (target && target !== other)) continue;
     try {
-      // QQ 的多关键词搜索容易返回空结果，按歌名搜后在本地校验歌手。
-      const query = other === "qq" ? song.name : `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
-      const { songs } = await searchSongs(query, 1, 10, other);
+      // QQ 和酷狗的多关键词搜索容易返回空结果，按歌名搜后在本地校验歌手。
+      const query = other !== "netease" ? song.name : `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
+      const { songs } = await searchSongs(query, 1, 10, other, signal);
       receivedResponse = true;
-      if (gen !== playGeneration) return;
-      const match = songs.find((candidate) => candidate.fee !== 1 && sameRecording(song, candidate));
+      if (stale()) return;
+      const blocked = usePlayerStore.getState().blacklist;
+      const match = songs.find((candidate) => candidate.fee !== 1 && !blocked.includes(candidate.id)
+        && sameRecording(song, candidate)
+        && (!song.duration || !candidate.duration || Math.abs(song.duration - candidate.duration) <= 12000));
       if (!match) continue;
       const url = await getSongUrl(match.id, undefined, other, match.platformId, freshUrl);
       if (url) return { url, match: { ...match, platform: other } };
@@ -359,6 +396,38 @@ const playbackSnapshot = loadPlaybackSnapshot();
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: playbackSnapshot?.currentSong ?? null,
+  audioSource: null,
+  switchingSource: null,
+  // 原曲负责收藏和队列位置，实际音源负责音质和歌词。查找期间原音轨继续播放。
+  switchSource: async (target) => {
+    sourceProbe?.abort();
+    const { currentSong, isLoading } = get();
+    if (!target || !currentSong || isLoading) {
+      set({ switchingSource: null });
+      return;
+    }
+    const gen = playGeneration;
+    sourceProbe = new AbortController();
+    const { signal } = sourceProbe;
+    set({ switchingSource: target });
+    const result = await resolveAudio(currentSong, gen, true, target, signal);
+    const ready = result && await checkSource(result.url, signal).catch(() => false);
+    if (signal.aborted || gen !== playGeneration || get().currentSong !== currentSong) return;
+    sourceProbe = undefined;
+    if (!result || !ready) {
+      set({ switchingSource: null });
+      useToastStore.getState().showToast(PLATFORMS[target].name + " 暂无匹配的可用音源，已保留原音源", "warning");
+      return;
+    }
+    const updated = { ...currentSong, url: result.url };
+    set({
+      currentSong: updated, audioSource: result.match, switchingSource: null,
+      lyrics: [], currentLyricIndex: -1, trialClip: false,
+      replayNonce: get().replayNonce + 1,
+    });
+    void loadLyrics(updated, result.match);
+    useToastStore.getState().showToast("已切换到" + PLATFORMS[target].name, "success");
+  },
   // 启动一律暂停态：恢复界面现场但不自动出声
   isPlaying: false,
   currentTime: playbackSnapshot?.currentTime ?? 0,
@@ -390,8 +459,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // opts.freshUrl：跳过 URL 内存缓存重新取址（播放失败后的自动恢复用——
   // 缓存里的地址可能已过期，重新拿一份新的）
   playSong: async (song, queue, sourceList, opts) => {
+    sourceProbe?.abort();
     const gen = ++playGeneration;
-    set({ isLoading: true });
+    set({ isLoading: true, switchingSource: null });
 
     const previousQueue = get().queue;
     const requestedSong = song;
@@ -443,7 +513,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // 本曲音质档对齐：当前档不可用时（如偏好停在已不可用的档），会话内对齐到
     // 该曲最高可用档。匿名场景 qualities 不含无损（服务端已按实测规则产出），
     // 偏好停无损时在此回落并同步持久化修正——避免每次启动多一次无谓的降级请求
-    const available = song.qualities;
+    const available = resolved.match.qualities;
     if (available && available.length > 0 && !available.includes(get().audioQuality)) {
       const best = (["high", "standard", "smooth"] as const).find(
         (q) => available.includes(q)
@@ -473,6 +543,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const songWithUrl = { ...song, url: resolved.url };
     set({
       currentSong: songWithUrl,
+      audioSource: resolved.match,
       isPlaying: true,
       currentTime: startAt,
       duration: Number.isFinite(song.duration) ? Math.max(0, song.duration / 1000) : 0,
@@ -487,6 +558,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       replayNonce: get().replayNonce + 1,
     });
     void loadLyrics(songWithUrl, resolved.match);
+    if (!sameSong(song, requestedSong)) {
+      useToastStore.getState().showToast("已跳过不可用歌曲，正在播放「" + song.name + "」", "info");
+    } else if (!sameSong(song, resolved.match)) {
+      useToastStore.getState().showToast("已自动换源至" + PLATFORMS[resolved.match.platform || "netease"].name, "info");
+    }
 
     // 预加载下一首
     const nextIdx = index + 1;
@@ -575,7 +651,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // 清空队列（保留正在播放的歌曲，保证 next/prev 不悬空）
   clearQueue: () => {
     const { currentSong } = get();
-    set({ queue: currentSong ? [currentSong] : [], queueIndex: currentSong ? 0 : -1 });
+    if (get().isLoading) playGeneration++;
+    shuffleKeys = [];
+    set({ queue: currentSong ? [currentSong] : [], queueIndex: currentSong ? 0 : -1,
+      sourceList: [], sourceIndex: -1, isLoading: false });
   },
 
   // 下一首播放：把歌曲插到当前播放歌曲之后（若已在队列其他位置则先移除，避免重复）

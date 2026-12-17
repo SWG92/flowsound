@@ -34,6 +34,7 @@ import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
 import { LyricsDisplay } from "./lyrics";
 import { EQPanel } from "./equalizer-panel";
 import { CommentsDialog } from "./comments-dialog";
+import { SourcePicker } from "./source-picker";
 import { FullPlayer } from "./full-player";
 import { ProgressBar } from "./progress";
 import { PLAYER_DIALOG_SIZE } from "./dialog-sizes";
@@ -128,6 +129,7 @@ export function PlayerBar() {
 
   // 字段级订阅：收藏/主题/队列数据等无关切片变化不再引发播放栏重渲染
   const currentSong = usePlayerStore((s) => s.currentSong);
+  const audioSource = usePlayerStore((s) => s.audioSource) ?? currentSong;
   // 专辑主色（共享取色缓存）：封面播放光环用它，与全屏页同一色彩体系
   const accent = useDominantColor(currentSong ? getCoverUrl(currentSong) : null);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -181,11 +183,12 @@ export function PlayerBar() {
     }
     const active = () => request === qualityRequest.current && usePlayerStore.getState().currentSong === song;
     try {
+      const source = usePlayerStore.getState().audioSource ?? song;
       const url = await getSongUrl(
-        song.id,
+        source.id,
         quality,
-        (song.platform || "netease") as MusicPlatform,
-        song.platformId
+        (source.platform || "netease") as MusicPlatform,
+        source.platformId
       );
       if (!active()) return;
       if (url) {
@@ -379,9 +382,10 @@ export function PlayerBar() {
             >
               {currentSong?.name || "加载中..."}
             </p>
-            <p className="text-xs text-muted-foreground truncate">
-              {currentSong?.artists?.map((a) => a.name).join(" / ") || ""}
-            </p>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <SourcePicker />
+              <span className="truncate">{currentSong?.artists?.map((a) => a.name).join(" / ")}</span>
+            </div>
           </div>
 
           <Button variant="ghost" size="icon" className="shrink-0 cursor-pointer h-8 w-8 hidden sm:inline-flex" aria-label={isCurrentFavorite ? "取消收藏当前歌曲" : "收藏当前歌曲"} onClick={() => currentSong && toggleFavorite(currentSong)}>
@@ -421,10 +425,11 @@ export function PlayerBar() {
                 "cursor-pointer h-8 px-1.5 md:px-2 text-[11px] md:text-xs font-medium tabular-nums",
                 audioQuality !== "high" && "text-primary"
               )}
+              disabled={!!audioSource?.platform && audioSource.platform !== "netease"}
               onClick={() => { setShowQuality(!showQuality); setShowSpeed(false); setShowSleep(false); }}
-              title={`音质：${AUDIO_QUALITY[audioQuality].label}${currentSong ? "（切换后当前歌曲按新音质重新加载）" : ""}`}
+              title={audioSource?.platform && audioSource.platform !== "netease" ? "此音源由平台自动选择音质" : `音质：${AUDIO_QUALITY[audioQuality].label}${currentSong ? "（切换后当前歌曲按新音质重新加载）" : ""}`}
             >
-              {trialClip ? "试听" : QUALITY_SHORT_LABELS[audioQuality]}
+              {trialClip ? "试听" : audioSource?.platform && audioSource.platform !== "netease" ? "自动" : QUALITY_SHORT_LABELS[audioQuality]}
             </Button>
             {showQuality && (
               <div className="absolute bottom-full right-0 mb-2 glass rounded-lg p-1 min-w-[132px] shadow-lg z-[60]">
@@ -434,7 +439,7 @@ export function PlayerBar() {
                 {QUALITY_OPTIONS.filter(
                   (opt) =>
                     opt.value !== "lossless" &&
-                    (!currentSong?.qualities || currentSong.qualities.includes(opt.value))
+                    (!audioSource?.qualities || audioSource.qualities.includes(opt.value))
                 ).map((opt) => (
                   <button
                     key={opt.value}
@@ -449,7 +454,7 @@ export function PlayerBar() {
                   </button>
                 ))}
                 {/* 低音质资源歌曲（如综艺现场版/抖音版）说明，避免"为什么只有两项"的困惑 */}
-                {currentSong?.qualities && !currentSong.qualities.includes("high") && (
+                {audioSource?.qualities && !audioSource.qualities.includes("high") && (
                   <p className="px-3 pt-1.5 pb-0.5 text-[10px] text-muted-foreground border-t border-border/40 mt-1">
                     本曲上游仅提供低音质资源
                   </p>
