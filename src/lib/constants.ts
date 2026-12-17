@@ -1,13 +1,11 @@
 // API 基础 URL
 export const NETEASE_BASE = "https://music.163.com";
 
-// API 端点（album/artist 路由用的是 v1 直连路径、匿名登录 URL 在 netease 适配器内，
-// 故不在此定义）
+// 网易云公开接口
 export const NETEASE_API = {
-  search: `${NETEASE_BASE}/api/search/get/web`,
+  search: `${NETEASE_BASE}/api/cloudsearch/pc`,
   songUrl: `${NETEASE_BASE}/api/song/enhance/player/url`,
   lyric: `${NETEASE_BASE}/api/song/lyric`,
-  playlistDetail: `${NETEASE_BASE}/api/playlist/detail`,
   comments: (id: string) =>
     `${NETEASE_BASE}/api/v1/resource/comments/R_SO_4_${id}`,
 } as const;
@@ -62,7 +60,8 @@ export const PERFORMANCE_KEY = "flowsound_performance";
 export const THEME_COOKIE = "flowsound_theme";
 
 // localStorage 键前缀
-export const STORAGE_KEYS = {  favorites: "flowsound_favorite_songs",
+export const STORAGE_KEYS = {
+  favorites: "flowsound_favorite_songs",
   history: "flowsound_history",
   volume: "flowsound_volume",
   playMode: "flowsound_play_mode",

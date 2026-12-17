@@ -14,7 +14,10 @@ function loadHistory(): string[] {
   if (typeof window === "undefined") return [];
   try {
     const stored = localStorage.getItem(STORAGE_KEYS.searchHistory);
-    return stored ? JSON.parse(stored) : [];
+    const values: unknown = stored ? JSON.parse(stored) : [];
+    return Array.isArray(values)
+      ? [...new Set(values.filter((s): s is string => typeof s === "string" && !!s.trim()))].slice(0, MAX_SEARCH_HISTORY)
+      : [];
   } catch {
     return [];
   }

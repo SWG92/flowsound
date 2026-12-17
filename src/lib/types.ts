@@ -45,6 +45,9 @@ export interface SearchResult {
   songs: Song[];
   total: number;
   hasMore: boolean;
+  failedPlatforms?: MusicPlatform[];
+  limited?: boolean; // QQ 主搜索不可用，仅返回联想匹配的歌曲
+  exhaustedPlatforms?: MusicPlatform[];
 }
 
 // 排行榜

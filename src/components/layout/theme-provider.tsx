@@ -31,10 +31,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // - 无 Cookie：老用户读 localStorage，首次访问跟随系统偏好；两种都补写 Cookie，
   //   使后续访问由服务端直出正确主题（无需脚本、无闪烁）
   useEffect(() => {
-    const hasCookie = document.cookie.includes("flowsound_theme=");
-    if (hasCookie) return;
-
-    const stored = localStorage.getItem("flowsound_theme");
+    let stored: string | null = null;
+    try {
+      if (document.cookie.includes("flowsound_theme=")) return;
+      stored = localStorage.getItem("flowsound_theme");
+    } catch { /* 禁用存储时跟随系统 */ }
     let value: "light" | "dark" | null = null;
     if (stored) {
       try {

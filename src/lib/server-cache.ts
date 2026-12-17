@@ -1,37 +1,44 @@
-// 服务端内存缓存：对上游音乐平台（网易云/QQ/酷狗）的响应按 TTL 缓存。
-// 上游有限流（网易云限流时抽样约半数取址返回空），命中缓存可绕过；
-// 多客户端/多页面重复请求同一资源时也只回源一次。
-// 单实例内存缓存：next start 单进程下全局共享；serverless 部署时每个实例各自生效。
-type Entry = { data: unknown; expiresAt: number };
-
+// 单服务实例内的 TTL + LRU 缓存。并发首访同一资源时共享一次上游请求。
 const MAX_ENTRIES = 300;
-const store = new Map<string, Entry>();
+const store = new Map<string, { data: unknown; expiresAt: number }>();
+const pending = new Map<string, Promise<unknown>>();
 
-export function getServerCache<T>(key: string): T | null {
-  const entry = store.get(key);
-  if (!entry) return null;
-  if (Date.now() >= entry.expiresAt) {
-    store.delete(key);
-    return null;
-  }
-  return entry.data as T;
-}
-
-export function setServerCache(key: string, data: unknown, ttlMs: number) {
-  if (store.size >= MAX_ENTRIES) {
-    // 淘汰最早插入的条目（Map 迭代按插入序），防止长驻进程内存无限增长
-    const oldest = store.keys().next().value;
-    if (oldest !== undefined) store.delete(oldest);
-  }
-  store.set(key, { data, expiresAt: Date.now() + ttlMs });
-}
-
-/** 由请求参数构造缓存键（键排序保证参数顺序不影响命中）。
- * netease 是缺省平台：带不带 platform=netease 的同一请求解析结果相同，键也须相同 */
 export function serverCacheKey(fn: string, params: Record<string, string>): string {
-  const parts = Object.keys(params)
-    .sort()
-    .map((k) => `${k}=${params[k]}`)
-    .filter((p) => p !== "_platform=netease");
-  return `${fn}?${parts.join("&")}`;
+  // 对键、值分别编码，搜索词里的 & 和 = 不能改变其他参数的含义。
+  const query = new URLSearchParams(params);
+  query.sort();
+  return `${fn}?${query}`;
+}
+
+export async function cachedRequest<T>(
+  key: string,
+  ttlMs: number,
+  load: () => Promise<T>,
+  { fresh = false, cacheable = () => true }: { fresh?: boolean; cacheable?: (value: T) => boolean } = {}
+): Promise<T> {
+  const entry = store.get(key);
+  if (entry) {
+    store.delete(key);
+    if (!fresh && entry.expiresAt > Date.now()) {
+      store.set(key, entry);
+      return entry.data as T;
+    }
+  }
+
+  const active = pending.get(key);
+  if (active) return active as Promise<T>;
+
+  // 先登记再执行，连同步抛错的 load 也会走 finally 清理。
+  const request = Promise.resolve().then(load).then((data) => {
+    if (cacheable(data)) {
+      if (store.size >= MAX_ENTRIES) {
+        const oldest = store.keys().next().value;
+        if (oldest !== undefined) store.delete(oldest);
+      }
+      store.set(key, { data, expiresAt: Date.now() + ttlMs });
+    }
+    return data;
+  }).finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
 }

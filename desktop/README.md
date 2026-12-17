@@ -10,7 +10,7 @@ desktop/               electron-builder 的 app 目录（独立 package.json）
   preload.cjs          渲染层桥（媒体键命令、更新检查）
   build/icon.png       应用图标（由 electron/make-icon.mjs 生成）
 electron-builder.yml   打包配置（NSIS 安装包 + GitHub Releases 更新源）
-release/               打包输出（已 gitignore）
+%TEMP%/flowsound-dist/   Windows 打包输出
 ```
 
 - 内嵌服务器：Next.js `output: "standalone"`（.next/standalone），打包时经
@@ -25,9 +25,18 @@ release/               打包输出（已 gitignore）
 ```bash
 npm run electron:setup   # 安装 desktop/ 依赖（electron-updater）
 npm run build            # Next.js 构建（standalone 输出）
-npm run electron:build   # 上面 + 打 Windows 安装包（release/FlowSound Setup x.y.z.exe）
-npm run electron:dev     # 开发模式跑壳（需先 npm run build 或 npm start）
+npm run electron:build   # 上面 + 打 Windows 安装包（%TEMP%/flowsound-dist 下的安装程序）
+npm run electron:dev     # 开发壳优先运行上一次构建的 standalone 服务
+npm run test:desktop     # 隔离用户目录，验证主窗口、版本和桌面设置后关闭
 node electron/make-icon.mjs  # 重新生成图标
+```
+
+打包后可用 PowerShell 临时指定解包版可执行文件，复用同一套窗口和版本检查。请仅使用自己的可信构建产物。
+
+```powershell
+$env:FLOWSOUND_TEST_EXE = Join-Path $env:TEMP "flowsound-dist/win-unpacked/FlowSound.exe"
+npm run test:desktop
+Remove-Item Env:FLOWSOUND_TEST_EXE
 ```
 
 ## 发新版（软件内自动更新）
@@ -40,6 +49,4 @@ node electron/make-icon.mjs  # 重新生成图标
    ```
 4. 已安装的用户：启动 15 秒后自动检查 → 后台下载 → 弹窗重启即完成更新
 
-注意：未做代码签名，Windows「智能应用控制」（Smart App Control）开着的机器
-会拦截未签名新程序——需在 设置 → Windows 安全中心 → 应用和浏览器控制 中关闭
-（关闭后无法重新开启，装各种独立软件的机器一般都关）。
+发布前请配置代码签名，在干净的 Windows 环境中验证安装、升级和卸载。若系统拦截未签名程序，请保留系统防护并检查构建来源和签名。

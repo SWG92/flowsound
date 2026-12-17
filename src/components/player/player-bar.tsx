@@ -30,7 +30,7 @@ import { useToast } from "@/components/ui/toast";
 import { useAudioPlayer } from "@/hooks/use-player";
 import { audioPlayer } from "@/lib/audio-player";
 import type { PlayMode, MusicPlatform } from "@/lib/types";
-import { cn, getCoverUrl } from "@/lib/utils";
+import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
 import { LyricsDisplay } from "./lyrics";
 import { EQPanel } from "./equalizer-panel";
 import { CommentsDialog } from "./comments-dialog";
@@ -92,7 +92,9 @@ export function PlayerBar() {
   const [showLyrics, setShowLyrics] = useState(false);
   const [showSpeed, setShowSpeed] = useState(false);
   const [showQuality, setShowQuality] = useState(false);
-  const [sleepMinutes, setSleepMinutes] = useState(0);
+  const [timerMinutes, setSleepMinutes] = useState(0);
+  const sleepAtEnd = usePlayerStore((s) => s.sleepAtEndOfTrack);
+  const sleepMinutes = sleepAtEnd ? -1 : timerMinutes;
   // 睡眠定时剩余毫秒（角标实时倒计时；用绝对结束时间戳计算，后台节流也准确）
   const [sleepRemain, setSleepRemain] = useState(0);
   const sleepEndAtRef = useRef<number | null>(null);
@@ -117,6 +119,7 @@ export function PlayerBar() {
   const speedRef = useRef<HTMLDivElement>(null);
   const sleepRef = useRef<HTMLDivElement>(null);
   const qualityRef = useRef<HTMLDivElement>(null);
+  const qualityRequest = useRef(0);
 
   // 启用系统媒体控制（锁屏/通知中心）
   useMediaSession();
@@ -164,20 +167,19 @@ export function PlayerBar() {
     setShowSpeed(false);
   };
 
-  // 音质切换：写入设置后，若正在播放则按新音质重新加载当前歌曲（保留播放进度），
-  // 否则用户会以为"切了没反应"（音质只影响新加载的地址）
+  // 切歌或再次切音质后，旧请求不再覆盖新曲和偏好。
   const handleQualityChange = async (quality: AudioQuality) => {
-    setAudioQuality(quality);
+    const request = ++qualityRequest.current;
     setShowQuality(false);
     const label = AUDIO_QUALITY[quality].label;
 
     const song = usePlayerStore.getState().currentSong;
-    if (!song) {
+    if (!song || !audioPlayer.hasSource()) {
+      setAudioQuality(quality);
       showToast(`已切换至${label}`);
       return;
     }
-    const position = audioPlayer.getCurrentTime();
-    const wasPlaying = usePlayerStore.getState().isPlaying;
+    const active = () => request === qualityRequest.current && usePlayerStore.getState().currentSong === song;
     try {
       const url = await getSongUrl(
         song.id,
@@ -185,15 +187,16 @@ export function PlayerBar() {
         (song.platform || "netease") as MusicPlatform,
         song.platformId
       );
+      if (!active()) return;
       if (url) {
-        // 暂停状态下切音质：加载后保持暂停，不突然开始播放
-        audioPlayer.reloadAtPosition(url, position, !wasPlaying);
-        showToast(wasPlaying ? `已切换至${label}，正在重新加载` : `已切换至${label}`);
+        setAudioQuality(quality);
+        audioPlayer.reloadAtPosition(url);
+        showToast(`已切换至${label}`);
       } else {
         showToast(`${label}暂不可用，已保留原音质`, "warning");
       }
     } catch {
-      showToast("切换音质失败，请稍后重试", "error");
+      if (active()) showToast("切换音质失败，请稍后重试", "error");
     }
   };
 
@@ -212,7 +215,7 @@ export function PlayerBar() {
     // 分钟式定时与"播完当前歌"互斥：设其一即清另一
     usePlayerStore.getState().setSleepAtEndOfTrack(minutes === -1);
 
-    setSleepMinutes(minutes);
+    setSleepMinutes(Math.max(0, minutes));
     setShowSleep(false);
 
     if (minutes <= 0) {
@@ -237,7 +240,7 @@ export function PlayerBar() {
       origVolumeRef.current = usePlayerStore.getState().volume;
       isFadingRef.current = true;
       const startVol = origVolumeRef.current;
-      const fadeStart = Date.now();
+      const fadeStart = (sleepEndAtRef.current ?? Date.now()) - fadeDuration;
 
       // 阶段2：渐弱（从当前音量到 0），setInterval 在后台标签页仍会触发
       fadeIntervalRef.current = setInterval(() => {
@@ -310,27 +313,28 @@ export function PlayerBar() {
   if (!currentSong && !isLoading) {
     return (
       <div
-        className="fixed left-3 right-3 h-16 md:h-20 glass-bar rounded-[28px] z-50 flex items-center px-3 md:px-5 gap-2 md:gap-4"
+        role="region" aria-label="播放控制"
+        className="fixed left-2 right-2 md:left-3 md:right-3 h-16 md:h-20 glass-bar rounded-[24px] z-50 flex items-center px-2 sm:px-3 md:px-5 gap-1 sm:gap-2 lg:gap-4"
         style={{ bottom: "calc(12px + var(--safe-bottom))" }}
       >
-        <div className="flex items-center gap-2 md:gap-3 w-28 md:w-64 shrink-0">
-          <div className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-white/10 flex items-center justify-center text-lg shrink-0">🎵</div>
+        <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
+          <div className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0"><ListMusic className="size-5" /></div>
           <div className="min-w-0">
             <p className="text-sm text-muted-foreground truncate">还没有播放歌曲</p>
             <p className="text-xs text-muted-foreground/70 truncate">去「发现音乐」挑一首开始吧</p>
           </div>
         </div>
-        <div className="flex-1" />
-        <div className="flex items-center gap-1 md:gap-2 shrink-0 justify-end w-auto md:w-72">
-          <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" onClick={toggleMute} title={volume > 0 ? "静音" : "取消静音"}>
+        <div className="flex items-center gap-1 md:gap-2 shrink-0 justify-end w-auto lg:w-72">
+          <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8 inline-flex" onClick={toggleMute} title={volume > 0 ? "静音" : "取消静音"}>
             {volume > 0 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           </Button>
           <Slider
+            aria-label="音量"
             value={[volume]}
             max={1}
             step={0.01}
             onValueChange={(val) => setVolume(Array.isArray(val) ? val[0] : val)}
-            className="hidden md:block w-32"
+            className="hidden lg:block max-w-32"
           />
         </div>
       </div>
@@ -342,27 +346,28 @@ export function PlayerBar() {
   return (
     <>
       <div
-        className="fixed left-3 right-3 h-16 md:h-20 glass-bar rounded-[28px] z-50 flex items-center px-3 md:px-5 gap-2 md:gap-4"
+        role="region" aria-label="播放控制"
+        className="fixed left-2 right-2 md:left-3 md:right-3 h-16 md:h-20 glass-bar rounded-[24px] z-50 flex items-center px-2 sm:px-3 md:px-5 gap-1 sm:gap-2 lg:gap-4"
         style={{ bottom: "calc(12px + var(--safe-bottom))" }}
       >
         {/* 歌曲信息 + 封面 */}
-        <div className="flex items-center gap-2 md:gap-3 w-28 md:w-64 shrink-0">
-          <div
+        <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1 sm:flex-none sm:w-44 lg:w-60">
+          <button aria-label="展开播放器"
             className={cn(
-              "w-12 h-12 rounded-lg overflow-hidden shrink-0 cursor-pointer",
+              "size-10 sm:size-12 rounded-xl overflow-hidden shrink-0 cursor-pointer",
               isPlaying && "playing-glow"
             )}
             style={{ "--glow-color": accent ?? undefined } as React.CSSProperties}
             onClick={() => setShowFullPlayer(true)}
           >
             {coverUrl ? (
-              <img src={coverUrl + "?param=100y100"} alt="" className="w-full h-full object-cover" />
+              <img src={coverImage(currentSong ?? undefined, 100)} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full bg-muted flex items-center justify-center">
                 <ListMusic className="h-5 w-5 text-muted-foreground" />
               </div>
             )}
-          </div>
+          </button>
 
           <div className="min-w-0 flex-1">
             <p
@@ -379,25 +384,25 @@ export function PlayerBar() {
             </p>
           </div>
 
-          <Button variant="ghost" size="icon" className="shrink-0 cursor-pointer h-8 w-8 hidden sm:inline-flex" onClick={() => currentSong && toggleFavorite(currentSong)}>
+          <Button variant="ghost" size="icon" className="shrink-0 cursor-pointer h-8 w-8 hidden sm:inline-flex" aria-label={isCurrentFavorite ? "取消收藏当前歌曲" : "收藏当前歌曲"} onClick={() => currentSong && toggleFavorite(currentSong)}>
             <Heart className={cn("h-4 w-4", currentSong && isCurrentFavorite && "fill-red-500 text-red-500")} />
           </Button>
         </div>
 
         {/* 中间控制区：控制行居中 + 进度条行在下（原先的居中两行版） */}
-        <div className="flex-1 flex flex-col items-center gap-1 max-w-3xl mx-auto">
+        <div className="flex-none sm:flex-1 flex flex-col items-center gap-1 max-w-3xl mx-auto">
           <div className="flex items-center justify-center gap-1 w-full">
             <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8 hidden sm:inline-flex" onClick={cyclePlayMode} title={MODE_LABELS[playMode]}>
               <ModeIcon className="h-4 w-4" />
             </Button>
-            <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" onClick={() => prevSong()} disabled={isLoading}>
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <SkipBack className="h-4 w-4" />}
+            <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" aria-label="上一首" onClick={() => prevSong()} disabled={isLoading}>
+              <SkipBack className="h-4 w-4" />
             </Button>
-            <Button size="icon" className="rounded-full cursor-pointer w-9 h-9 mx-0.5" onClick={togglePlay} disabled={isLoading}>
+            <Button size="icon" className="rounded-full cursor-pointer w-9 h-9 mx-0.5" onClick={togglePlay} aria-label={isLoading ? "取消加载" : isPlaying ? "暂停" : "播放"}>
               {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
             </Button>
-            <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" onClick={() => nextSong()} disabled={isLoading}>
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <SkipForward className="h-4 w-4" />}
+            <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" aria-label="下一首" onClick={() => nextSong()} disabled={isLoading}>
+              <SkipForward className="h-4 w-4" />
             </Button>
           </div>
 
@@ -406,9 +411,9 @@ export function PlayerBar() {
         </div>
 
         {/* 右侧：音质 + 倍速 + 定时 + 队列 + 音量 */}
-        <div className="flex items-center gap-1 md:gap-2 shrink-0 justify-end w-auto md:w-72">
+        <div className="flex items-center gap-1 md:gap-2 shrink-0 justify-end w-auto lg:w-72">
           {/* 音质选择 - 下拉菜单 */}
-          <div className="relative" ref={qualityRef}>
+          <div className="relative hidden min-[425px]:block" ref={qualityRef}>
             <Button
               variant="ghost"
               size="sm"
@@ -539,20 +544,21 @@ export function PlayerBar() {
           </div>
 
           {/* 播放队列 */}
-          <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8 hidden md:flex" onClick={() => setShowQueue(!showQueue)} title="播放队列">
+          <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" onClick={() => setShowQueue(!showQueue)} title="播放队列">
             <ListMusic className="h-4 w-4" />
           </Button>
 
           {/* 音量 */}
-          <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8" onClick={toggleMute} title={volume > 0 ? "静音" : "取消静音"}>
+          <Button variant="ghost" size="icon" className="cursor-pointer h-8 w-8 hidden sm:inline-flex" onClick={toggleMute} title={volume > 0 ? "静音" : "取消静音"}>
             {volume > 0 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           </Button>
           <Slider
+            aria-label="音量"
             value={[volume]}
             max={1}
             step={0.01}
             onValueChange={(val) => setVolume(Array.isArray(val) ? val[0] : val)}
-            className="hidden md:block w-32"
+            className="hidden lg:block w-20"
           />
         </div>
       </div>

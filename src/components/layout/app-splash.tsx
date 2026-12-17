@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getDesktop } from "@/lib/desktop";
 
 /**
  * Web 进场动画：应用每次加载（首次进入/刷新）的品牌过渡屏。
@@ -11,31 +10,22 @@ import { getDesktop } from "@/lib/desktop";
  * <html> 打上 fs-desktop 标记，此组件被 CSS 隐藏，水合后直接卸载，不会双重播放。
  */
 export function AppSplash() {
-  const [phase, setPhase] = useState<"show" | "fade" | "done">("show");
+  const [done, setDone] = useState(false);
 
   useEffect(() => {
-    if (getDesktop()) {
-      setPhase("done");
-      return;
-    }
-    const t1 = setTimeout(() => setPhase("fade"), 1300);
-    const t2 = setTimeout(() => setPhase("done"), 1900);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
+    const t = setTimeout(() => setDone(true), 850);
+    return () => clearTimeout(t);
   }, []);
 
-  if (phase === "done") return null;
+  if (done) return null;
 
   return (
     <div
       className="app-splash pointer-events-none fixed inset-0 z-[200] flex items-center justify-center bg-background transition-opacity duration-500"
-      style={{ opacity: phase === "fade" ? 0 : 1 }}
+      aria-hidden="true"
     >
       <div className="flex flex-col items-center">
         <div className="fs-splash-icon-wrap">
-          {/* eslint-disable-next-line @next/next/no-img-element -- 静态品牌图标 */}
           <img src="/icon-512.svg" alt="FlowSound" className="fs-splash-icon" />
         </div>
         <div className="fs-splash-brand gradient-text">FlowSound</div>

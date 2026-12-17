@@ -22,7 +22,7 @@ export const useNavHistory = create<NavHistoryState>((set, get) => ({
     const trimmed = stack.slice(0, currentIndex + 1);
     // 不重复记录相同路径
     if (trimmed[trimmed.length - 1] === path) return;
-    const newStack = [...trimmed, path];
+    const newStack = [...trimmed, path].slice(-100);
     set({ stack: newStack, currentIndex: newStack.length - 1 });
   },
 

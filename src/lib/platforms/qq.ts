@@ -1,8 +1,8 @@
-// QQ 音乐平台适配器
-
 import type { PlatformAdapter } from "./types";
-import type { Song, LyricLine } from "@/lib/types";
+import type { Song } from "@/lib/types";
 import { FETCH_TIMEOUT } from "@/lib/constants";
+import { alnumParam } from "@/lib/validate";
+import { parseLRC } from "@/lib/parse-lrc";
 
 const QQ_HEADERS = {
   "User-Agent":
@@ -10,27 +10,18 @@ const QQ_HEADERS = {
   Referer: "https://y.qq.com/",
 };
 
-async function fetchJSON<T>(url: string): Promise<T> {
-  const res = await fetch(url, {
-    headers: QQ_HEADERS,
-    signal: AbortSignal.timeout(FETCH_TIMEOUT),
-  });
-  if (!res.ok) {
-    throw new Error(`QQ Music API error: ${res.status}`);
-  }
-  return res.json();
+class ServiceUnavailable extends Error {}
+
+async function fetchJSON<T>(url: string, signal = AbortSignal.timeout(FETCH_TIMEOUT)): Promise<T> {
+  const res = await fetch(url, { headers: QQ_HEADERS, signal });
+  if (res.status >= 500) throw new ServiceUnavailable();
+  if (!res.ok) throw new Error(`QQ Music HTTP ${res.status}`);
+  const data = await res.json();
+  if (data?.code !== 0) throw new Error(`QQ Music code ${data?.code}`);
+  return data;
 }
 
-function makeGuid(): string {
-  const chars = "0123456789abcdef";
-  let guid = "";
-  for (let i = 0; i < 32; i++) {
-    guid += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return guid.toUpperCase();
-}
-
-// 从 songmid 生成稳定的数字 ID（用作 Song.id，保证同首歌 ID 不变）
+// 保留旧版 ID 算法，避免已有歌单和收藏失效。
 function songIdFromMid(mid: string): number {
   let hash = 0;
   for (let i = 0; i < mid.length; i++) {
@@ -39,80 +30,77 @@ function songIdFromMid(mid: string): number {
   return Math.abs(hash);
 }
 
-// 获取 vkey（播放凭证）
-async function getVkey(songmid: string): Promise<string> {
+type QQTrack = {
+  songmid: string;
+  songname: string;
+  singer?: { name: string }[];
+  albumname?: string;
+  albummid?: string;
+  interval?: number;
+  pay?: { payplay?: number };
+};
+
+type Detail = {
+  mid: string;
+  name: string;
+  singer?: QQTrack["singer"];
+  album?: { mid: string; name: string };
+  interval?: number;
+  pay?: { pay_play?: number };
+};
+
+// 联想接口只有歌曲 ID 和标题。用一次批量详情补齐时长、付费标记与封面，不逐首请求。
+async function suggestedTracks(keywords: string, limit: number, signal: AbortSignal) {
+  const suggestions = await fetchJSON<{ data?: { song?: { itemlist?: { mid: string }[] } } }>(
+    `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=${encodeURIComponent(keywords)}`, signal
+  );
+  const items = suggestions.data?.song?.itemlist;
+  if (!Array.isArray(items)) throw new ServiceUnavailable();
+  const mids = [...new Set(items.map((item) => alnumParam(item.mid)).filter(Boolean))].slice(0, Math.min(10, limit));
+  if (!mids.length) throw new ServiceUnavailable();
+  const { data } = await fetchJSON<{ data: Detail[] }>(
+    `https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?format=json&songmid=${mids.join(",")}`, signal
+  );
+  if (!Array.isArray(data)) throw new ServiceUnavailable();
+  const list: QQTrack[] = data.filter((item) => mids.includes(item.mid) && item.pay?.pay_play === 0)
+    .map((item) => ({
+      songmid: item.mid, songname: item.name, singer: item.singer, interval: item.interval,
+      albummid: item.album?.mid, albumname: item.album?.name,
+    }));
+  if (!list.length) throw new ServiceUnavailable();
+  return { list, totalnum: list.length, limited: true };
+}
+
+async function findTracks(keywords: string, page: number, limit: number, signal: AbortSignal) {
   try {
-    const reqData = JSON.stringify({
-      req_0: {
-        module: "vkey.GetVkeyServer",
-        method: "CgiGetVkey",
-        param: {
-          guid: makeGuid(),
-          songmid: [songmid],
-          songtype: [0],
-          uin: "0",
-          loginflag: 1,
-          platform: "20",
-        },
-      },
-    });
-
-    const data = await fetchJSON<{
-      req_0: {
-        code: number;
-        data: {
-          midurlinfo: Array<{ purl: string }>;
-          sip: string[];
-        };
-      };
-    }>(`https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(reqData)}`);
-
-    const info = data.req_0?.data?.midurlinfo?.[0];
-    const sip = data.req_0?.data?.sip || [];
-    if (info?.purl && sip.length > 0) {
-      return sip[0] + info.purl;
+    // 共享总超时，只在首屏主搜索超时或服务异常时尝试联想。限流和明确的业务拒绝原样返回。
+    const { data } = await fetchJSON<{ data: { song: { list: QQTrack[]; totalnum: number } } }>(
+      `https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&platform=yqq.json&p=${page}&n=${limit}&w=${encodeURIComponent(keywords)}`,
+      page === 1 ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : signal
+    );
+    const result = data?.song;
+    if (!Array.isArray(result?.list) || !Number.isSafeInteger(result.totalnum)) {
+      throw new Error("Invalid QQ Music search response");
     }
-  } catch {
-    // ignore
+    return { ...result, limited: false };
+  } catch (error) {
+    if (page !== 1 || signal.aborted ||
+      !(error instanceof ServiceUnavailable || (error instanceof Error && error.name === "TimeoutError"))) throw error;
+    return suggestedTracks(keywords, limit, signal);
   }
-  return "";
 }
 
 export const qqAdapter: PlatformAdapter = {
-  async search(keywords, page, limit) {
-    try {
-      const data = await fetchJSON<{
-        code?: number;
-        data?: {
-          song?: {
-            list?: Array<{
-              songmid?: string;
-              songname?: string;
-              singer?: Array<{ name: string; id?: number; mid?: string }>;
-              albumname?: string;
-              albummid?: string;
-              interval?: number;
-              pay?: { payplay?: number };
-            }>;
-            totalnum?: number;
-          };
-        };
-      }>(
-        `https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?format=json&p=${page}&n=${limit}&w=${encodeURIComponent(keywords)}`
-      );
+  async search(keywords, page, limit, signal) {
+    const result = await findTracks(keywords, page, limit, signal);
 
-      const list = data?.data?.song?.list;
-      if (!Array.isArray(list) || list.length === 0) {
-        return { songs: [], total: data?.data?.song?.totalnum || 0, hasMore: false };
-      }
-
-      // 付费歌曲（payplay=1）匿名取不到址，不下发（与网易云适配器一致）
-      const songs: Song[] = list
-        .filter((item) => (item.pay?.payplay ?? 0) !== 1)
-        .map((item) => ({
-        id: songIdFromMid(item.songmid || ""),
-        name: item.songname || "未知歌曲",
-        artists: (item.singer || []).map((s) => ({ id: s.id || 0, name: s.name || "未知歌手" })),
+    const songs: Song[] = result.list
+      .filter((item) => item.songmid && item.songname && item.pay?.payplay !== 1)
+      .map((item) => ({
+        id: songIdFromMid(item.songmid),
+        name: item.songname,
+        // 歌手详情页只支持网易云 ID，不能把 QQ 的 ID 用来打开另一位歌手。
+        artists: (item.singer || []).map((s) => ({ id: 0, name: s.name || "未知歌手" })),
         album: {
           id: 0,
           name: item.albumname || "",
@@ -122,84 +110,49 @@ export const qqAdapter: PlatformAdapter = {
         },
         duration: (item.interval || 0) * 1000,
         fee: item.pay?.payplay ?? 0,
-        platform: "qq" as const,
-        platformId: item.songmid || "",
+        platform: "qq",
+        platformId: item.songmid,
       }));
 
-      return {
-        songs,
-        total: data?.data?.song?.totalnum || 0,
-        hasMore: page * limit < (data?.data?.song?.totalnum || 0),
-      };
-    } catch {
-      return { songs: [], total: 0, hasMore: false };
-    }
+    return { songs, total: result.totalnum, hasMore: page * limit < result.totalnum, ...(result.limited && { limited: true }) };
   },
 
   async getSongUrl(platformId) {
     if (!platformId || platformId === "0") return "";
-    return getVkey(platformId);
+    const reqData = JSON.stringify({
+      req_0: {
+        module: "vkey.GetVkeyServer",
+        method: "CgiGetVkey",
+        param: {
+          guid: crypto.randomUUID().replaceAll("-", "").toUpperCase(),
+          songmid: [platformId],
+          songtype: [0],
+          uin: "0",
+          loginflag: 0,
+          platform: "20",
+        },
+      },
+    });
+    const { req_0 } = await fetchJSON<{
+      req_0: {
+        code: number;
+        data: { midurlinfo: { purl: string }[]; sip: string[] };
+      };
+    }>(`https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(reqData)}`);
+    if (req_0?.code !== 0) throw new Error("QQ Music URL unavailable");
+    const info = req_0.data?.midurlinfo?.[0];
+    const host = req_0.data?.sip?.[0];
+    return info?.purl && host ? host + info.purl : "";
   },
 
   async getLyrics(platformId) {
     if (!platformId || platformId === "0") return [];
-
-    try {
-      const data = await fetchJSON<{
-        lyric?: string;
-        trans?: string;
-      }>(
-        `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${platformId}&format=json&g_tk=5381`
-      );
-
-      const lrc = data.lyric || "";
-      const trans = data.trans || "";
-      return parseQQLyric(
-        Buffer.from(lrc, "base64").toString("utf-8"),
-        Buffer.from(trans, "base64").toString("utf-8")
-      );
-    } catch {
-      return [];
-    }
-  },
-
-  async getPlaylistDetail(_listId) {
-    return [];
+    const data = await fetchJSON<{ lyric?: string; trans?: string }>(
+      `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${platformId}&format=json&g_tk=5381`
+    );
+    return parseLRC(
+      Buffer.from(data.lyric || "", "base64").toString("utf-8"),
+      Buffer.from(data.trans || "", "base64").toString("utf-8")
+    );
   },
 };
-
-// QQ 音乐歌词格式：[mm:ss.xx]lyric
-function parseQQLyric(lrc: string, transLrc?: string): LyricLine[] {
-  // 解析翻译
-  const transMap = new Map<number, string>();
-  if (transLrc) {
-    for (const line of transLrc.split("\n")) {
-      const m = line.match(/\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/);
-      if (m) {
-        const time = parseInt(m[1]) * 60 + parseInt(m[2]) + parseInt(m[3]) / (m[3].length === 3 ? 1000 : 100);
-        const text = m[4].trim();
-        if (text) transMap.set(time, text);
-      }
-    }
-  }
-
-  const lines: LyricLine[] = [];
-  for (const line of lrc.split("\n")) {
-    const m = line.match(/\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/);
-    if (m) {
-      const time = parseInt(m[1]) * 60 + parseInt(m[2]) + parseInt(m[3]) / (m[3].length === 3 ? 1000 : 100);
-      const text = m[4].trim();
-      if (text) {
-        let transText: string | undefined;
-        for (const [tTime, tText] of transMap) {
-          if (Math.abs(tTime - time) < 0.5) {
-            transText = tText;
-            break;
-          }
-        }
-        lines.push({ time, text, transText });
-      }
-    }
-  }
-  return lines.sort((a, b) => a.time - b.time);
-}

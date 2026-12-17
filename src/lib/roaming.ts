@@ -1,6 +1,7 @@
 "use client";
 
-import { searchSongs } from "./api";
+import { mergeSongs } from "./song-list";
+import { getPlaylistSongs, searchSongs } from "./api";
 import type { Song } from "./types";
 
 /**
@@ -97,39 +98,11 @@ export function shuffle<T>(arr: T[]): T[] {
   return result;
 }
 
-/** 按「歌名|歌手」合并去重（跨歌单重复曲目只保留一次），洗牌后截取池上限 */
-function mergeDedupe(pools: Song[][]): Song[] {
-  const seen = new Set<string>();
-  const merged: Song[] = [];
-  for (const pool of pools) {
-    for (const s of pool) {
-      const key = `${s.name}|${(s.artists || [])
-        .map((a) => a.name.trim())
-        .filter(Boolean)
-        .sort()
-        .join("/")}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(s);
-    }
-  }
-  return merged;
-}
-
 /** 构建漫游曲池：并行拉取流派歌单 → 合并去重 → 洗牌取上限 */
 export async function buildRoamingPool(genre: RoamingGenre): Promise<Song[]> {
   // 三路曲源并行：网易云歌单 ×2 + 酷狗流派关键词搜索
   const results = await Promise.allSettled([
-    ...genre.playlists.map(
-      (id) =>
-        fetch(`/api/music?fn=playlist/detail&id=${id}`).then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json() as Promise<{
-            playlist?: { tracks: Song[] };
-            result?: { tracks: Song[] };
-          }>;
-        }).then((d) => d.playlist?.tracks || d.result?.tracks || []),
-    ),
+    ...genre.playlists.map(getPlaylistSongs),
     searchSongs(genre.kw, 1, 12, "kugou").then((r) => r.songs),
   ]);
   const pools = results
@@ -138,5 +111,5 @@ export async function buildRoamingPool(genre: RoamingGenre): Promise<Song[]> {
   if (pools.every((p) => p.length === 0)) {
     throw new Error("漫游曲池拉取失败");
   }
-  return shuffle(mergeDedupe(pools)).slice(0, ROAMING_POOL_LIMIT);
+  return shuffle(mergeSongs(...pools)).slice(0, ROAMING_POOL_LIMIT);
 }

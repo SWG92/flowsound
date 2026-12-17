@@ -32,6 +32,7 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: () => void }) 
       <Icon className="h-5 w-5 shrink-0" />
       <p className="text-sm flex-1">{toast.message}</p>
       <button
+        aria-label="关闭提示"
         onClick={onRemove}
         className="shrink-0 hover:opacity-80 transition-opacity cursor-pointer"
       >
@@ -48,7 +49,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-24 right-4 z-[100] space-y-2 max-w-sm">
+    <div role="status" className="fixed bottom-24 right-4 z-[110] space-y-2 max-w-[min(24rem,90vw)]">
       {toasts.map((toast) => (
         <ToastItem
           key={toast.id}

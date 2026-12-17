@@ -7,6 +7,7 @@ import { STORAGE_KEYS, MAX_HISTORY, THEME_COOKIE, AUDIO_QUALITY } from "./consta
 import { useToastStore } from "./toast-store";
 import type { AudioQuality } from "./constants";
 import { logError } from "./logger";
+import { readBlacklist } from "./song-list";
 
 interface PlayerState {
   // 当前播放
@@ -28,6 +29,7 @@ interface PlayerState {
   // 收藏（单一数据源）
   favorites: number[];      // 派生自 favoriteSongs
   favoriteSongs: Song[];
+  blacklist: number[];
   playHistory: Song[];
   playCounts: Record<number, number>; // 听歌排行：歌曲ID → 播放次数
 
@@ -52,7 +54,7 @@ interface PlayerState {
   sourceIndex: number;
 
   // 操作
-  playSong: (song: Song, queue?: Song[], sourceList?: Song[], opts?: { freshUrl?: boolean }) => Promise<void>;
+  playSong: (song: Song, queue?: Song[], sourceList?: Song[], opts?: { freshUrl?: boolean; startAt?: number; alternatives?: Song[] }) => Promise<void>;
   togglePlay: () => void;
   setPlaying: (playing: boolean) => void;
   setCurrentTime: (time: number) => void;
@@ -62,7 +64,6 @@ interface PlayerState {
   setSpeed: (speed: number) => void;
   nextSong: (fromEnd?: boolean) => void;
   prevSong: () => void;
-  setQueue: (songs: Song[]) => void;
   reorderQueue: (from: number, to: number) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
@@ -74,7 +75,6 @@ interface PlayerState {
   clearHistory: () => void;
   setLyrics: (lyrics: LyricLine[]) => void;
   setShowQueue: (show: boolean) => void;
-  setLoading: (loading: boolean) => void;
   setTheme: (theme: "light" | "dark") => void;
   setThemePreset: (preset: ThemePreset) => void;
   setAudioQuality: (quality: AudioQuality) => void;
@@ -114,10 +114,20 @@ export function writeThemeCookie(theme: "light" | "dark") {
   }
 }
 
-// 初始化时加载数据
-const initialFavoriteSongs = loadFromStorage<Song[]>(STORAGE_KEYS.favorites, []);
-const initialHistory = loadFromStorage<Song[]>(STORAGE_KEYS.history, []);
-const initialPlayCounts = loadFromStorage<Record<number, number>>(STORAGE_KEYS.playCounts, {});
+// 兼容旧数据，损坏的单个条目不应让整个播放器无法启动。
+function isSong(value: unknown): value is Song {
+  const s = value as Partial<Song> | null;
+  return !!s && Number.isFinite(s.id) && typeof s.name === "string" &&
+    Array.isArray(s.artists) && s.artists.every((artist) => typeof artist?.name === "string");
+}
+
+function validSongs(value: unknown): Song[] {
+  return Array.isArray(value) ? value.filter(isSong) : [];
+}
+
+const initialFavoriteSongs = validSongs(loadFromStorage(STORAGE_KEYS.favorites, []));
+const initialHistory = validSongs(loadFromStorage(STORAGE_KEYS.history, []));
+const initialPlayCounts = loadFromStorage<Record<number, number>>(STORAGE_KEYS.playCounts, {}) ?? {};
 const initialVolume = loadFromStorage<number>(STORAGE_KEYS.volume, 0.8);
 const initialPlayMode = loadFromStorage<PlayMode>(STORAGE_KEYS.playMode, "list");
 const initialSpeed = loadFromStorage<number>(STORAGE_KEYS.speed, 1);
@@ -147,102 +157,136 @@ const initialFavorites = initialFavoriteSongs.map((s) => s.id);
 
 // 防止并发播放的 generation counter
 let playGeneration = 0;
-// 自动跳过无版权歌曲的计数器（防止死循环）
-let autoSkipCount = 0;
 
-// 从来源列表 index 起、沿 direction 方向找第一首非 VIP 歌。
-// VIP（fee=1）大概率取不到址，列表行点击本来就禁止，连播时同样跳过
-function nextPlayableInSource(list: Song[], index: number, direction: 1 | -1): Song | null {
-  let i = index + direction;
-  while (i >= 0 && i < list.length) {
-    if (list[i].fee !== 1) return list[i];
-    i += direction;
-  }
-  return null;
+function songKey(song: Song) {
+  return `${song.platform || "netease"}:${song.platformId || song.id}`;
 }
 
-/**
- * 单曲队列（点播场景）切歌时的目标曲：
- * - 随机模式：从来源列表随机挑一首（排除当前曲、跳过 VIP）——
- *   沿用顺序下一首会让"随机播放"名不副实
- * - 列表循环：顺序下一首
- */
-function pickNextFromSource(
-  list: Song[],
-  index: number,
-  mode: PlayMode,
-  currentId: number
-): Song | null {
-  if (list.length === 0) return null;
-  if (mode === "shuffle") {
-    const candidates = list.filter((s) => s.id !== currentId && s.fee !== 1);
-    if (candidates.length === 0) return null;
-    return candidates[Math.floor(Math.random() * candidates.length)];
-  }
-  return index >= 0 ? nextPlayableInSource(list, index, 1) : null;
+function sameSong(a: Song, b: Song) {
+  return songKey(a) === songKey(b);
 }
 
-// ===== 真洗牌随机播放 =====
-// 以歌曲 id 维护一个乱序序列：随机模式下按序列顺序播放，整轮不重复，
-// 一轮播完自动重新洗牌。队列增删/手动切歌时序列自动同步。
-let shuffleIds: number[] = [];
-let shuffleCursor = 0;
-
-function syncShuffleOrder(queue: Song[], currentId?: number) {
-  const ids = queue.map((s) => s.id);
-  if (ids.length === 0) {
-    shuffleIds = [];
-    return;
-  }
-  // 队列里已消失的 id 移除；新出现的 id 随机插入序列（Set 查找，千首队列下 O(n) 而非 O(n²)）
-  const idSet = new Set(ids);
-  shuffleIds = shuffleIds.filter((id) => idSet.has(id));
-  const existing = new Set(shuffleIds);
-  for (const id of ids) {
-    if (!existing.has(id)) {
-      shuffleIds.splice(Math.floor(Math.random() * (shuffleIds.length + 1)), 0, id);
-      existing.add(id);
-    }
-  }
-  // 游标对齐到正在播放的歌曲
-  if (currentId !== undefined) {
-    const pos = shuffleIds.indexOf(currentId);
-    if (pos >= 0) shuffleCursor = pos;
-  } else if (shuffleCursor >= shuffleIds.length) {
-    shuffleCursor = 0;
-  }
+// 不同平台的同名翻唱、现场版可能排在原版之前。音频和歌词都需要匹配歌名与歌手。
+function sameRecording(a: Song, b: Song) {
+  const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+  return !!a.name && !!b.name && normalize(a.name) === normalize(b.name) &&
+    a.artists?.some((x) => x.name && b.artists?.some((y) => y.name && normalize(x.name) === normalize(y.name)));
 }
 
-function nextShuffleIndex(queue: Song[], currentIndex: number): number {
-  const currentId = queue[currentIndex]?.id;
-  syncShuffleOrder(queue, currentId);
-  if (shuffleIds.length <= 1) return currentIndex;
-  // 一轮播完 → 重新洗牌开启新一轮
-  if (shuffleCursor >= shuffleIds.length - 1) {
-    for (let i = shuffleIds.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffleIds[i], shuffleIds[j]] = [shuffleIds[j], shuffleIds[i]];
+const platforms: MusicPlatform[] = ["netease", "qq", "kugou"];
+
+async function resolveAudio(song: Song, gen: number, freshUrl = false) {
+  const platform = song.platform || "netease";
+  let receivedResponse = false;
+  try {
+    const url = await getSongUrl(song.id, undefined, platform, song.platformId, freshUrl);
+    receivedResponse = true;
+    if (url) return { url, match: song };
+  } catch (error) { logError("源平台 URL 取址失败", { platform, error }); }
+
+  for (const other of platforms) {
+    if (gen !== playGeneration) return;
+    if (other === platform) continue;
+    try {
+      // QQ 的多关键词搜索容易返回空结果，按歌名搜后在本地校验歌手。
+      const query = other === "qq" ? song.name : `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
+      const { songs } = await searchSongs(query, 1, 10, other);
+      receivedResponse = true;
+      if (gen !== playGeneration) return;
+      const match = songs.find((candidate) => candidate.fee !== 1 && sameRecording(song, candidate));
+      if (!match) continue;
+      const url = await getSongUrl(match.id, undefined, other, match.platformId, freshUrl);
+      if (url) return { url, match: { ...match, platform: other } };
+    } catch (error) { logError("跨平台 URL 回退失败", { platform: other, error }); }
+  }
+  // 空地址可以自动跳过。所有平台均请求失败时停止，不对整张队列逐首发请求。
+  return receivedResponse ? undefined : null;
+}
+
+// 歌词在音频就绪后独立加载。用此次播放对象判断归属，重播同曲也不会串入旧请求。
+async function loadLyrics(song: Song, match: Song) {
+  const active = () => usePlayerStore.getState().currentSong === song;
+  const platform = match.platform || "netease";
+  let lyrics: LyricLine[] = [];
+  try {
+    lyrics = await getLyrics(match.id, platform, match.platformId);
+  } catch (error) { logError("歌词获取失败", { platform, error }); }
+
+  for (const other of platforms) {
+    if (!active() || lyrics.length || !song.name) break;
+    if (other === platform) continue;
+    try {
+      const { songs } = await searchSongs(song.name, 1, 10, other);
+      if (!active()) return;
+      const candidate = songs.find((s) => sameRecording(song, s));
+      if (candidate) lyrics = await getLyrics(candidate.id, other, candidate.platformId);
+    } catch { /* 继续尝试下一平台 */ }
+  }
+  if (active() && lyrics.length) usePlayerStore.getState().setLyrics(lyrics);
+}
+
+// 随机顺序在首次切歌时创建。首曲固定为当前曲，剩余歌曲用 Fisher-Yates 洗牌。
+// 单曲点播沿来源列表使用同一规则，上一首也能沿本轮实际播放顺序后退。
+let shuffleKeys: string[] = [];
+
+function shuffle(keys: string[]) {
+  for (let i = keys.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [keys[i], keys[j]] = [keys[j], keys[i]];
+  }
+  return keys;
+}
+
+function syncShuffleOrder(list: Song[], current: Song) {
+  const key = songKey(current);
+  const remaining = new Set(list.map(songKey));
+  if (!shuffleKeys.includes(key)) shuffleKeys = [key];
+  shuffleKeys = shuffleKeys.filter((k) => remaining.delete(k));
+  shuffleKeys = shuffleKeys.concat(shuffle([...remaining]));
+}
+
+// 仅在切歌时构建一次候选序列。不可用时沿相同方向继续，点播仍只把成功的那首放进队列。
+function stepTrack(state: PlayerState, direction: 1 | -1, fromEnd = false) {
+  const { currentSong, queue, queueIndex, sourceList, sourceIndex, playMode } = state;
+  if (!currentSong || !queue.length) return;
+  const blocked = new Set(state.blacklist);
+  const allowed = (song: Song) => song.fee !== 1 && !blocked.has(song.id);
+  const forward = direction === 1;
+  const source = sourceIndex < 0 ? [] : forward
+    ? sourceList.slice(sourceIndex + 1) : sourceList.slice(0, sourceIndex).reverse();
+  let fromSource = queue.length === 1;
+  let candidates: Song[];
+  if (playMode === "single" && (forward || fromSource) && allowed(currentSong)) {
+    candidates = [currentSong];
+  } else if (playMode === "shuffle") {
+    const playable = (fromSource ? sourceList : queue)
+      .filter((song) => sameSong(song, currentSong) || allowed(song));
+    syncShuffleOrder(playable, currentSong);
+    const key = songKey(currentSong);
+    const index = shuffleKeys.indexOf(key);
+    if (forward && index === shuffleKeys.length - 1 && index > 0) {
+      shuffle(shuffleKeys);
+      if (shuffleKeys[0] === key) [shuffleKeys[0], shuffleKeys[1]] = [shuffleKeys[1], shuffleKeys[0]];
     }
-    // 避免新一轮第一首与刚播完的相同
-    if (shuffleIds[0] === currentId) {
-      const swapWith = 1 + Math.floor(Math.random() * (shuffleIds.length - 1));
-      [shuffleIds[0], shuffleIds[swapWith]] = [shuffleIds[swapWith], shuffleIds[0]];
-    }
-    shuffleCursor = 0;
+    const tracks = new Map(playable.map((song) => [songKey(song), song]));
+    const order = forward && index === shuffleKeys.length - 1 ? shuffleKeys :
+      [...shuffleKeys.slice(index + 1), ...shuffleKeys.slice(0, index)];
+    candidates = (forward ? order : order.reverse()).filter((k) => k !== key).map((k) => tracks.get(k)!);
   } else {
-    shuffleCursor++;
+    const remaining = source.filter(allowed);
+    if (fromEnd && queueIndex === queue.length - 1 && remaining.length && !sameSong(remaining[0], queue[0])) {
+      fromSource = true;
+    }
+    if (fromSource) candidates = remaining;
+    else {
+      const others = [...queue.slice(queueIndex + 1), ...queue.slice(0, queueIndex)];
+      candidates = (forward ? others : others.reverse()).filter(allowed);
+    }
   }
-  const idx = queue.findIndex((s) => s.id === shuffleIds[shuffleCursor]);
-  return idx >= 0 ? idx : currentIndex;
-}
 
-function prevShuffleIndex(queue: Song[], currentIndex: number): number {
-  const currentId = queue[currentIndex]?.id;
-  syncShuffleOrder(queue, currentId);
-  if (shuffleIds.length <= 1) return currentIndex;
-  shuffleCursor = shuffleCursor > 0 ? shuffleCursor - 1 : shuffleIds.length - 1;
-  const idx = queue.findIndex((s) => s.id === shuffleIds[shuffleCursor]);
-  return idx >= 0 ? idx : currentIndex;
+  if (!candidates.length && (!fromSource || !fromEnd) && allowed(currentSong)) candidates = [currentSong];
+  const [pick, ...alternatives] = candidates;
+  if (pick) void state.playSong(pick, fromSource ? [pick] : queue, undefined, { alternatives });
 }
 
 // 音量的 localStorage 写入做尾部合并：滑块拖动/滚轮/睡眠渐弱会以最高 4 次/秒
@@ -278,9 +322,12 @@ function loadPlaybackSnapshot(): PlaybackSnapshot | null {
       const liveRaw = localStorage.getItem(PB_LIVE_KEY);
       if (snap && liveRaw) {
         try {
-          const live = JSON.parse(liveRaw) as { currentTime?: number; duration?: number };
-          snap.currentTime = live.currentTime;
-          snap.duration = live.duration;
+          const live = JSON.parse(liveRaw);
+          // 两个键可能来自不同标签页，或在不同时间写入。兼容旧版无标识的进度。
+          if (!live.songKey || (snap.currentSong && live.songKey === songKey(snap.currentSong))) {
+            snap.currentTime = live.currentTime;
+            snap.duration = live.duration;
+          }
         } catch { /* live 损坏时用静态里的值 */ }
       }
     } else {
@@ -288,21 +335,27 @@ function loadPlaybackSnapshot(): PlaybackSnapshot | null {
       const legacy = localStorage.getItem(PLAYBACK_SNAPSHOT_KEY);
       if (legacy) snap = JSON.parse(legacy);
     }
-    if (snap?.currentSong?.url && Array.isArray(snap.queue)) {
+    const currentSong = snap?.currentSong;
+    if (snap && isSong(currentSong) && typeof currentSong.url === "string" && currentSong.url) {
+      const queue = validSongs(snap.queue);
+      const queueIndex = queue.findIndex((s) => sameSong(s, currentSong));
+      const sourceList = validSongs(snap.sourceList);
+      const duration = Number.isFinite(snap.duration) && snap.duration! > 0 ? snap.duration! : 0;
+      const time = Number.isFinite(snap.currentTime) && snap.currentTime! > 0 ? snap.currentTime! : 0;
       return {
-        ...snap,
-        currentTime: Number.isFinite(snap.currentTime) ? snap.currentTime : 0,
-        duration: Number.isFinite(snap.duration) ? snap.duration : 0,
-        sourceList: Array.isArray(snap.sourceList) ? snap.sourceList : [],
-        sourceIndex: Number.isFinite(snap.sourceIndex) ? snap.sourceIndex : -1,
-      } as PlaybackSnapshot;
+        currentSong,
+        queue: queueIndex < 0 ? [currentSong] : queue,
+        queueIndex: Math.max(0, queueIndex),
+        currentTime: duration && time >= duration ? 0 : time,
+        duration,
+        sourceList,
+        sourceIndex: sourceList.findIndex((s) => sameSong(s, currentSong)),
+      };
     }
   } catch { /* ignore */ }
   return null;
 }
 const playbackSnapshot = loadPlaybackSnapshot();
-// 是否从快照恢复（供 use-player 区分"恢复暂停态"与"正常起播"）
-export const playbackRestored = !!playbackSnapshot;
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: playbackSnapshot?.currentSong ?? null,
@@ -310,15 +363,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isPlaying: false,
   currentTime: playbackSnapshot?.currentTime ?? 0,
   duration: playbackSnapshot?.duration ?? 0,
-  volume: initialVolume,
-  playMode: initialPlayMode,
-  speed: initialSpeed,
+  volume: Number.isFinite(initialVolume) && initialVolume >= 0 && initialVolume <= 1 ? initialVolume : 0.8,
+  playMode: ["list", "shuffle", "single"].includes(initialPlayMode) ? initialPlayMode : "list",
+  speed: Number.isFinite(initialSpeed) && initialSpeed >= 0.5 && initialSpeed <= 2 ? initialSpeed : 1,
   queue: playbackSnapshot?.queue ?? [],
   queueIndex: playbackSnapshot?.queueIndex ?? -1,
   lyrics: [],
   currentLyricIndex: -1,
   favorites: initialFavorites,
   favoriteSongs: initialFavoriteSongs,
+  blacklist: readBlacklist(),
   playHistory: initialHistory,
   playCounts: initialPlayCounts,
   showQueue: false,
@@ -328,8 +382,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   theme: initialTheme,
   themePreset: initialThemePreset,
   trialClip: false,
-  audioQuality: initialAudioQuality,
-  lyricTrans: initialLyricTrans,
+  audioQuality: Object.hasOwn(AUDIO_QUALITY, initialAudioQuality) ? initialAudioQuality : "high",
+  lyricTrans: typeof initialLyricTrans === "boolean" ? initialLyricTrans : true,
   sourceList: playbackSnapshot?.sourceList ?? [],
   sourceIndex: playbackSnapshot?.sourceIndex ?? -1,
 
@@ -339,110 +393,52 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const gen = ++playGeneration;
     set({ isLoading: true });
 
-    const newQueue = queue || get().queue;
-    const sourcePlatform = (song.platform || "netease") as MusicPlatform;
-    const sourcePlatformId = song.platformId;
-
-    // 多平台 URL 获取（源平台 → 其他平台依次回退）
-    let url = "";
-    let resolvedPlatform: MusicPlatform = sourcePlatform;
-    let resolvedPlatformId = sourcePlatformId;
-
-    try {
-      url = await getSongUrl(song.id, undefined, sourcePlatform, sourcePlatformId, opts?.freshUrl);
-    } catch (e) { logError("源平台 URL 取址失败", { platform: sourcePlatform, error: e }); }
-
-    // 源平台无播放 URL → 在其他平台搜索同名歌曲
-    if (!url) {
-      const FALLBACK_ORDER: MusicPlatform[] = (
-        ["netease", "qq", "kugou"] as MusicPlatform[]
-      ).filter((p) => p !== sourcePlatform);
-
-      const searchQuery = `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
-
-      for (const fbPlatform of FALLBACK_ORDER) {
-        try {
-          const result = await searchSongs(searchQuery, 1, 3, fbPlatform);
-          if (result.songs.length > 0) {
-            const match = result.songs[0];
-            const fbUrl = await getSongUrl(
-              match.id,
-              undefined,
-              fbPlatform,
-              match.platformId,
-              opts?.freshUrl
-            );
-            if (fbUrl) {
-              url = fbUrl;
-              resolvedPlatform = fbPlatform;
-              resolvedPlatformId = match.platformId;
-              break;
-            }
-          }
-        } catch (e) { logError("跨平台 URL 回退失败", { platform: fbPlatform, error: e }); }
-      }
+    const previousQueue = get().queue;
+    const requestedSong = song;
+    let newQueue = queue ?? previousQueue;
+    let index = newQueue.findIndex((s) => sameSong(s, song));
+    if (index < 0) {
+      newQueue = [song];
+      index = 0;
     }
-
-    // 获取歌词
-    let lyrics: LyricLine[] = [];
-    try {
-      lyrics = await getLyrics(song.id, resolvedPlatform, resolvedPlatformId);
-    } catch (e) { logError("歌词获取失败", { platform: resolvedPlatform, error: e }); }
-
-    // 歌词跨平台兜底：源平台取不到歌词时（纯音/翻奏版、接口失效等），
-    // 在其他平台搜索同名曲取其歌词。匹配要求歌名包含 + 歌手重合——
-    // QQ/网易云的搜索结果里翻唱版极多，歌词库可能错误继承了原版歌词，
-    // 歌手不重合的条目（翻奏/翻唱）一律不采用，宁缺毋滥。
-    // 搜索只传歌名：QQ 搜索多关键词会直接返回空
-    if (lyrics.length === 0 && song.name) {
-      const LYRIC_FALLBACK: MusicPlatform[] = (
-        ["qq", "netease", "kugou"] as MusicPlatform[]
-      ).filter((p) => p !== resolvedPlatform);
-      const ownArtists = new Set(
-        (song.artists || []).map((a) => a.name).filter(Boolean)
-      );
-      for (const fb of LYRIC_FALLBACK) {
-        try {
-          const r = await searchSongs(song.name, 1, 10, fb);
-          for (const m of r.songs) {
-            if (!m.name.includes(song.name) && !song.name.includes(m.name)) continue;
-            const mArtists = (m.artists || []).map((a) => a.name);
-            if (!mArtists.some((n) => n && ownArtists.has(n))) continue;
-            const l = await getLyrics(m.id, fb, m.platformId);
-            if (l.length > 0) {
-              lyrics = l;
-              break;
-            }
-          }
-          if (lyrics.length > 0) break;
-        } catch { /* try next platform */ }
-      }
-    }
-
-    // 检查是否已被新请求取代
-    if (gen !== playGeneration) return;
-
-    if (!url) {
-      // 所有平台均无播放 URL → 自动跳到下一首
-      autoSkipCount++;
-      if (autoSkipCount <= newQueue.length) {
-        const currentIdx = newQueue.findIndex((s) => s.id === song.id);
-        const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % newQueue.length : -1;
-        if (nextIdx >= 0 && newQueue[nextIdx].id !== song.id) {
-          get().playSong(newQueue[nextIdx], newQueue);
-          return;
+    // 一次点播只遍历一轮，跳过 VIP，保留本次点播的来源。新的点播或暂停会取消旧请求。
+    let resolved = await resolveAudio(song, gen, opts?.freshUrl);
+    if (resolved === undefined) {
+      const alternatives = opts?.alternatives ?? [...newQueue.slice(index + 1), ...newQueue.slice(0, index)];
+      for (const candidate of alternatives) {
+        if (gen !== playGeneration) return;
+        if (candidate.fee === 1 || get().blacklist.includes(candidate.id)) continue;
+        resolved = await resolveAudio(candidate, gen, opts?.freshUrl);
+        if (resolved === null) break;
+        if (resolved) {
+          song = candidate;
+          if (newQueue.length === 1) newQueue = [song];
+          break;
         }
       }
-      autoSkipCount = 0;
+    }
+    if (gen !== playGeneration) return;
+    if (opts?.alternatives && get().blacklist.includes(song.id)) {
       set({ isLoading: false });
-      try {
-        useToastStore.getState().showToast("当前歌曲在所有平台均不可播放", "error");
-      } catch { /* toast store 可能未初始化 */ }
+      return;
+    }
+    if (!resolved) {
+      set({ isLoading: false, ...(opts?.freshUrl ? { isPlaying: false } : {}) });
+      const message = resolved === null ? "暂时无法连接音乐平台，请稍后重试" : "当前歌曲在所有平台均不可播放";
+      useToastStore.getState().showToast(message, "error");
       return;
     }
 
-    // 成功获取到 URL，重置自动跳过计数器
-    autoSkipCount = 0;
+    // 等待期间有拖动、移除或「下一首播放」操作，沿用编辑后的队列。
+    if (newQueue === previousQueue && get().queue !== previousQueue) {
+      newQueue = get().queue;
+    }
+    index = newQueue.findIndex((s) => sameSong(s, song));
+    if (index < 0) {
+      set({ isLoading: false });
+      return;
+    }
+    const startAt = opts?.startAt && sameSong(requestedSong, song) ? opts.startAt : 0;
 
     // 本曲音质档对齐：当前档不可用时（如偏好停在已不可用的档），会话内对齐到
     // 该曲最高可用档。匿名场景 qualities 不含无损（服务端已按实测规则产出），
@@ -467,38 +463,38 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     let srcIdx = -1;
     if (sourceList && sourceList.length > 0) {
       src = sourceList;
-      srcIdx = sourceList.findIndex((s) => s.id === song.id);
+      srcIdx = sourceList.findIndex((s) => sameSong(s, song));
     } else if (src.length > 0) {
-      srcIdx = src.findIndex((s) => s.id === song.id);
+      srcIdx = src.findIndex((s) => sameSong(s, song));
       if (srcIdx < 0) src = [];
     }
 
-    const songWithUrl = { ...song, url };
-    const index = newQueue.findIndex((s) => s.id === song.id);
-
+    if (sourceList && sourceList !== get().sourceList) shuffleKeys = [];
+    const songWithUrl = { ...song, url: resolved.url };
     set({
       currentSong: songWithUrl,
       isPlaying: true,
-      currentTime: 0,
+      currentTime: startAt,
+      duration: Number.isFinite(song.duration) ? Math.max(0, song.duration / 1000) : 0,
+      trialClip: false,
       queue: newQueue,
-      queueIndex: index >= 0 ? index : 0,
-      lyrics,
+      queueIndex: index,
+      lyrics: [],
       currentLyricIndex: -1,
       isLoading: false,
       sourceList: src,
       sourceIndex: srcIdx,
-      // 重播信号：URL 不变时 use-player 靠它触发 replay()（如单曲循环点下一首）
       replayNonce: get().replayNonce + 1,
     });
-
-    // 洗牌游标对齐到刚播放的歌曲（手动点选/自动连播都保持序列一致）
-    syncShuffleOrder(newQueue, song.id);
+    void loadLyrics(songWithUrl, resolved.match);
 
     // 预加载下一首
-    const nextIdx = (index >= 0 ? index : 0) + 1;
-    if (nextIdx < newQueue.length) {
+    const nextIdx = index + 1;
+    if (nextIdx < newQueue.length && newQueue[nextIdx].fee !== 1 && !get().blacklist.includes(newQueue[nextIdx].id)) {
       prefetchSongUrl(newQueue[nextIdx]);
     }
+    // 失败后重取同一首的地址，不应重复累计播放次数。
+    if (opts?.freshUrl && sameSong(song, requestedSong)) return;
 
     // 添加到播放历史
     get().addToHistory(song);
@@ -515,8 +511,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ playCounts: trimmed });
   },
 
-  togglePlay: () => set((s) => ({ isPlaying: !s.isPlaying })),
-  setPlaying: (playing) => set({ isPlaying: playing }),
+  togglePlay: () => get().setPlaying(!get().isLoading && !get().isPlaying),
+  setPlaying: (playing) => {
+    if (playing) {
+      if (get().currentSong) set({ isPlaying: true });
+    } else {
+      // 在取址过程中按暂停（快捷键、系统媒体键、睡眠计时器）也应生效。
+      if (get().isLoading) playGeneration++;
+      set({ isPlaying: false, isLoading: false });
+    }
+  },
   setCurrentTime: (time) => set({ currentTime: time }),
   setDuration: (duration) => set({ duration }),
   setVolume: (volume) => {
@@ -528,6 +532,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }, 500);
   },
   setPlayMode: (mode) => {
+    if (mode !== get().playMode) shuffleKeys = [];
     saveToStorage(STORAGE_KEYS.playMode, mode);
     set({ playMode: mode });
   },
@@ -537,85 +542,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   nextSong: (fromEnd = false) => {
-    const { queue, queueIndex, playMode, currentSong, sourceList, sourceIndex } = get();
-    if (queue.length === 0) return;
-
-    const listNext = sourceIndex >= 0 ? nextPlayableInSource(sourceList, sourceIndex, 1) : null;
-
-    // 单曲队列（点播场景）：手动切歌与自然播完都统一处理，避免落到洗牌逻辑
-    // （队列只有 1 首时洗牌序列也只有 1 个，会返回自己 → 表现为"播完重播原曲"）
-    if (queue.length <= 1 && currentSong) {
-      // 单曲循环：严格重播当前歌（手动切歌与自然播完一致）
-      if (playMode === "single") {
-        get().playSong(currentSong, queue);
-        return;
-      }
-      // 随机模式从来源列表随机挑；列表循环顺序下一首
-      const pick = pickNextFromSource(sourceList, sourceIndex, playMode, currentSong.id);
-      if (pick) {
-        get().playSong(pick, [pick]);
-        return;
-      }
-      // 来源列表到头或没有来源：自然播完 → 停止（纯净队列模型）；手动切歌 → 重播
-      if (fromEnd) {
-        set({ isPlaying: false });
-        return;
-      }
-      get().playSong(currentSong, queue);
-      return;
-    }
-
-    // 多曲队列播完（自然播完且是最后一首，列表循环模式）→ 退出队列，
-    // 续播来源列表的下一首（续播的歌不进队列）；无来源则循环回队首
-    if (playMode === "list" && currentSong && fromEnd && queueIndex >= queue.length - 1) {
-      // 来源列表还有下一首、且不是绕回队列开头（绕回属于列表循环）
-      if (listNext && !(queue.length > 1 && listNext.id === queue[0].id)) {
-        get().playSong(listNext, [listNext]);
-        return;
-      }
-      get().playSong(queue[(queueIndex + 1) % queue.length], queue);
-      return;
-    }
-
-    let nextIndex: number;
-    if (playMode === "shuffle") {
-      // 真洗牌：按洗牌序列顺序播，整轮不重复；一轮播完重新洗牌开始新一轮
-      nextIndex = nextShuffleIndex(queue, queueIndex);
-    } else if (playMode === "single") {
-      nextIndex = queueIndex;
-    } else {
-      nextIndex = (queueIndex + 1) % queue.length;
-    }
-
-    get().playSong(queue[nextIndex], queue);
+    if (fromEnd) set({ isPlaying: false, currentTime: 0 });
+    stepTrack(get(), 1, fromEnd);
   },
 
-  prevSong: () => {
-    const { queue, queueIndex, playMode, currentSong, sourceList, sourceIndex } = get();
-    if (queue.length === 0) return;
-
-    // 单曲队列（非单曲循环）：手动上一首沿来源列表往回走
-    if (queue.length <= 1 && playMode !== "single" && currentSong) {
-      const listPrev = sourceIndex >= 0 ? nextPlayableInSource(sourceList, sourceIndex, -1) : null;
-      if (listPrev) {
-        get().playSong(listPrev, [listPrev]);
-        return;
-      }
-      get().playSong(currentSong, queue);
-      return;
-    }
-
-    if (playMode === "shuffle") {
-      // 随机模式下"上一首"沿洗牌序列回退
-      const prevIndex = prevShuffleIndex(queue, queueIndex);
-      get().playSong(queue[prevIndex], queue);
-      return;
-    }
-    const prevIndex = queueIndex <= 0 ? queue.length - 1 : queueIndex - 1;
-    get().playSong(queue[prevIndex], queue);
-  },
-
-  setQueue: (songs) => set({ queue: songs }),
+  prevSong: () => stepTrack(get(), -1),
 
   // 拖拽排序：重排后同步修正 queueIndex，使其继续指向正在播放的歌曲
   reorderQueue: (from, to) => {
@@ -626,7 +557,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!moved) return;
     reordered.splice(to, 0, moved);
     const newIdx = currentSong
-      ? reordered.findIndex((s) => s.id === currentSong.id)
+      ? reordered.findIndex((s) => sameSong(s, currentSong))
       : queueIndex;
     set({ queue: reordered, queueIndex: newIdx >= 0 ? newIdx : queueIndex });
   },
@@ -635,7 +566,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   removeFromQueue: (index) => {
     const { queue, queueIndex, currentSong } = get();
     if (index < 0 || index >= queue.length) return;
-    if (currentSong && queue[index].id === currentSong.id) return;
+    if (currentSong && sameSong(queue[index], currentSong)) return;
     const newQueue = queue.filter((_, i) => i !== index);
     const newIdx = queueIndex > index ? queueIndex - 1 : queueIndex;
     set({ queue: newQueue, queueIndex: newIdx });
@@ -652,37 +583,45 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const { queue, queueIndex, currentSong } = get();
     if (queue.length === 0 || queueIndex < 0 || !currentSong) {
       // 没有播放上下文：直接把队列设为这一首并从它开始播
-      set({ queue: [song], queueIndex: 0 });
       get().playSong(song, [song]);
       return;
     }
-    // 移除队列中已有的同一首（正在播放的那首除外）
-    const filtered = queue.filter(
-      (s, i) => !(s.id === song.id && i !== queueIndex)
-    );
-    // 插到当前歌曲之后（queueIndex 不变：插入点在其后）
-    const insertAt = Math.min(queueIndex + 1, filtered.length);
-    filtered.splice(insertAt, 0, song);
-    set({ queue: filtered, queueIndex });
+    if (sameSong(currentSong, song)) return;
+    // 目标原本排在当前曲前方时，移除后当前曲的下标会前移。
+    const filtered = queue.filter((s) => !sameSong(s, song));
+    const currentIndex = filtered.findIndex((s) => sameSong(s, currentSong));
+    filtered.splice(currentIndex + 1, 0, song);
+    if (get().playMode === "shuffle") {
+      syncShuffleOrder(filtered, currentSong);
+      shuffleKeys = shuffleKeys.filter((k) => k !== songKey(song));
+      shuffleKeys.splice(shuffleKeys.indexOf(songKey(currentSong)) + 1, 0, songKey(song));
+    }
+    set({ queue: filtered, queueIndex: currentIndex });
   },
 
   setCurrentLyricIndex: (index) => set({ currentLyricIndex: index }),
   setLyrics: (lyrics) => set({ lyrics }),
 
   toggleFavorite: (song: Song) => {
-    const { favoriteSongs } = get();
-    const isFav = favoriteSongs.some((s) => s.id === song.id);
-
-    let newFavoriteSongs: Song[];
-    if (isFav) {
-      newFavoriteSongs = favoriteSongs.filter((s) => s.id !== song.id);
-    } else {
-      newFavoriteSongs = [...favoriteSongs, song];
+    // 按用户看到的心形决定增删，写入前重读，保留其他标签页刚保存的歌曲。
+    const remove = get().favorites.includes(song.id);
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORAGE_KEYS.favorites) ?? "[]");
+      if (!Array.isArray(stored) || !stored.every(isSong)) {
+        useToastStore.getState().showToast("本地收藏格式异常，未覆盖原数据", "error");
+        return;
+      }
+      const songs = stored.filter((s) => s.id !== song.id);
+      if (!remove) {
+        const copy = { ...song };
+        delete copy.url;
+        songs.push(copy);
+      }
+      localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(songs));
+      set({ favorites: songs.map((s) => s.id), favoriteSongs: songs });
+    } catch {
+      useToastStore.getState().showToast("收藏保存失败，请检查浏览器存储权限和剩余空间", "error");
     }
-
-    const newFavorites = newFavoriteSongs.map((s) => s.id);
-    saveToStorage(STORAGE_KEYS.favorites, newFavoriteSongs);
-    set({ favorites: newFavorites, favoriteSongs: newFavoriteSongs });
   },
 
   isFavorite: (songId) => get().favorites.includes(songId),
@@ -701,7 +640,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   setShowQueue: (show) => set({ showQueue: show }),
-  setLoading: (loading) => set({ isLoading: loading }),
 
   setTheme: (theme) => {
     saveToStorage("flowsound_theme", theme);
@@ -742,10 +680,42 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setSleepAtEndOfTrack: (on) => set({ sleepAtEndOfTrack: on }),
 }));
 
-// 播放快照保存：静态部分变化后 1s 防抖写入（大对象，切歌/改队列才触发）；
-// 进度/时长每秒一次写小对象（播放中持续发生）。两键合并读，见 loadPlaybackSnapshot。
+// 静态队列防抖，动态进度节流。连续播放时每秒都会产生新进度，不能用 1s 防抖，
+// 否则倍速播放或后台节流时计时器会被反复取消，长时间没有一次落盘。
 let staticTimer: ReturnType<typeof setTimeout> | null = null;
 let liveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveStatic() {
+  staticTimer = null;
+  const { currentSong, queue, queueIndex, sourceList, sourceIndex } = usePlayerStore.getState();
+  try {
+    localStorage.setItem(PB_STATIC_KEY, JSON.stringify({ currentSong, queue, queueIndex, sourceList, sourceIndex }));
+    localStorage.removeItem(PLAYBACK_SNAPSHOT_KEY);
+  } catch { /* ignore */ }
+}
+
+function saveProgress() {
+  liveTimer = null;
+  const { currentSong, currentTime, duration } = usePlayerStore.getState();
+  if (currentSong) saveToStorage(PB_LIVE_KEY, { songKey: songKey(currentSong), currentTime, duration });
+}
+
+export function flushPlaybackSnapshot() {
+  if (staticTimer) {
+    clearTimeout(staticTimer);
+    saveStatic();
+  }
+  if (liveTimer) {
+    clearTimeout(liveTimer);
+    saveProgress();
+  }
+  if (volumeSaveTimer) {
+    clearTimeout(volumeSaveTimer);
+    volumeSaveTimer = null;
+    saveToStorage(STORAGE_KEYS.volume, usePlayerStore.getState().volume);
+  }
+}
+
 usePlayerStore.subscribe((state, prev) => {
   const staticChanged =
     state.currentSong !== prev.currentSong ||
@@ -754,37 +724,25 @@ usePlayerStore.subscribe((state, prev) => {
     state.sourceList !== prev.sourceList ||
     state.sourceIndex !== prev.sourceIndex;
   const liveChanged =
+    state.currentSong !== prev.currentSong ||
     Math.floor(state.currentTime) !== Math.floor(prev.currentTime) ||
     state.duration !== prev.duration;
-  if (!staticChanged && !liveChanged) return;
 
   if (staticChanged) {
     if (staticTimer) clearTimeout(staticTimer);
-    staticTimer = setTimeout(() => {
-      staticTimer = null;
-      try {
-        localStorage.setItem(PB_STATIC_KEY, JSON.stringify({
-          currentSong: state.currentSong,
-          queue: state.queue,
-          queueIndex: state.queueIndex,
-          sourceList: state.sourceList,
-          sourceIndex: state.sourceIndex,
-        }));
-        // 老用户迁移成功后清掉旧合并键（进度已过期，留着会在双键缺失时被误读）
-        localStorage.removeItem(PLAYBACK_SNAPSHOT_KEY);
-      } catch { /* ignore */ }
-    }, 1000);
+    staticTimer = setTimeout(saveStatic, 1000);
   }
-  if (liveChanged) {
-    if (liveTimer) clearTimeout(liveTimer);
-    liveTimer = setTimeout(() => {
-      liveTimer = null;
-      try {
-        localStorage.setItem(PB_LIVE_KEY, JSON.stringify({
-          currentTime: state.currentTime,
-          duration: state.duration,
-        }));
-      } catch { /* ignore */ }
-    }, 1000);
-  }
+  if (liveChanged && !liveTimer) liveTimer = setTimeout(saveProgress, 1000);
 });
+
+/** 其他标签页和窗口对音乐库的变更，不必监听每秒写入的播放进度。 */
+export function syncLibrary(event: StorageEvent) {
+  if (event.storageArea !== localStorage) return;
+  if (event.key === STORAGE_KEYS.favorites || event.key === null) {
+    const songs = validSongs(loadFromStorage(STORAGE_KEYS.favorites, []));
+    usePlayerStore.setState({ favoriteSongs: songs, favorites: songs.map((s) => s.id) });
+  }
+  if (event.key === "flowsound_blacklist" || event.key === null) {
+    usePlayerStore.setState({ blacklist: readBlacklist() });
+  }
+}

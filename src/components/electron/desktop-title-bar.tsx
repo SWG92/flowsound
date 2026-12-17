@@ -11,17 +11,19 @@ import { getDesktop } from "@/lib/desktop";
  * 浏览器环境不渲染。
  */
 export function DesktopWindowControls() {
-  const [shell, setShell] = useState(false);
+  const shell = getDesktop();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    const d = getDesktop();
-    if (!d) return;
-    setShell(true);
+    if (!shell) return;
     // 挂上壳标记：globals.css 据此启用桌面壳专属样式（拖拽区等，不做布局位移）
     document.documentElement.classList.add("desktop-shell");
-    d.onWindowState?.((s) => setMaximized(!!s?.maximized));
-  }, []);
+    const unsubscribe = shell.onWindowState((s) => setMaximized(s.maximized));
+    return () => {
+      unsubscribe();
+      document.documentElement.classList.remove("desktop-shell");
+    };
+  }, [shell]);
 
   if (!shell) return null;
 

@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { getAnalyser } from "@/lib/equalizer";
 import { usePlayerStore } from "@/lib/store";
-import { PERFORMANCE_KEY } from "@/lib/constants";
 
 /**
  * 声浪流场（全屏播放页背景层）：原生 WebGL 片元着色器渲染的音频驱动流场。
@@ -123,11 +122,6 @@ function initGl(canvas: HTMLCanvasElement, getAccent: () => string | null): (() 
   const render = (now: number) => {
     if (!running) return;
     frame++;
-    // 性能模式：每 30 帧查一次开关，开启即休眠
-    if (frame % 30 === 0 && localStorage.getItem(PERFORMANCE_KEY) === "1") {
-      running = false;
-      return;
-    }
     // 闲置降频：未播放时每 2 帧渲染 1 帧（缓慢呼吸足够），省一半 GPU/CPU
     const playing = usePlayerStore.getState().isPlaying;
     if (!playing && frame % 2 === 1) {
@@ -192,7 +186,30 @@ function initGl(canvas: HTMLCanvasElement, getAccent: () => string | null): (() 
   };
 }
 
-export default function FlowCanvas({ accent, className }: { accent: string | null; className?: string }) {
+function subscribeToMotion(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+  media.addEventListener("change", onChange);
+  return () => {
+    observer.disconnect();
+    media.removeEventListener("change", onChange);
+  };
+}
+
+function motionEnabled() {
+  return !document.documentElement.classList.contains("performance") &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+type CanvasProps = { accent: string | null; className?: string };
+export default function FlowCanvas(props: CanvasProps) {
+  const enabled = useSyncExternalStore(subscribeToMotion, motionEnabled, () => false);
+  // 关闭时卸载以释放 WebGL 上下文，重新开启时在新画布上初始化。
+  return enabled ? <AnimatedCanvas {...props} /> : null;
+}
+
+function AnimatedCanvas({ accent, className }: CanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const accentRef = useRef(accent);
 

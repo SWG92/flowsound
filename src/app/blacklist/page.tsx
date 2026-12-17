@@ -36,16 +36,27 @@ export default function BlacklistPage() {
     return () => clearTimeout(t);
   }, []);
 
+  function updateBlacklist(next: Song[]) {
+    try {
+      localStorage.setItem("flowsound_blacklist", JSON.stringify(next.map((s) => s.id)));
+      usePlayerStore.setState({ blacklist: next.map((s) => s.id) });
+      setSongs(next);
+      localStorage.setItem("flowsound_blacklist_songs", JSON.stringify(next));
+      return true;
+    } catch {
+      showToast("黑名单未能完整保存，请检查存储空间", "error");
+      return false;
+    }
+  }
+
   function removeOne(songId: number) {
-    const blackIds: number[] = JSON.parse(localStorage.getItem("flowsound_blacklist") || "[]");
-    localStorage.setItem("flowsound_blacklist", JSON.stringify(blackIds.filter((id) => id !== songId)));
-    setSongs((prev) => prev.filter((s) => s.id !== songId));
+    if (!updateBlacklist(songs.filter((s) => s.id !== songId))) return;
     showToast("已从黑名单移除");
   }
 
   function clearAll() {
-    localStorage.setItem("flowsound_blacklist", JSON.stringify([]));
-    setSongs([]);
+    if (!window.confirm("确定要清空黑名单吗？")) return;
+    if (!updateBlacklist([])) return;
     showToast("黑名单已清空");
   }
 
@@ -78,7 +89,7 @@ export default function BlacklistPage() {
       ) : (
         <div className="rounded-2xl border border-border/40 overflow-hidden">
           {/* 表头 */}
-          <div className="grid grid-cols-[3rem_2.5rem_1fr_1fr_5rem_3rem] gap-3 px-4 py-2 text-xs text-muted-foreground uppercase tracking-wider border-b border-border/30">
+          <div className="grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)_2.5rem_2rem] sm:grid-cols-[3rem_2.5rem_1fr_1fr_5rem_3rem] gap-1 sm:gap-3 px-2 sm:px-4 py-2 text-xs text-muted-foreground uppercase tracking-wider border-b border-border/30">
             <div className="text-center">#</div>
             <div />
             <div>歌曲</div>
@@ -96,7 +107,7 @@ export default function BlacklistPage() {
               <div
                 key={song.id}
                 className={cn(
-                  "grid grid-cols-[3rem_2.5rem_1fr_1fr_5rem_3rem] gap-3 px-4 py-2 rounded-lg group items-center",
+                  "grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)_2.5rem_2rem] sm:grid-cols-[3rem_2.5rem_1fr_1fr_5rem_3rem] gap-1 sm:gap-3 px-2 sm:px-4 py-2 rounded-lg group items-center",
                   isCurrent && "bg-primary/10",
                   isPaid ? "cursor-not-allowed" : "cursor-pointer"
                 )}
@@ -170,7 +181,7 @@ export default function BlacklistPage() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-destructive hover:text-destructive"
+                    className="h-8 w-8 transition-opacity cursor-pointer text-destructive hover:text-destructive"
                     onClick={(e) => { e.stopPropagation(); removeOne(song.id); }}
                     title="移出黑名单"
                   >

@@ -16,19 +16,25 @@ export function ClientWrapper({ children }: { children: React.ReactNode }) {
   // 且桌面端内容由内嵌 localhost 服务器提供，根本不需要离线缓存。
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    if (getDesktop()) {
+    if (getDesktop() || process.env.NODE_ENV !== "production") {
       // 清掉历史遗留的 SW 注册，防止旧 SW 继续拦截请求
-      navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+      navigator.serviceWorker.getRegistration("/").then((registration) => {
+        if (registration?.active?.scriptURL === new URL("/sw.js", location.origin).href) {
+          return registration.unregister();
+        }
+      }).catch(() => {});
       return;
     }
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
   }, []);
 
   // 应用性能模式（设置页开关）：关闭背景模糊与光斑动画，低配设备更流畅
   useEffect(() => {
-    if (localStorage.getItem(PERFORMANCE_KEY) === "1") {
-      document.documentElement.classList.add("performance");
-    }
+    try {
+      if (localStorage.getItem(PERFORMANCE_KEY) === "1") {
+        document.documentElement.classList.add("performance");
+      }
+    } catch { /* 存储被禁用时使用默认设置 */ }
   }, []);
 
   // ChunkLoadError 自动恢复：热更新重建或重启 dev 服务器后，

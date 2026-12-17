@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { SongList } from "@/components/playlist/song-list";
-import { usePlayerStore } from "@/lib/store";
+import { playAll } from "@/lib/play-all";
 import { useToast } from "@/components/ui/toast";
 import { STORAGE_KEYS } from "@/lib/constants";
 import { logWarn } from "@/lib/logger";
@@ -25,18 +25,11 @@ interface Playlist {
 function loadPlaylists(): Playlist[] {
   if (typeof window === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]");
+    const items = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]");
+    return Array.isArray(items) ? items.filter((p) => typeof p?.name === "string" && Array.isArray(p.songs)) : [];
   } catch (error) {
     logWarn("Failed to load playlists:", error);
     return [];
-  }
-}
-
-function savePlaylists(playlists: Playlist[]) {
-  try {
-    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(playlists));
-  } catch (error) {
-    logWarn("Failed to save playlists:", error);
   }
 }
 
@@ -49,9 +42,6 @@ export default function PlaylistPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   // 歌单内搜索：歌单歌曲多时快速定位（按歌名/歌手/专辑匹配）
   const [search, setSearch] = useState("");
-  // 只订阅用到的 action：播放进度等 store 变化不再引发歌单页重渲染
-  const setQueue = usePlayerStore((s) => s.setQueue);
-  const playSong = usePlayerStore((s) => s.playSong);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -59,6 +49,24 @@ export default function PlaylistPage() {
     const t = setTimeout(() => setPlaylists(loadPlaylists()), 0);
     return () => clearTimeout(t);
   }, []);
+
+  const savePlaylists = (updated: Playlist[]) => {
+    try {
+      // 同一页也可能通过队列面板新建歌单，避免用旧快照覆盖更新。
+      const latest = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) ?? "[]");
+      if (JSON.stringify(latest) !== JSON.stringify(playlists)) {
+        setPlaylists(loadPlaylists());
+        showToast("歌单已变化，请核对后重试", "warning");
+        return false;
+      }
+      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(updated));
+      setPlaylists(updated);
+      return true;
+    } catch {
+      showToast("无法保存歌单，请检查浏览器存储权限和空间", "error");
+      return false;
+    }
+  };
 
   const activePlaylist = playlists.find((p) => p.id === activeId);
 
@@ -92,8 +100,7 @@ export default function PlaylistPage() {
       createdAt: Date.now(),
     };
     const updated = [...playlists, newPlaylist];
-    savePlaylists(updated);
-    setPlaylists(updated);
+    if (!savePlaylists(updated)) return;
     setNewName("");
     setDialogOpen(false);
     showToast(`歌单「${name}」已创建`, "success");
@@ -107,8 +114,7 @@ export default function PlaylistPage() {
     if (!deleteId) return;
     const deleted = playlists.find((p) => p.id === deleteId);
     const updated = playlists.filter((p) => p.id !== deleteId);
-    savePlaylists(updated);
-    setPlaylists(updated);
+    if (!savePlaylists(updated)) return;
     if (activeId === deleteId) setActiveId(null);
     setDeleteId(null);
     if (deleted) {
@@ -116,11 +122,6 @@ export default function PlaylistPage() {
     }
   };
 
-  const handlePlayAll = (songs: Song[]) => {
-    if (songs.length === 0) return;
-    setQueue(songs);
-    playSong(songs[0], songs, songs);
-  };
 
   // 从歌单移除歌曲（歌单详情页菜单）
   const handleRemoveFromPlaylist = (song: Song) => {
@@ -130,8 +131,7 @@ export default function PlaylistPage() {
         ? { ...p, songs: p.songs.filter((s) => s.id !== song.id) }
         : p
     );
-    savePlaylists(updated);
-    setPlaylists(updated);
+    if (!savePlaylists(updated)) return;
     showToast("已从歌单移除");
   };
 
@@ -141,11 +141,14 @@ export default function PlaylistPage() {
 
   const handleRename = () => {
     if (!renameId || !renameName.trim()) return;
+    if (playlists.some((p) => p.id !== renameId && p.name === renameName.trim())) {
+      showToast("已存在同名歌单", "error");
+      return;
+    }
     const updated = playlists.map((p) =>
       p.id === renameId ? { ...p, name: renameName.trim() } : p
     );
-    savePlaylists(updated);
-    setPlaylists(updated);
+    if (!savePlaylists(updated)) return;
     showToast(`已重命名为「${renameName.trim()}」`, "success");
     setRenameId(null);
     setRenameName("");
@@ -153,7 +156,7 @@ export default function PlaylistPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-2 items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <ListMusic className="h-6 w-6 text-primary" />
@@ -177,7 +180,7 @@ export default function PlaylistPage() {
                 placeholder="输入歌单名称..."
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+                onKeyDown={(e) => !e.nativeEvent.isComposing && e.key === "Enter" && handleCreate()}
               />
               <Button
                 onClick={handleCreate}
@@ -193,9 +196,9 @@ export default function PlaylistPage() {
 
       {activePlaylist ? (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
             <div>
-              <h2 className="text-lg font-semibold">{activePlaylist.name}</h2>
+              <h2 className="text-lg break-all font-semibold">{activePlaylist.name}</h2>
               <p className="text-sm text-muted-foreground">
                 {search.trim()
                   ? `${displaySongs.length} / ${activePlaylist.songs.length} 首歌曲`
@@ -208,7 +211,7 @@ export default function PlaylistPage() {
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    handlePlayAll(search.trim() ? displaySongs : activePlaylist.songs)
+                    playAll(search.trim() ? displaySongs : activePlaylist.songs)
                   }
                   disabled={displaySongs.length === 0}
                   className="cursor-pointer"
@@ -283,7 +286,6 @@ export default function PlaylistPage() {
                         return { ...p, songs: reordered };
                       });
                       savePlaylists(updated);
-                      setPlaylists(updated);
                     }
               }
             />
@@ -311,7 +313,8 @@ export default function PlaylistPage() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="absolute top-2 right-2 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                  aria-label={`删除歌单 ${playlist.name}`}
+                  className="absolute top-2 right-2 h-6 w-6 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleDelete(playlist.id);
@@ -324,10 +327,10 @@ export default function PlaylistPage() {
                   <Button
                     variant="secondary"
                     size="icon"
-                    className="absolute bottom-3 right-3 w-9 h-9 rounded-full opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-md"
+                    className="absolute bottom-3 right-3 w-9 h-9 rounded-full md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shadow-md"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handlePlayAll(playlist.songs);
+                      playAll(playlist.songs);
                     }}
                     title="播放全部"
                   >
@@ -408,7 +411,7 @@ export default function PlaylistPage() {
               placeholder="输入新的歌单名称..."
               value={renameName}
               onChange={(e) => setRenameName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleRename()}
+              onKeyDown={(e) => !e.nativeEvent.isComposing && e.key === "Enter" && handleRename()}
               autoFocus
             />
             <Button

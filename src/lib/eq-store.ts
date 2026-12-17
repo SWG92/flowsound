@@ -51,7 +51,7 @@ function loadPreset(): EQPresetName {
   if (typeof window === "undefined") return "normal";
   try {
     const stored = localStorage.getItem("flowsound_eq_preset");
-    if (stored && stored in EQ_PRESETS) return stored as EQPresetName;
+    if (stored && Object.hasOwn(EQ_PRESETS, stored)) return stored as EQPresetName;
   } catch {
     // ignore
   }
@@ -63,7 +63,13 @@ function loadBands(): EQBand[] {
   try {
     const stored = localStorage.getItem(STORAGE_KEYS.eqSettings);
     if (stored) {
-      return JSON.parse(stored);
+      const bands = JSON.parse(stored);
+      if (Array.isArray(bands) && bands.length === EQ_BANDS.length) {
+        return EQ_BANDS.map((band, i) => {
+          const gain = bands[i]?.gain;
+          return { ...band, gain: Number.isFinite(gain) ? Math.max(-12, Math.min(12, gain)) : 0 };
+        });
+      }
     }
   } catch {
     // ignore
@@ -79,6 +85,13 @@ function loadEnabled(): boolean {
     // ignore
   }
   return false;
+}
+
+function saveBands(bands: EQBand[], preset: EQPresetName) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.eqSettings, JSON.stringify(bands));
+    localStorage.setItem("flowsound_eq_preset", preset);
+  } catch { /* 保留本次会话的均衡器设置 */ }
 }
 
 interface EQStore {
@@ -109,22 +122,20 @@ export const useEQStore = create<EQStore>((set, get) => ({
     const bands = get().bands.map((b, i) =>
       i === index ? { ...b, gain: Math.max(-12, Math.min(12, gain)) } : b
     );
-    localStorage.setItem(STORAGE_KEYS.eqSettings, JSON.stringify(bands));
+    saveBands(bands, "custom");
     set({ bands, preset: "custom" });
   },
 
   setPreset: (preset: EQPresetName) => {
     const gains = EQ_PRESETS[preset];
     const bands = EQ_BANDS.map((b, i) => ({ ...b, gain: gains[i] ?? 0 }));
-    localStorage.setItem(STORAGE_KEYS.eqSettings, JSON.stringify(bands));
-    localStorage.setItem("flowsound_eq_preset", preset);
+    saveBands(bands, preset);
     set({ bands, preset });
   },
 
   resetBands: () => {
     const bands = getDefaultBands();
-    localStorage.setItem(STORAGE_KEYS.eqSettings, JSON.stringify(bands));
-    localStorage.setItem("flowsound_eq_preset", "normal");
+    saveBands(bands, "normal");
     set({ bands, preset: "normal" });
   },
 }));

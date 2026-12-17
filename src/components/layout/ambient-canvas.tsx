@@ -18,6 +18,8 @@ const TINT: Record<ThemePreset, string> = {
  */
 export function AmbientCanvas() {
   const preset = usePlayerStore((s) => s.themePreset);
+  const fullPlayer = usePlayerStore((s) => s.showFullPlayer && !!s.currentSong);
+  if (fullPlayer) return null;
   return (
     <FlowCanvas
       accent={TINT[preset] ?? TINT.aurora}

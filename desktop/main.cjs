@@ -51,8 +51,7 @@ function isPortFree(port) {
 }
 
 // 用 Electron 自带的 Node 运行 standalone server.js（ELECTRON_RUN_AS_NODE），
-// 用户机器无需安装 Node。NODE_TLS_REJECT_UNAUTHORIZED=0 与本地构建一致（上游音乐
-// 接口与本机证书链问题历史依赖，见 package.json build 脚本）；传 --secure 可强制校验
+// 沿用 Node 默认的 HTTPS 证书校验。
 function spawnServer(serverDir, port) {
   const entry = path.join(serverDir, "server.js");
   if (!fs.existsSync(entry)) return null;
@@ -62,7 +61,6 @@ function spawnServer(serverDir, port) {
     PORT: String(port),
     HOSTNAME: "127.0.0.1",
   };
-  if (!process.argv.includes("--secure")) baseEnv.NODE_TLS_REJECT_UNAUTHORIZED = "0";
   const proc = spawn(process.execPath, [entry], {
     cwd: serverDir,
     env: baseEnv,
@@ -235,6 +233,9 @@ function createWindow() {
     icon: appIcon(),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
       // 默认节流即可：音频播放由 Howler 驱动不受影响；隐藏到托盘时
       // 定时器/渲染降频反而省 CPU（桌面歌词功能已移除，无实时同步需求）
     },
@@ -254,7 +255,14 @@ function createWindow() {
     closeSplash();
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
   }, 15000);
-  mainWindow.loadURL(`http://127.0.0.1:${serverPort}`);
+  const appOrigin = `http://127.0.0.1:${serverPort}`;
+  // 只有内嵌应用能在带有 preload 桥的窗口中打开。
+  const restrictNavigation = (event, url) => {
+    if (URL.parse(url)?.origin !== appOrigin) event.preventDefault();
+  };
+  mainWindow.webContents.on("will-navigate", restrictNavigation);
+  mainWindow.webContents.on("will-redirect", restrictNavigation);
+  mainWindow.loadURL(appOrigin);
 
   // 窗口状态记忆：尺寸/位置变化防抖落盘
   mainWindow.on("resize", queueSaveWindowState);
@@ -275,7 +283,7 @@ function createWindow() {
 
   // 站外链接一律走系统浏览器
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url) && !url.startsWith(`http://127.0.0.1:${serverPort}`)) {
+    if (/^https?:/i.test(url) && URL.parse(url)?.origin !== appOrigin) {
       shell.openExternal(url);
     }
     return { action: "deny" };

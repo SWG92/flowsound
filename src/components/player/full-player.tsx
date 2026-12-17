@@ -5,12 +5,11 @@ import dynamic from "next/dynamic";
 import { ChevronDown, Heart, Loader2, MessageCircle, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Shuffle } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
-import { cn, getCoverUrl } from "@/lib/utils";
+import { cn, coverImage, fallbackCover, getCoverUrl } from "@/lib/utils";
 import { ProgressFill } from "./progress";
 import { CommentsDialog } from "./comments-dialog";
 import { VisualizerBars } from "./visualizer-bars";
 import { useDominantColor } from "@/hooks/use-dominant-color";
-import { PERFORMANCE_KEY } from "@/lib/constants";
 import type { PlayMode } from "@/lib/types";
 
 // 声浪流场：懒加载（首次展开全屏页才拉取 chunk），纯 WebGL 单 pass
@@ -42,7 +41,8 @@ export function FullPlayer() {
   const setLyricTrans = usePlayerStore((s) => s.setLyricTrans);
   // 当前歌词是否含译文（决定"译"按钮是否显示）
   const hasTrans = usePlayerStore((s) => (s.lyrics ?? []).some((l) => l.transText));
-  const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);  const fav = usePlayerStore((s) => (s.currentSong ? s.favorites.includes(s.currentSong.id) : false));
+  const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
+  const fav = usePlayerStore((s) => (s.currentSong ? s.favorites.includes(s.currentSong.id) : false));
 
   // 专辑主色（Material You 式动态取色）：浸染背景与控制元素，失败降级为原配色。
   // hook 必须在 early return 之前调用（React 规则）
@@ -85,11 +85,11 @@ export function FullPlayer() {
   useEffect(() => {
     if (!fullOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !usePlayerStore.getState().showQueue) setFullOpen(false);
+      if (e.key === "Escape" && !e.defaultPrevented && !showComments && !usePlayerStore.getState().showQueue) setFullOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullOpen, setFullOpen]);
+  }, [fullOpen, setFullOpen, showComments]);
 
   // 歌词自动滚动。不用 scrollIntoView(block:"center")：末尾几行后方内容不足时
   // 浏览器为满足"居中"会过度滚动（配合 smooth 动画表现为整块歌词向上喷出/抖动，
@@ -145,6 +145,12 @@ export function FullPlayer() {
   const touchAxisRef = useRef<"x" | "y" | null>(null);
 
   const onTouchStart = (e: React.TouchEvent) => {
+    // 拖动进度条不应触发左右切歌，手动翻歌词不应触发下滑关闭。
+    const target = e.target as Element;
+    if (e.touches.length !== 1 || target.closest('button,[data-slot="slider"]')) {
+      touchStartRef.current = null;
+      return;
+    }
     touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     touchAxisRef.current = null;
     pokeControls();
@@ -158,7 +164,7 @@ export function FullPlayer() {
       if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) touchAxisRef.current = "x";
       else if (Math.abs(dy) > 14) touchAxisRef.current = "y";
     }
-    if (touchAxisRef.current === "y" && dy > 0) setDragY(dy);
+    if (touchAxisRef.current === "y" && !containerRef.current?.contains(e.target as Node)) setDragY(Math.max(0, dy));
   };
   const onTouchEnd = (e: React.TouchEvent) => {
     const start = touchStartRef.current;
@@ -187,6 +193,7 @@ export function FullPlayer() {
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={() => { touchStartRef.current = null; touchAxisRef.current = null; setDragY(0); }}
       onMouseMove={pokeControls}
       style={{
         transform: dragY ? `translateY(${dragY}px)` : undefined,
@@ -197,7 +204,7 @@ export function FullPlayer() {
       {/* 背景：封面高斯模糊放大 + 主色浸染遮罩 */}
       {cover && (
         <img
-          src={cover + "?param=600y600"}
+          src={coverImage(currentSong, 600)} onError={fallbackCover}
           alt=""
           className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl"
         />
@@ -205,12 +212,7 @@ export function FullPlayer() {
       <div className="absolute inset-0 bg-black/55" />
       {accent && <div className="absolute inset-0" style={{ background: "var(--accent-soft)" }} />}
       {/* 声浪流场：音频驱动的 WebGL 流场，随鼓点加速/提亮（性能模式下不渲染） */}
-      {typeof window !== "undefined" && localStorage.getItem(PERFORMANCE_KEY) !== "1" && (
-        <FlowCanvas
-          accent={accent}
-          className="absolute inset-0 w-full h-full pointer-events-none mix-blend-screen opacity-70"
-        />
-      )}
+      <FlowCanvas accent={accent} className="absolute inset-0 w-full h-full pointer-events-none mix-blend-screen opacity-70" />
 
       {/* 桌面壳拖拽区：铺顶部按钮之间的空档（左按钮区/中标题/右按钮区物理隔离） */}
       <div className="fs-drag-strip" style={{ left: 90, width: "24%", top: 0, height: 60 }} />
@@ -279,7 +281,7 @@ export function FullPlayer() {
               )}
             >
               {cover ? (
-                <img src={cover + "?param=500y500"} alt={currentSong.name} className="w-full h-full object-cover" />
+                <img src={coverImage(currentSong, 500)} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full bg-white/10 flex items-center justify-center text-6xl">🎵</div>
               )}

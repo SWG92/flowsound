@@ -1,6 +1,7 @@
 import type { Song, SearchResult, LyricLine, MusicPlatform } from "./types";
 import { CLIENT_FETCH_TIMEOUT, CACHE_TTL, STORAGE_KEYS, DEFAULT_PLAYLIST_IDS, AUDIO_QUALITY } from "./constants";
 import type { AudioQuality } from "./constants";
+import { mergeSongs } from "./song-list";
 import { parseLRC } from "./parse-lrc";
 
 // 简单内存缓存
@@ -33,15 +34,17 @@ export function clearApiCache() {
 
 async function fetchJSON<T>(
   fn: string,
-  params?: Record<string, string>
+  params?: Record<string, string>,
+  signal?: AbortSignal
 ): Promise<T> {
   const url = new URL("/api/music", window.location.origin);
   url.searchParams.set("fn", fn);
   if (params) {
     Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   }
+  const timeout = AbortSignal.timeout(CLIENT_FETCH_TIMEOUT);
   const res = await fetch(url.toString(), {
-    signal: AbortSignal.timeout(CLIENT_FETCH_TIMEOUT),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
     // 绕过浏览器 HTTP 缓存：本层已有内存缓存（Map），HTTP 缓存属重复；
     // 且响应结构升级时（如新增字段）旧缓存会让客户端 30 分钟拿不到新结构
     cache: "no-store",
@@ -59,7 +62,8 @@ export async function searchSongs(
   keywords: string,
   page = 1,
   limit = 30,
-  platform: MusicPlatform = "netease"
+  platform: MusicPlatform = "netease",
+  signal?: AbortSignal
 ): Promise<SearchResult> {
   const cacheKey = `search:${platform}:${keywords}:${page}:${limit}`;
   const cached = getCached<SearchResult>(cacheKey);
@@ -71,9 +75,9 @@ export async function searchSongs(
     offset: String(offset),
     limit: String(limit),
     platform,
-  });
-
-  setCache(cacheKey, data);
+  }, signal);
+  if (!Array.isArray(data?.songs)) throw new Error("无效的搜索响应");
+  if (!data.limited) setCache(cacheKey, data);
   return data;
 }
 
@@ -82,55 +86,38 @@ export async function searchSongs(
 export async function searchAllPlatforms(
   keywords: string,
   page = 1,
-  limit = 30
+  limit = 30,
+  signal?: AbortSignal,
+  onSource?: (songs: Song[]) => void,
+  endPages: Partial<Record<MusicPlatform, number>> = {}
 ): Promise<SearchResult> {
-  const cacheKey = `search:all:${keywords}:${page}:${limit}`;
-  const cached = getCached<SearchResult>(cacheKey);
-  if (cached) return cached;
-
-  // 酷狗优先：网易云/QQ 匿名搜索退化严重（热门歌曲常只返回翻奏版），
-  // 酷狗是唯一稳定返回原版的平台；合并顺序即结果排序，把高质量源放前面
-  const platforms: MusicPlatform[] = ["kugou", "netease", "qq"];
-  const perPlatform = Math.ceil(limit / platforms.length);
-
+  const all: MusicPlatform[] = ["kugou", "netease", "qq"];
+  const platforms = all.filter((id) => page <= (endPages[id] ?? Infinity));
+  const perPlatform = Math.ceil(limit / all.length);
   const results = await Promise.allSettled(
-    platforms.map((p) => searchSongs(keywords, page, perPlatform, p))
+    platforms.map(async (p) => {
+      const result = await searchSongs(keywords, page, perPlatform, p, signal);
+      if (!signal?.aborted && result.songs.length) onSource?.(result.songs);
+      return result;
+    })
   );
+  signal?.throwIfAborted();
+  const failedPlatforms = platforms.filter((_, i) => results[i].status === "rejected");
+  const successful = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (!successful.length) throw new Error("所有平台均未响应");
 
-  // 合并去重（同名 + 同歌手视为重复）
-  const seen = new Set<string>();
-  const merged: Song[] = [];
-  let totalCount = 0; // 各平台报告的总量（去重前，作近似展示值）
-  let anyHasMore = false;
-
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    totalCount += r.value.total || 0;
-    if (r.value.hasMore) anyHasMore = true;
-    for (const song of r.value.songs) {
-      // 去重键：歌名 + 全部歌手（排序后比较，跨平台歌手顺序不一致也能去重，
-      // 如酷狗「温岚、周杰伦」与网易云「周杰伦/温岚」视为同一首）
-      const artistKey = (song.artists || [])
-        .map((a) => a.name.trim())
-        .filter(Boolean)
-        .sort()
-        .join("/");
-      const key = `${song.name}|${artistKey}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        merged.push(song);
-      }
-    }
-  }
-
-  const result: SearchResult = {
-    songs: merged.slice(0, limit),
-    total: totalCount,
-    hasMore: anyHasMore,
+  // 每个平台独立缓存成功结果。重试时只请求缺失的平台，失败不会固化为空列表。
+  return {
+    songs: mergeSongs(...successful.map((r) => r.songs)).slice(0, limit),
+    total: successful.reduce((sum, r) => sum + (r.total || 0), 0),
+    hasMore: successful.some((r) => r.hasMore),
+    failedPlatforms,
+    limited: successful.some((r) => r.limited),
+    exhaustedPlatforms: platforms.filter((_, i) => {
+      const result = results[i];
+      return result.status === "fulfilled" && !result.value.hasMore;
+    }),
   };
-
-  setCache(cacheKey, result);
-  return result;
 }
 
 // ============ 歌曲播放 URL ============
@@ -160,26 +147,17 @@ export async function getSongUrl(
   };
   if (platformId) params.platformId = platformId;
 
-  let data = await fetchJSON<{ data?: Array<{ url: string }>; url?: string }>(
+  if (fresh) {
+    cache.delete(cacheKey);
+    params.fresh = "1";
+  }
+  const data = await fetchJSON<{ data?: Array<{ url: string }>; url?: string }>(
     "song/url",
     params
   );
 
-  // 上游取址失败率不低（实测抽样约 50% 返回空），失败时原音质重试一次，
-  // 能明显提升点播成功率；重试仍失败才交给上层走跨平台回退
-  let url = extractUrl(data);
-  if (!url) {
-    try {
-      data = await fetchJSON<{ data?: Array<{ url: string }>; url?: string }>(
-        "song/url",
-        params
-      );
-      url = extractUrl(data);
-    } catch {
-      // 忽略：交给上层回退
-    }
-  }
-
+  // 服务端已在同音质下重试，避免前后端嵌套重试拖延其他来源。
+  const url = extractUrl(data);
   if (url) setCache(cacheKey, url);
   return url;
 }
@@ -202,11 +180,11 @@ export interface SearchSuggest {
 const EMPTY_SUGGEST: SearchSuggest = { artists: [], songs: [] };
 
 /** 搜索联想（输入时实时建议）。失败静默返回空，不打扰输入。 */
-export async function searchSuggest(keywords: string): Promise<SearchSuggest> {
+export async function searchSuggest(keywords: string, signal?: AbortSignal): Promise<SearchSuggest> {
   const kw = keywords.trim();
   if (!kw) return EMPTY_SUGGEST;
   try {
-    return await fetchJSON<SearchSuggest>("suggest", { keywords: kw });
+    return await fetchJSON<SearchSuggest>("suggest", { keywords: kw }, signal);
   } catch {
     return EMPTY_SUGGEST;
   }
@@ -237,7 +215,7 @@ export async function getLyrics(
   }>("lyric", params);
 
   if (Array.isArray(data)) {
-    setCache(cacheKey, data);
+    if (data.length) setCache(cacheKey, data);
     return data;
   }
 
@@ -245,7 +223,7 @@ export async function getLyrics(
   const lrc = data.lrc?.lyric || "";
   const tLrc = data.tlyric?.lyric || "";
   const result = parseLRC(lrc, tLrc);
-  setCache(cacheKey, result);
+  if (result.length) setCache(cacheKey, result);
   return result;
 }
 
@@ -276,49 +254,32 @@ function getStoredQuality(): AudioQuality {
 
 // ============ 热门/歌单（始终用网易云） ============
 
-export async function getHotSongs(): Promise<Song[]> {
-  const cacheKey = "netease:hot";
-  const cached = getCached<Song[]>(cacheKey);
-  if (cached) return cached;
+const pendingPlaylists = new Map<string, Promise<Song[]>>();
 
-  const data = await fetchJSON<{
+export function getPlaylistSongs(id: string | number): Promise<Song[]> {
+  const key = `netease:playlist:${id}`;
+  const cached = getCached<Song[]>(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = pendingPlaylists.get(key);
+  if (pending) return pending;
+
+  const request = fetchJSON<{
     result?: { tracks: Song[] };
     playlist?: { tracks: Song[] };
-  }>("playlist/detail", { id: DEFAULT_PLAYLIST_IDS.hot, platform: "netease" });
-  const tracks = data.result?.tracks || data.playlist?.tracks || [];
-  const result = tracks.slice(0, 50).map((s: Song) => ({ ...s, platform: "netease" as const, platformId: String(s.id) }));
-  setCache(cacheKey, result);
-  return result;
+    partial?: boolean;
+  }>("playlist/detail", { id: String(id), platform: "netease" }).then((data) => {
+    const tracks = data.result?.tracks || data.playlist?.tracks;
+    if (!Array.isArray(tracks) || !tracks.length) throw new Error("歌单暂无歌曲");
+    const result = tracks.map((s: Song) => ({ ...s, platform: "netease" as const, platformId: String(s.id) }));
+    if (!data.partial) setCache(key, result);
+    return result;
+  }).finally(() => pendingPlaylists.delete(key));
+  pendingPlaylists.set(key, request);
+  return request;
 }
 
-export async function getRisingSongs(): Promise<Song[]> {
-  const cacheKey = "netease:rising";
-  const cached = getCached<Song[]>(cacheKey);
-  if (cached) return cached;
-
-  const data = await fetchJSON<{
-    result?: { tracks: Song[] };
-    playlist?: { tracks: Song[] };
-  }>("playlist/detail", { id: DEFAULT_PLAYLIST_IDS.rising, platform: "netease" });
-  const tracks = data.result?.tracks || data.playlist?.tracks || [];
-  const result = tracks.slice(0, 50).map((s: Song) => ({ ...s, platform: "netease" as const, platformId: String(s.id) }));
-  setCache(cacheKey, result);
-  return result;
-}
-
-export async function getNewSongs(): Promise<Song[]> {
-  const cacheKey = "netease:new";
-  const cached = getCached<Song[]>(cacheKey);
-  if (cached) return cached;
-
-  const data = await fetchJSON<{
-    result?: { tracks: Song[] };
-    playlist?: { tracks: Song[] };
-  }>("playlist/detail", { id: DEFAULT_PLAYLIST_IDS.new, platform: "netease" });
-  const tracks = data.result?.tracks || data.playlist?.tracks || [];
-  const result = tracks.slice(0, 50).map((s: Song) => ({ ...s, platform: "netease" as const, platformId: String(s.id) }));
-  setCache(cacheKey, result);
-  return result;
+export async function getChartSongs(chart: keyof typeof DEFAULT_PLAYLIST_IDS) {
+  return (await getPlaylistSongs(DEFAULT_PLAYLIST_IDS[chart])).slice(0, 50);
 }
 
 // 预加载（带上歌曲自己的平台信息，否则非网易云歌曲会查错平台）

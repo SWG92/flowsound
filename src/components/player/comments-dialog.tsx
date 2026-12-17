@@ -49,12 +49,12 @@ function formatTime(ts: number): string {
  */
 function CommentContent({ content }: { content: string }) {
   // 匹配网易云表情 img 标签：<img src="https://p?.music.126.net/..."/>
-  const parts = content.split(/(<img\s+src="https:\/\/[^"]*music\.126\.net\/[^"]*"[^>]*\/?>)/g);
+  const parts = content.split(/(<img\s+src="https:\/\/(?:[\w-]+\.)*music\.126\.net\/[^"]*"[^>]*\/?>)/g);
 
   return (
     <p className="text-sm mt-0.5 break-words leading-relaxed">
       {parts.map((part, i) => {
-        const m = part.match(/^<img\s+src="(https:\/\/[^"]*music\.126\.net\/[^"]*)"[^>]*\/?>$/);
+        const m = part.match(/^<img\s+src="(https:\/\/(?:[\w-]+\.)*music\.126\.net\/[^"]*)"[^>]*\/?>$/);
         if (m) {
           return (
             <img
@@ -93,24 +93,26 @@ export function CommentsDialog({ song, open, onOpenChange }: CommentsDialogProps
     if (!append) setLoading(true);
     else setLoadingMore(true);
 
+    const signal = abortRef.current?.signal;
     fetch(`/api/music/comments?id=${songId}&limit=${PAGE_SIZE}&offset=${offset}`, {
-      signal: abortRef.current?.signal,
+      signal,
     })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data) => {
+        if (signal?.aborted) return;
         // 网易云响应里 hotComments（热门，固定不变）与 comments（最新，按 offset 分页）
         // 是两个列表：首页合并展示两者；"加载更多"只取 comments 继续分页 ——
         // 若仍优先取 hotComments，会把同样的热门评论再次追加，导致 React 重复 key
         const hot = Array.isArray(data.hotComments) ? data.hotComments : [];
         const latest = Array.isArray(data.comments) ? data.comments : [];
         const rawList = append ? latest : [...hot, ...latest];
-        const hasMoreRemote = (data.moreHot || data.more) ?? false;
+        const hasMoreRemote = !!data.more;
         const totalRemote = data.total ?? 0;
         setHasMore(hasMoreRemote);
         if (totalRemote > 0) setTotal(totalRemote);
 
         if (!Array.isArray(rawList) || rawList.length === 0) {
-          if (!append) setError("暂无评论，快来发表第一条吧");
+          if (!append && !loadLocalComments(songId).length) setError("暂无评论，快来发表第一条吧");
           else setHasMore(false);
           return;
         }
@@ -150,10 +152,11 @@ export function CommentsDialog({ song, open, onOpenChange }: CommentsDialogProps
         }
       })
       .catch((err) => {
-        if (err.name === "AbortError") return;
-        if (!append) setError("加载评论失败");
+        if (signal?.aborted || err.name === "AbortError") return;
+        if (!append && !loadLocalComments(songId).length) setError("加载评论失败");
       })
       .finally(() => {
+        if (signal?.aborted) return;
         setLoading(false);
         setLoadingMore(false);
       });
@@ -172,7 +175,16 @@ export function CommentsDialog({ song, open, onOpenChange }: CommentsDialogProps
       setError(null);
       setInput("");
       setLikedMap(loadLikes());
-      fetchComments(song.id, 0);
+      setTotal(0);
+      setHasMore(false);
+      setLoadingMore(false);
+      const local = loadLocalComments(song.id);
+      setComments(local);
+      // QQ、酷狗的数值 ID 是本地映射，不能拿它们去请求网易云的其他歌曲。
+      if (song.platform && song.platform !== "netease") {
+        setLoading(false);
+        if (!local.length) setError("该平台仅显示本机评论");
+      } else fetchComments(song.id, 0);
     }, 0);
 
     return () => { clearTimeout(t); controller.abort(); };
@@ -194,7 +206,7 @@ export function CommentsDialog({ song, open, onOpenChange }: CommentsDialogProps
       likes[commentId] = true;
       setComments((prev) => prev.map((c) => c.id === commentId ? { ...c, likedCount: c.likedCount + 1 } : c));
     }
-    saveLikes(likes);
+    try { saveLikes(likes); } catch { showToast("点赞状态仅本次有效", "warning"); }
     setLikedMap(likes);
   };
 
@@ -209,16 +221,18 @@ export function CommentsDialog({ song, open, onOpenChange }: CommentsDialogProps
       likedCount: 0, time: Date.now(), isLocal: true,
     };
     const all = loadLocalComments(song.id);
-    saveLocalComments(song.id, [c, ...all]);
+    try { saveLocalComments(song.id, [c, ...all]); }
+    catch { setSending(false); showToast("无法保存本机评论", "error"); return; }
     setComments((prev) => [c, ...prev]);
     setInput(""); setError(null); setSending(false);
-    showToast("评论已发布");
+    showToast("评论已保存到本机");
   };
 
   // 删除
   const handleDelete = (commentId: string) => {
     if (!song) return;
-    saveLocalComments(song.id, loadLocalComments(song.id).filter((c: Comment) => c.id !== commentId));
+    try { saveLocalComments(song.id, loadLocalComments(song.id).filter((c: Comment) => c.id !== commentId)); }
+    catch { showToast("删除本机评论失败", "error"); return; }
     setComments((prev) => prev.filter((c) => c.id !== commentId));
     showToast("已删除");
   };
@@ -283,8 +297,8 @@ export function CommentsDialog({ song, open, onOpenChange }: CommentsDialogProps
         </div>
 
         <div className="flex-shrink-0 px-4 py-3 border-t border-border flex items-center gap-2">
-          <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSend(); } }} placeholder="写下评论..." maxLength={500} className="flex-1 bg-muted/60 rounded-full px-4 py-2 text-sm outline-none border border-border focus:border-ring transition-colors placeholder:text-muted-foreground/70" />
-          <button onClick={handleSend} disabled={!input.trim() || sending} className="p-2 rounded-full bg-primary/80 hover:bg-primary text-white transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center shrink-0">
+          <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (!e.nativeEvent.isComposing && e.key === "Enter") { e.preventDefault(); handleSend(); } }} placeholder="写下评论，仅本机可见" maxLength={500} className="flex-1 bg-muted/60 rounded-full px-4 py-2 text-sm outline-none border border-border focus:border-ring transition-colors placeholder:text-muted-foreground/70" />
+          <button aria-label="保存本机评论" onClick={handleSend} disabled={!input.trim() || sending} className="p-2 rounded-full bg-primary/80 hover:bg-primary text-white transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center shrink-0">
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </button>
         </div>

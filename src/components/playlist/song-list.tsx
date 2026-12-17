@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useMemo, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Play, Heart, Clock, Loader2, Lock, Plus, MoreHorizontal,
@@ -14,13 +14,26 @@ import { usePlayerStore } from "@/lib/store";
 import { SongInfoDialog } from "@/components/player/song-info";
 import { ShareDialog } from "@/components/player/share-dialog";
 import { CommentsDialog } from "@/components/player/comments-dialog";
+import { getSongUrl } from "@/lib/api";
 import { downloadSong } from "@/lib/download";
 import { useToast } from "@/components/ui/toast";
 import type { Song } from "@/lib/types";
-import { cn, getCoverUrl } from "@/lib/utils";
+import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
+import { playableSongs, readBlacklist } from "@/lib/song-list";
+import { PLATFORMS } from "@/lib/platforms/types";
+import { STORAGE_KEYS } from "@/lib/constants";
 import { useDominantColor } from "@/hooks/use-dominant-color";
 
 const ROW_HEIGHT = 56; // 每行固定高度
+
+function gridColumns(showAlbum: boolean) {
+  return cn(
+    "grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)_2.25rem_2rem] gap-1.5 px-2 md:gap-3 md:px-4",
+    showAlbum
+      ? "md:grid-cols-[2.5rem_2.5rem_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,0.9fr)_5rem_2rem]"
+      : "md:grid-cols-[2.5rem_2.5rem_minmax(0,1.3fr)_minmax(0,1fr)_5rem_2rem]"
+  );
+}
 
 function formatDuration(ms: number | undefined): string {
   if (typeof ms !== "number" || isNaN(ms) || ms < 0) return "--:--";
@@ -40,6 +53,7 @@ interface SongListProps {
   songs: Song[];
   showIndex?: boolean;
   showAlbum?: boolean;
+  showPlatform?: boolean;
   /** 启用虚拟滚动（大列表推荐） */
   virtual?: boolean;
   /** 虚拟滚动容器最大高度，默认填充父容器 */
@@ -69,6 +83,7 @@ function SongRow({
   accent,
   showIndex,
   showAlbum,
+  showPlatform,
   onPlay,
   onToggleFav,
   onMenu,
@@ -83,23 +98,27 @@ function SongRow({
   accent?: string | null;
   showIndex: boolean;
   showAlbum: boolean;
+  showPlatform: boolean;
   onPlay: () => void;
   onToggleFav: () => void;
   onMenu: () => void;
 }) {
-  const coverUrl = getCoverUrl(song);
+  const platform = PLATFORMS[song.platform || "netease"];
 
   return (
     <div
       className={cn(
-        "grid grid-cols-[2rem_2.5rem_1fr_3rem_1.5rem] md:grid-cols-[3rem_2.5rem_1.2fr_1fr_0.8fr_5rem_2.5rem] gap-2 md:gap-3 px-2 md:px-4 py-2 rounded-lg song-row group items-center",
+        gridColumns(showAlbum),
+        "py-2 rounded-lg song-row group items-center",
         isCurrent && "bg-primary/10",
         isPaid ? "cursor-not-allowed" : "cursor-pointer"
       )}
       style={{ height: ROW_HEIGHT }}
       // 桌面双击播放（防误触）；触屏设备单击播放（移动端没有 hover，
       // 行内 Play 按钮依赖 hover 显示，双击在手机上也不顺手 —— 主流 App 均为单击）
-      onDoubleClick={onPlay}
+      onDoubleClick={(e) => {
+        if (!(e.target as Element).closest("button") && !window.matchMedia("(pointer: coarse)").matches) onPlay();
+      }}
       onClick={() => {
         if (window.matchMedia("(pointer: coarse)").matches) onPlay();
       }}
@@ -110,7 +129,9 @@ function SongRow({
       }}
     >
       {/* 序号 */}
-      <div className="flex items-center justify-center">
+      <button type="button" disabled={isPaid} aria-label={`播放 ${song.name}`}
+        className="flex items-center justify-center h-9 rounded-lg cursor-pointer"
+        onClick={(e) => { e.stopPropagation(); onPlay(); }}>
         {isCurrent && isLoading ? (
           <Loader2 className="h-4 w-4 animate-spin text-primary" />
         ) : isCurrent && isPlaying ? (
@@ -123,32 +144,28 @@ function SongRow({
           <Lock className="h-3.5 w-3.5 text-muted-foreground" />
         ) : (
           <>
-            <span className="text-sm text-muted-foreground group-hover:hidden">
+            <span className="text-sm text-muted-foreground group-hover:hidden group-focus-within:hidden">
               {showIndex ? index + 1 : ""}
             </span>
             <Play
-              className="h-4 w-4 text-foreground hidden group-hover:block cursor-pointer"
-              onClick={(e) => { e.stopPropagation(); onPlay(); }}
+              className="h-4 w-4 text-primary hidden group-hover:block group-focus-within:block cursor-pointer"
             />
           </>
         )}
-      </div>
+      </button>
 
-      {/* 封面（无封面用 FlowSound Logo 占位） */}
-      <div className="w-10 h-10 rounded overflow-hidden shrink-0">
-        {coverUrl ? (
-          <img src={coverUrl + "?param=80y80"} alt={song.name} className="w-full h-full object-cover" loading="lazy" />
-        ) : (
-          <div className="w-full h-full bg-primary/10 flex items-center justify-center">
-            <img src="/icon-192.svg" alt="" className="w-5 h-5 opacity-50" />
-          </div>
-        )}
-      </div>
+      <img src={coverImage(song, 80)} alt="" onError={fallbackCover}
+        className="size-10 rounded-lg object-cover bg-primary/10" loading="lazy" decoding="async" />
 
       {/* 歌名（宽屏独立成列，小屏叠歌手副行） */}
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <p className={cn("text-sm truncate", isCurrent && "text-primary font-medium", isPaid && "text-muted-foreground")}>{song.name}</p>
+          {showPlatform && platform && (
+            <span className="text-[10px] leading-4 rounded px-1 shrink-0 bg-foreground/5 text-muted-foreground">
+              {platform.name}
+            </span>
+          )}
           {isPaid && <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">VIP</Badge>}
         </div>
         <p className="text-xs text-muted-foreground truncate md:hidden">{song.artists?.map((a) => a.name).join(" / ")}</p>
@@ -161,18 +178,19 @@ function SongRow({
 
       {/* 专辑（压缩列宽） */}
       {showAlbum && (
-        <div className="min-w-0 hidden sm:block">
+        <div className="min-w-0 hidden md:block">
           <p className="text-sm text-muted-foreground truncate">{song.album?.name}</p>
         </div>
       )}
 
       {/* 时长 */}
-      <div className="flex items-center justify-end gap-2">
-        <Heart
-          className={cn("h-3.5 w-3.5 cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity", isFav && "fill-red-500 text-red-500 opacity-100")}
-          onClick={(e) => { e.stopPropagation(); onToggleFav(); }}
-        />
-        <span className="text-xs text-muted-foreground tabular-nums">{formatDuration(song.duration)}</span>
+      <div className="flex items-center justify-end md:gap-2">
+        <button aria-label={`${isFav ? "取消收藏" : "收藏"} ${song.name}`} aria-pressed={isFav}
+          className="size-8 rounded-full flex items-center justify-center hover:bg-primary/10 cursor-pointer shrink-0"
+          onClick={(e) => { e.stopPropagation(); onToggleFav(); }}>
+          <Heart className={cn("size-4 transition-colors", isFav ? "fill-rose-500 text-rose-500" : "text-muted-foreground/70")} />
+        </button>
+        <span className="hidden md:block text-xs text-muted-foreground tabular-nums">{formatDuration(song.duration)}</span>
       </div>
 
       {/* 更多 */}
@@ -180,7 +198,8 @@ function SongRow({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+          aria-label={`更多操作 ${song.name}`}
+          className="size-8 text-muted-foreground cursor-pointer"
           onClick={(e) => { e.stopPropagation(); onMenu(); }}
         >
           <MoreHorizontal className="h-4 w-4" />
@@ -190,7 +209,8 @@ function SongRow({
   );
 }
 
-export function SongList({ songs, showIndex = true, showAlbum = true, virtual = false, fill = false, maxHeight, onEndReached, endReachedThreshold = 240, playlistId, onRemoveFromPlaylist, onReorder }: SongListProps) {
+export function SongList({ songs, showIndex = true, showAlbum = true, showPlatform = false, virtual = false, fill = false, maxHeight, onEndReached, endReachedThreshold = 240, playlistId, onRemoveFromPlaylist, onReorder }: SongListProps) {
+  "use no memo"; // TanStack Virtual 的可见行基于可变实例，必须在每次滚动后重新读取。
   const router = useRouter();
   // 字段级订阅：currentTime 等高频切片变化不再引发整个列表重渲染
   const currentSong = usePlayerStore((s) => s.currentSong);
@@ -201,7 +221,8 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
   // 收藏集合单独订阅（引用仅在收藏变化时更新），行内心形保持响应
   const favorites = usePlayerStore((s) => s.favorites);
-  const isFavorite = useCallback((id: number) => favorites.includes(id), [favorites]);
+  const favoriteIds = useMemo(() => new Set(favorites), [favorites]);
+  const isFavorite = useCallback((id: number) => favoriteIds.has(id), [favoriteIds]);
   // 专辑主色（共享取色缓存）：正在播放行的波浪条用它，与全屏页同一色彩体系
   const accent = useDominantColor(currentSong ? getCoverUrl(currentSong) : null);
   const { showToast } = useToast();
@@ -212,20 +233,13 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
   const [infoSong, setInfoSong] = useState<Song | null>(null);
   const [shareSong, setShareSong] = useState<Song | null>(null);
   const [commentsSong, setCommentsSong] = useState<Song | null>(null);
-  // 黑名单在挂载后再读取，避免 SSR/CSR 首帧不一致导致 hydration 报错
-  const [blacklist, setBlacklist] = useState<number[]>([]);
-
+  const blacklist = usePlayerStore((s) => s.blacklist);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    try { setBlacklist(JSON.parse(localStorage.getItem("flowsound_blacklist") || "[]")); } catch { /* ignore */ }
-    try { setPlaylists(JSON.parse(localStorage.getItem("flowsound_playlists") || "[]")); } catch { setPlaylists([]); }
-  }, []);
 
   // 过滤黑名单与 VIP 歌（VIP 匿名取不到址；专辑/歌手接口直连上游不过适配器过滤，
   // 收藏/历史等本地数据里也可能存有旧 VIP 条目，这里统一兜底）
   const filteredSongs = useMemo(
-    () => songs.filter((s) => s.fee !== 1 && !blacklist.includes(s.id)),
+    () => playableSongs(songs, blacklist),
     [songs, blacklist]
   );
 
@@ -243,7 +257,12 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
           },
           onDrop: (e: React.DragEvent) => {
             e.preventDefault();
-            if (dragFrom !== null && dragFrom !== i) onReorder(dragFrom, i);
+            if (dragFrom !== null && dragFrom !== i) {
+              // 虚拟行号已过滤黑名单与 VIP，拖动的原始位置可能不同。
+              const from = songs.indexOf(filteredSongs[dragFrom]);
+              const to = songs.indexOf(filteredSongs[i]);
+              if (from >= 0 && to >= 0) onReorder(from, to);
+            }
             setDragFrom(null);
             setDragOver(null);
           },
@@ -255,6 +274,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
       : {};
 
   // 虚拟滚动
+  // eslint-disable-next-line react-hooks/incompatible-library -- 上方 use no memo 已明确退出 React Compiler 优化。
   const virtualizer = useVirtualizer({
     count: filteredSongs.length,
     getScrollElement: () => scrollRef.current,
@@ -270,33 +290,51 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
     playSong(song, [song], filteredSongs);
   };
 
+  const loadPlaylists = (): Playlist[] => {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]");
+    if (!Array.isArray(saved)) throw new Error("歌单格式无效");
+    return saved;
+  };
+
   const addToPlaylist = (playlistId: string) => {
     if (!menuSong) return;
-    const updated = playlists.map((p) => {
-      if (p.id === playlistId && !p.songs.find((s) => s.id === menuSong.id)) {
-        return { ...p, songs: [...p.songs, menuSong] };
+    try {
+      const latest = loadPlaylists();
+      if (!latest.some((p) => p.id === playlistId)) {
+        setPlaylists(latest);
+        showToast("该歌单已被移除", "warning");
+        return;
       }
-      return p;
-    });
-    localStorage.setItem("flowsound_playlists", JSON.stringify(updated));
-    setPlaylists(updated);
+      const updated = latest.map((p) => {
+        if (p.id === playlistId && !p.songs.some((s) => s.id === menuSong.id)) {
+          return { ...p, songs: [...p.songs, menuSong] };
+        }
+        return p;
+      });
+      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(updated));
+      setPlaylists(updated);
+      showToast("已添加到歌单", "success");
+    } catch {
+      showToast("歌单保存失败，请检查浏览器存储空间", "error");
+      return;
+    }
     setShowAddToPlaylist(false);
     setMenuSong(null);
   };
 
   const addToBlacklist = (song: Song) => {
-    const updated = [...blacklist, song.id];
-    setBlacklist(updated);
-    localStorage.setItem("flowsound_blacklist", JSON.stringify(updated));
     try {
       const saved: Song[] = JSON.parse(localStorage.getItem("flowsound_blacklist_songs") || "[]");
-      if (!saved.find((s) => s.id === song.id)) {
-        saved.push(song);
-        localStorage.setItem("flowsound_blacklist_songs", JSON.stringify(saved));
+      const ids = [...new Set([...readBlacklist(), song.id])];
+      // 先保存详情，防止配额不足时产生无法在管理页解除的隐藏条目。
+      if (!saved.some((s) => s.id === song.id)) {
+        localStorage.setItem("flowsound_blacklist_songs", JSON.stringify([...saved, song]));
       }
-    } catch { /* ignore */ }
-    setMenuSong(null);
-    showToast("已加入黑名单");
+      localStorage.setItem("flowsound_blacklist", JSON.stringify(ids));
+      usePlayerStore.setState({ blacklist: ids });
+      setMenuSong(null);
+      showToast("已加入黑名单");
+    } catch { showToast("未能保存黑名单", "error"); }
   };
 
   const menuItems = [
@@ -304,7 +342,12 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
       icon: ListEnd, label: "下一首播放",
       onClick: () => { if (menuSong) { playNext(menuSong); showToast("已加入下一首播放"); } setMenuSong(null); },
     },
-    { icon: ListPlus, label: "添加到歌单", onClick: () => setShowAddToPlaylist(true) },
+    { icon: ListPlus, label: "添加到歌单", onClick: () => {
+      try {
+        setPlaylists(loadPlaylists());
+        setShowAddToPlaylist(true);
+      } catch { showToast("无法读取歌单", "error"); }
+    } },
     ...(playlistId && onRemoveFromPlaylist
       ? [{
           icon: ListMinus as typeof ListPlus,
@@ -322,18 +365,10 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
       onClick: async () => {
         if (!menuSong) return;
         try {
-          // 带上歌曲来源平台，否则 QQ/酷狗歌曲会拿 netease 的接口去查而永远失败
-          const platform = menuSong.platform || "netease";
-          const params = new URLSearchParams({ fn: "song/url", platform });
-          params.set("id", platform !== "netease" ? (menuSong.platformId || String(menuSong.id)) : String(menuSong.id));
-          if (menuSong.platformId) params.set("platformId", menuSong.platformId);
-          const res = await fetch(`/api/music?${params.toString()}`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          const songUrl = data.data?.[0]?.url;
+          const songUrl = await getSongUrl(menuSong.id, undefined, menuSong.platform, menuSong.platformId);
           if (songUrl) {
             const name = `${menuSong.name} - ${menuSong.artists?.map((a) => a.name).join(", ")}.mp3`;
-            await downloadSong(songUrl, name);
+            if (!await downloadSong(songUrl, name)) showToast("当前音源无法下载", "warning");
           } else {
             showToast("暂无可用音源", "warning");
           }
@@ -346,7 +381,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
     { icon: Share2, label: "分享", onClick: () => { setShareSong(menuSong); setMenuSong(null); } },
     {
       icon: UserRound, label: "查看歌手",
-      disabled: !menuSong?.artists?.[0]?.id || menuSong.artists[0].id === 0,
+      disabled: (!!menuSong?.platform && menuSong.platform !== "netease") || !menuSong?.artists?.[0]?.id || menuSong.artists[0].id === 0,
       onClick: () => {
         if (menuSong?.artists?.[0]?.id && menuSong.artists[0].id !== 0) router.push(`/artist/${menuSong.artists[0].id}`);
         setMenuSong(null);
@@ -354,7 +389,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
     },
     {
       icon: Disc3, label: "查看专辑",
-      disabled: !menuSong?.album?.id || menuSong.album.id === 0,
+      disabled: (!!menuSong?.platform && menuSong.platform !== "netease") || !menuSong?.album?.id || menuSong.album.id === 0,
       onClick: () => {
         if (menuSong?.album?.id && menuSong.album.id !== 0) router.push(`/album/${menuSong.album.id}`);
         setMenuSong(null);
@@ -376,6 +411,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
       accent={accent}
       showIndex={showIndex}
       showAlbum={showAlbum}
+      showPlatform={showPlatform}
       onPlay={() => handlePlay(song)}
       onToggleFav={() => toggleFavorite(song)}
       onMenu={() => setMenuSong(song)}
@@ -395,22 +431,24 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
           )}
         >
           {/* 表头（卡片内固定 + 底分隔线） */}
-          <div className="shrink-0 grid grid-cols-[2rem_2.5rem_1fr_3rem_1.5rem] md:grid-cols-[3rem_2.5rem_1.2fr_1fr_0.8fr_5rem_2.5rem] gap-2 md:gap-3 px-2 md:px-4 py-1.5 text-xs text-muted-foreground/80 uppercase tracking-wider border-b border-border/30">
+          <div className={cn(gridColumns(showAlbum), "shrink-0 py-1.5 text-xs text-muted-foreground/80 uppercase tracking-wider border-b border-border/30")}>
             <div className="text-center">#</div>
             <div />
             <div>歌曲</div>
             <div className="hidden md:block">歌手</div>
-            <div className="hidden md:block">专辑</div>
-            <div className="text-right"><Clock className="h-3 w-3 inline" /></div>
+            {showAlbum && <div className="hidden md:block">专辑</div>}
+            <div className="text-right"><Clock className="h-3 w-3 hidden md:inline" aria-label="时长" /></div>
             <div />
           </div>
 
           {/* 歌曲列表（fill 模式：撑满父容器剩余高度，页面自身不滚动） */}
-          {virtual ? (
+          {!filteredSongs.length ? (
+            <p role="status" className="text-center py-10 text-muted-foreground text-sm">暂无可播放歌曲</p>
+          ) : virtual ? (
             <div
               ref={scrollRef}
               className={cn("overflow-y-auto scrollbar-hide", fill && "flex-1 min-h-0")}
-              style={fill ? undefined : { maxHeight: maxHeight || "calc(100vh - 320px)" }}
+              style={fill ? undefined : { maxHeight: maxHeight || "max(12rem, calc(100dvh - 320px))" }}
               // 无限滚动必须挂在列表自身的滚动上：虚拟列表有自己的滚动条，
               // 页面几乎不滚动，若把哨兵放在页面流里会一直停在视口内、把全部页一次加载完
               onScroll={
@@ -469,7 +507,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
       <Dialog open={!!menuSong && !showAddToPlaylist} onOpenChange={() => setMenuSong(null)}>
         <DialogContent className="glass">
           <DialogHeader>
-            <DialogTitle>{menuSong?.name}</DialogTitle>
+            <DialogTitle className="pr-8 break-words">{menuSong?.name}</DialogTitle>
           </DialogHeader>
           <p className="text-xs text-muted-foreground mb-2">
             {menuSong?.artists?.map((a) => a.name).join(" / ")}
@@ -485,6 +523,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, virtual = 
                     "disabled" in item && item.disabled ? "opacity-40 cursor-not-allowed" : "hover:bg-muted/50",
                     "destructive" in item && item.destructive && "text-destructive hover:bg-destructive/10"
                   )}
+                  disabled={"disabled" in item && item.disabled}
                   onClick={() => !("disabled" in item && item.disabled) && item.onClick()}
                 >
                   <Icon className="h-4 w-4 text-muted-foreground" />

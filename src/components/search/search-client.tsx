@@ -2,239 +2,199 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { Flame, Loader2, Play, RotateCw } from "lucide-react";
 import { SearchBar } from "@/components/search/search-bar";
 import { SongList } from "@/components/playlist/song-list";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { searchAllPlatforms, searchSongs, getHotSongs } from "@/lib/api";
+import { searchAllPlatforms, searchSongs, getChartSongs } from "@/lib/api";
+import { PLATFORMS } from "@/lib/platforms/types";
+import { mergeSongs, playableSongs } from "@/lib/song-list";
+import { playAll } from "@/lib/play-all";
 import { usePlayerStore } from "@/lib/store";
-import { useToast } from "@/components/ui/toast";
-import { logError } from "@/lib/logger";
+import { useSearchStore } from "@/lib/search-store";
 import { cn } from "@/lib/utils";
-import { Flame, Play } from "lucide-react";
 import type { Song, MusicPlatform } from "@/lib/types";
 
-const PAGE_SIZE = 30;
+type Source = "auto" | MusicPlatform;
+const sources = ["auto", "netease", "qq", "kugou"] as const;
 
 export function SearchClient({ initialQuery }: { initialQuery: string }) {
   const router = useRouter();
-  const query = initialQuery;
-  const setQueue = usePlayerStore((s) => s.setQueue);
-  const playSong = usePlayerStore((s) => s.playSong);
-
-  const [songs, setSongs] = useState<Song[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [total, setTotal] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [page, setPage] = useState(1);
-  const [hotKeywords, setHotKeywords] = useState<string[]>([]);
-  // 平台筛选：auto=聚合搜索，其他=单平台
-  const [platform, setPlatform] = useState<"auto" | MusicPlatform>("auto");
-
-  // 搜索代际号：快速切换关键词时丢弃过期响应，防止旧结果追加到新结果后面
-  const searchGenRef = useRef(0);
-  const { showToast } = useToast();
-
-  const doSearch = useCallback(
-    async (q: string, p: number = 1) => {
-      if (!q.trim()) return;
-      const gen = ++searchGenRef.current;
-      if (p === 1) setSongs([]); // 换关键词时先清空，避免旧结果闪烁
-      setLoading(true);
-      try {
-        const result =
-          platform === "auto"
-            ? await searchAllPlatforms(q, p, PAGE_SIZE)
-            : await searchSongs(q, p, PAGE_SIZE, platform);
-        if (gen !== searchGenRef.current) return;
-        // 翻页去重：同一首歌可能在第 1 页来自 A 平台、第 2 页又出现在 B 平台
-        // （聚合去重只在单次调用内部生效），追加时对照已有列表再过滤一次
-        setSongs((prev) => {
-          if (p === 1) return result.songs;
-          // 去重键与聚合搜索一致：歌名 + 排序后的全部歌手（跨平台歌手顺序可能不同）
-          const keyOf = (s: Song) =>
-            `${s.name}|${(s.artists || []).map((a) => a.name.trim()).filter(Boolean).sort().join("/")}`;
-          const seen = new Set(prev.map(keyOf));
-          const fresh = result.songs.filter((s) => !seen.has(keyOf(s)));
-          return [...prev, ...fresh];
-        });
-        setTotal(result.total);
-        setHasMore(result.hasMore);
-        setPage(p);
-      } catch (error) {
-        logError("搜索失败:", error);
-        if (gen === searchGenRef.current) {
-          showToast("搜索失败，请检查网络后重试", "error");
-        }
-      } finally {
-        if (gen === searchGenRef.current) setLoading(false);
-      }
-    },
-    [showToast, platform]
-  );
-
-  // 关键词变化时重新搜索（服务端导航会传入新的 initialQuery）
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (query) {
-        doSearch(query, 1);
-      } else {
-        setSongs([]);
-        setTotal(0);
-        setHasMore(false);
-      }
-    }, 0);
-    return () => clearTimeout(t);
-  }, [query, doSearch]);
-
-  // 切换平台后按新平台重新搜索（延后一拍，避免同步 setState 告警）
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (query) doSearch(query, 1);
-    }, 0);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 平台切换触发重搜，query 变化由上面的 effect 负责
-  }, [platform]);
-
-  // 空状态下展示"大家都在搜"（取自热歌榜歌手，无需额外接口）
-  useEffect(() => {
-    if (query) return;
-    let cancelled = false;
-    getHotSongs()
-      .then((hot) => {
-        if (cancelled) return;
-        const seen = new Set<string>();
-        const kws: string[] = [];
-        for (const s of hot) {
-          const name = s.artists?.[0]?.name;
-          if (name && !seen.has(name)) {
-            seen.add(name);
-            kws.push(name);
-          }
-          if (kws.length >= 10) break;
-        }
-        setHotKeywords(kws);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [query]);
-
-  const handleSearch = (q: string) => {
-    router.push(`/search?q=${encodeURIComponent(q)}`);
-  };
+  const query = initialQuery.trim();
+  const [platform, setPlatform] = useState<Source>("auto");
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold mb-4">
-          <span className="gradient-text">搜索</span>
-        </h1>
-        <SearchBar defaultValue={query} onSearch={handleSearch} />
+    <div className="flex-1 min-h-0 flex flex-col gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">搜索音乐</h1>
+        <div className="sm:w-[64%] max-w-xl">
+          <SearchBar key={query} defaultValue={query} onSearch={(q) => router.push(`/search?q=${encodeURIComponent(q)}`)} />
+        </div>
       </div>
-
-      {query && (
-        <div className="space-y-3">
-          {/* 平台筛选：想找特定平台的版本时非常实用 */}
-          <div className="flex gap-1.5">
-            {([["auto", "全平台"], ["netease", "网易云"], ["qq", "QQ音乐"], ["kugou", "酷狗"]] as const).map(([val, label]) => (
+      {query ? (
+        <>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="搜索平台">
+            {sources.map((id) => (
               <button
-                key={val}
-                onClick={() => setPlatform(val)}
+                key={id}
+                aria-pressed={platform === id}
+                onClick={() => setPlatform(id)}
                 className={cn(
-                  "px-3 py-1 rounded-full text-xs transition-colors cursor-pointer",
-                  platform === val
-                    ? "bg-primary text-primary-foreground"
-                    : "glass text-muted-foreground hover:text-foreground"
+                  "px-3 py-2 rounded-full text-xs sm:text-sm transition-colors cursor-pointer",
+                  platform === id ? "bg-primary text-primary-foreground" : "bg-foreground/5 text-muted-foreground hover:text-foreground"
                 )}
               >
-                {label}
+                {id === "auto" ? "全平台" : PLATFORMS[id].name}
               </button>
             ))}
           </div>
+          <SearchResults key={`${platform}:${query}`} query={query} platform={platform} />
+        </>
+      ) : <PopularArtists />}
+    </div>
+  );
+}
 
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">
-              {loading && songs.length === 0
-                ? platform === "auto" ? "全平台搜索中..." : "搜索中..."
-                : `找到 ${total} 首歌曲`}
-            </p>
-            {songs.length > 0 && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setQueue(songs);
-                  playSong(songs[0], songs, songs);
-                }}
-                className="cursor-pointer"
-              >
-                <Play className="h-4 w-4 mr-1.5" />
-                播放全部
-              </Button>
-            )}
-          </div>
+function SearchResults({ query, platform }: { query: string; platform: Source }) {
+  const [tracks, setSongs] = useState<Song[]>([]);
+  const blacklist = usePlayerStore((s) => s.blacklist);
+  const songs = playableSongs(tracks, blacklist);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [failed, setFailed] = useState<MusicPlatform[]>([]);
+  const [limited, setLimited] = useState(false);
+  const endPages = useRef<Partial<Record<MusicPlatform, number>>>({});
+  const [hasMore, setHasMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const active = useRef<AbortController | null>(null);
+
+  // 每个关键词和平台组合对应一个组件实例。快速切换时取消旧请求，滚动事件共用同一把锁。
+  const load = useCallback(async (number: number) => {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setLoading(true);
+    setError(false);
+    try {
+      // 先返回的平台先展示，后续只追加新版本，不移动用户正在点击的行。
+      const append = (batch: Song[]) => {
+        if (!controller.signal.aborted) setSongs((prev) => mergeSongs(prev, batch));
+      };
+      const result = platform === "auto"
+        ? await searchAllPlatforms(query, number, 30, controller.signal, append, endPages.current)
+        : await searchSongs(query, number, 30, platform, controller.signal);
+      if (controller.signal.aborted) return;
+      if (platform !== "auto") append(result.songs);
+      if (number === 1) {
+        setLimited(!!result.limited);
+        endPages.current = {};
+      }
+      for (const id of result.exhaustedPlatforms ?? []) endPages.current[id] = number;
+      setPage(number);
+      setHasMore(result.hasMore);
+      setFailed(result.failedPlatforms || []);
+    } catch {
+      if (!controller.signal.aborted) {
+        setError(true);
+        setPage(number);
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setLoading(false);
+      }
+    }
+  }, [platform, query]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => void load(1), 0);
+    return () => {
+      clearTimeout(timer);
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [load]);
+
+  const retry = error || failed.length > 0 || (limited && page === 1);
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <p role="status" className="min-w-0 truncate text-muted-foreground">
+          {loading && !songs.length ? "正在搜索…" : error && !songs.length ? "搜索中断" :
+            <><span className="text-foreground font-medium">「{query}」</span> · 已加载 {songs.length} 首</>}
+        </p>
+        {songs.length > 0 && <Button className="rounded-full px-4" onClick={() => playAll(songs)}><Play className="fill-current" />播放全部</Button>}
+      </div>
+      {retry && !loading && (
+        <div role="alert" className="flex items-center justify-between gap-2 text-sm px-3 py-2 bg-foreground/5 rounded-xl">
+          <span>{error ? (songs.length ? "加载失败，已保留之前的结果" : "搜索失败，请检查网络连接")
+            : !failed.length ? "QQ音乐搜索响应异常，暂时只显示联想结果"
+            : `${failed.map((id) => PLATFORMS[id].name).join("、")}暂时不可用`}</span>
+          <Button size="sm" variant="outline" onClick={() => void load(page)}><RotateCw />重试</Button>
         </div>
       )}
+      <div className="flex-1 min-h-0">
+        {songs.length ? (
+          <SongList songs={songs} virtual fill showPlatform
+            onEndReached={hasMore && !loading && !retry ? () => void load(page + 1) : undefined} />
+        ) : loading ? (
+          <div className="h-full overflow-hidden space-y-3">
+            {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-11 bg-foreground/5" />)}
+          </div>
+        ) : !error ? (
+          <div className="text-center py-10 text-muted-foreground">
+            <p className="text-lg mb-2">{hasMore || failed.length || tracks.length ? "本页暂无可播放歌曲" : "未找到相关歌曲"}</p>
+            <p className="text-sm">可尝试其他关键词或切换平台</p>
+          </div>
+        ) : null}
+      </div>
+      <div className="flex items-center justify-center gap-3 text-xs text-muted-foreground min-h-7">
+        {loading && songs.length > 0 ? <Loader2 className="size-4 animate-spin" aria-label="正在加载搜索结果" /> : null}
+        {!loading && !error && (
+          <>
+            <span>已过滤 VIP 和黑名单歌曲</span>
+            {hasMore && <Button size="sm" variant="outline" onClick={() => void load(page + 1)}>加载更多</Button>}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
 
-      {loading && songs.length === 0 ? (
-        <div className="space-y-3">
-          {Array.from({ length: 10 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-4 px-4 py-2">
-              <Skeleton className="w-8 h-4 bg-white/5" />
-              <Skeleton className="flex-1 h-10 bg-white/5" />
-              <Skeleton className="w-16 h-4 bg-white/5" />
-            </div>
-          ))}
-        </div>
-      ) : songs.length > 0 ? (
-        <>
-          <SongList
-            songs={songs}
-            virtual
-            onEndReached={() => {
-              if (hasMore && !loading) doSearch(query, page + 1);
-            }}
-          />
-          {/* VIP 歌曲已在结果中自动隐藏（匿名无法播放），明示避免"搜出来怎么这么少"的困惑 */}
-          <p className="text-center text-xs text-muted-foreground py-3">
-            已自动隐藏 VIP 歌曲
+function PopularArtists() {
+  const [artists, setArtists] = useState<string[]>([]);
+  const router = useRouter();
+
+  useEffect(() => {
+    let cancelled = false;
+    getChartSongs("hot").then((hot) => {
+      const names = hot.map((s) => s.artists?.[0]?.name).filter(Boolean);
+      if (!cancelled) setArtists([...new Set(names)].slice(0, 10));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  return (
+    <div className="text-center py-10 text-muted-foreground overflow-y-auto">
+      <p className="text-lg mb-2">输入歌名或歌手开始搜索</p>
+      <p className="text-sm">网易云音乐 · QQ音乐 · 酷狗音乐</p>
+      {artists.length > 0 && (
+        <div className="mt-6 max-w-xl mx-auto">
+          <p className="text-xs flex items-center justify-center gap-1 mb-3">
+            <Flame className="size-3 text-orange-500" />热榜歌手
           </p>
-        </>
-      ) : query ? (
-        <div className="text-center py-20 text-muted-foreground">
-          <p className="text-lg mb-2">未找到相关歌曲</p>
-          <p className="text-sm">试试其他关键词，VIP 歌曲已自动隐藏</p>
-        </div>
-      ) : (
-        <div className="text-center py-14 text-muted-foreground">
-          <p className="text-lg mb-2">输入关键词搜索</p>
-          <p className="text-sm">全平台聚合搜索 · 网易云 + QQ音乐 + 酷狗</p>
-          {hotKeywords.length > 0 && (
-            <div className="mt-6 max-w-xl mx-auto">
-              <p className="text-xs flex items-center justify-center gap-1 mb-3">
-                <Flame className="h-3 w-3 text-orange-400" />
-                大家都在搜
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {hotKeywords.map((kw, i) => (
-                  <button
-                    key={kw}
-                    onClick={() => handleSearch(kw)}
-                    className="px-3 py-1.5 rounded-full glass text-sm hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer flex items-center gap-1.5"
-                  >
-                    {i < 3 && (
-                      <span className={`text-xs font-bold ${i === 0 ? "text-orange-500" : i === 1 ? "text-amber-500" : "text-yellow-500"}`}>
-                        {i + 1}
-                      </span>
-                    )}
-                    {kw}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <div className="flex flex-wrap justify-center gap-2">
+            {artists.map((name) => (
+              <button key={name} className="px-3 py-2 rounded-full glass text-sm hover:text-primary cursor-pointer"
+                onClick={() => {
+                  useSearchStore.getState().addToHistory(name);
+                  router.push(`/search?q=${encodeURIComponent(name)}`);
+                }}>
+                {name}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

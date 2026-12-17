@@ -5,6 +5,7 @@ import { Clock, Trash2, Flame, History as HistoryIcon, Play } from "lucide-react
 import { Button } from "@/components/ui/button";
 import { SongList } from "@/components/playlist/song-list";
 import { SongSearchInput, filterSongs } from "@/components/playlist/song-search";
+import { playAll } from "@/lib/play-all";
 import { usePlayerStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -13,8 +14,6 @@ export default function HistoryPage() {
   const playHistory = usePlayerStore((s) => s.playHistory);
   const clearHistory = usePlayerStore((s) => s.clearHistory);
   const playCounts = usePlayerStore((s) => s.playCounts);
-  const setQueue = usePlayerStore((s) => s.setQueue);
-  const playSong = usePlayerStore((s) => s.playSong);
   const [mounted, setMounted] = useState(false);
   const [view, setView] = useState<"recent" | "top">("recent");
   // 历史内搜索（当前视图的列表过滤）
@@ -44,7 +43,7 @@ export default function HistoryPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-6">
-      <div className="flex items-center justify-between shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Clock className="h-6 w-6 text-primary" />
@@ -54,17 +53,16 @@ export default function HistoryPage() {
             {view === "recent" ? `${count} 首歌曲` : `最常播放的 ${topSongs.length} 首`}
           </p>
         </div>
-        {showContent && (
+        {(showContent || showTop) && (
           <div className="flex gap-2">
             <Button
               variant="outline"
               size="sm"
               onClick={() => {
                 // 播放当前显示的列表（尊重搜索过滤，与所见一致）
-                const list = search.trim() ? displayRecent : playHistory;
+                const list = showTop ? displayTop : displayRecent;
                 if (list.length === 0) return;
-                setQueue(list);
-                playSong(list[0], list, list);
+                playAll(list);
               }}
               className="cursor-pointer"
             >
@@ -74,7 +72,7 @@ export default function HistoryPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={clearHistory}
+              onClick={() => { if (window.confirm("确定要清空全部播放记录吗？")) clearHistory(); }}
               className="cursor-pointer"
             >
               <Trash2 className="h-4 w-4 mr-1.5" />

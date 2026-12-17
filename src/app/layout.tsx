@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
-import { Geist, Geist_Mono } from "next/font/google";
 import { ClientWrapper } from "@/components/layout/client-wrapper";
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import { ToastContainer } from "@/components/ui/toast";
@@ -9,22 +8,10 @@ import { AmbientCanvas } from "@/components/layout/ambient-canvas";
 import { THEME_COOKIE } from "@/lib/constants";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-geist-mono",
-  subsets: ["latin"],
-});
-
 export const viewport: Viewport = {
   themeColor: "#8b5cf6",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   // 让页面延伸到 iPhone 刘海屏/手势条区域，配合 CSS safe-area 变量使用
   viewportFit: "cover",
 };
@@ -60,14 +47,14 @@ export default async function RootLayout({
   return (
     <html
       lang="zh-CN"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased ${themeClass}`.trim()}
+      className={`h-full antialiased ${themeClass}`.trim()}
       suppressHydrationWarning
     >
       <head>
         {/* iOS 不支持 SVG 的 apple-touch-icon，用 PNG */}
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
       </head>
-      <body className="relative h-screen overflow-hidden bg-gradient-main text-foreground flex">
+      <body className="relative h-dvh overflow-hidden bg-gradient-main text-foreground flex">
         {/* 全局环境声浪层：渐变之上、内容之下，整个应用随音乐流动 */}
         <AmbientCanvas />
         <ThemeProvider>

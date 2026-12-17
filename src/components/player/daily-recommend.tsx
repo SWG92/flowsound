@@ -5,11 +5,13 @@ import { Sparkles, Play, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SongList } from "@/components/playlist/song-list";
-import { usePlayerStore } from "@/lib/store";
+import { playAll } from "@/lib/play-all";
 import { useToast } from "@/components/ui/toast";
 import { RECOMMEND_PLAYLISTS, STORAGE_KEYS } from "@/lib/constants";
 import { logWarn } from "@/lib/logger";
-import { searchSongs } from "@/lib/api";
+import { getPlaylistSongs, searchSongs } from "@/lib/api";
+import { mergeSongs, playableSongs } from "@/lib/song-list";
+import { shuffle } from "@/lib/roaming";
 import type { Song } from "@/lib/types";
 
 // 跨平台推荐的热门歌手池：每日按日期轮换 2 位，分别搜索 QQ/酷狗取热门曲目，
@@ -34,7 +36,8 @@ function loadCachedSongs(): { songs: Song[]; date: string } | null {
   try {
     const cached = localStorage.getItem(STORAGE_KEYS.dailyRecommend);
     if (cached) {
-      return JSON.parse(cached);
+      const parsed = JSON.parse(cached);
+      return Array.isArray(parsed?.songs) ? parsed : null;
     }
   } catch {
     // ignore
@@ -44,34 +47,21 @@ function loadCachedSongs(): { songs: Song[]; date: string } | null {
 
 function saveCachedSongs(songs: Song[]) {
   const today = new Date().toLocaleDateString("zh-CN"); // 使用本地日期
-  localStorage.setItem(
-    STORAGE_KEYS.dailyRecommend,
-    JSON.stringify({ songs, date: today })
-  );
-}
-
-// Fisher-Yates 洗牌算法
-function shuffle<T>(arr: T[]): T[] {
-  const result = [...arr];
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
+  try {
+    localStorage.setItem(STORAGE_KEYS.dailyRecommend, JSON.stringify({ songs, date: today }));
+  } catch { /* 缓存写满也能继续收听 */ }
 }
 
 export function DailyRecommend() {
   const [songs, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  // 只订阅用到的 action：播放进度等 store 变化不再引发每日推荐重渲染
-  const setQueue = usePlayerStore((s) => s.setQueue);
-  const playSong = usePlayerStore((s) => s.playSong);
+  const [failed, setFailed] = useState(false);
   const { showToast } = useToast();
 
   // 加载推荐歌曲（优先使用缓存）
   const loadSongs = useCallback(async (forceRefresh = false) => {
     setLoading(true);
+    setFailed(false);
 
     // 检查缓存（只在"今天"的缓存有效，跨天自动刷新）
     if (!forceRefresh) {
@@ -79,7 +69,7 @@ export function DailyRecommend() {
       const today = new Date().toLocaleDateString("zh-CN");
       if (cached && cached.songs.length > 0 && cached.date === today) {
         // 旧缓存可能存有 VIP 条目，读取时统一过滤，保证播放全部队列干净
-        const fresh = cached.songs.filter((s) => s.fee !== 1);
+        const fresh = playableSongs(cached.songs);
         if (fresh.length > 0) {
           setSongs(fresh);
           setLoading(false);
@@ -90,53 +80,24 @@ export function DailyRecommend() {
     }
 
     try {
-      setIsRefreshing(true);
-      // 主体：随机选一个网易云歌单
-      const playlistId =
-        RECOMMEND_PLAYLISTS[
-          Math.floor(Math.random() * RECOMMEND_PLAYLISTS.length)
-        ];
-      const res = await fetch(
-        `/api/music?fn=playlist/detail&id=${playlistId}`
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json() as { result?: { tracks: Song[] }; playlist?: { tracks: Song[] } };
-      const tracks: Song[] = data.result?.tracks || data.playlist?.tracks || [];
-
-      // 多平台混合：每日按日期轮换热门歌手，分别在 QQ/酷狗搜索热门曲目，
-      // 与网易云歌单歌曲合并（去重）——QQ/酷狗的歌单接口已封死，搜索是唯一可行通道
-      const today = new Date().toLocaleDateString("zh-CN");
-      const artists = pickDailyArtists(today);
-      const extra = await Promise.allSettled([
-        searchSongs(artists[0], 1, 5, "qq"),
-        artists[1] ? searchSongs(artists[1], 1, 5, "kugou") : Promise.resolve({ songs: [], total: 0, hasMore: false }),
+      const id = RECOMMEND_PLAYLISTS[Math.floor(Math.random() * RECOMMEND_PLAYLISTS.length)];
+      const artists = pickDailyArtists(new Date().toLocaleDateString("zh-CN"));
+      const results = await Promise.allSettled([
+        getPlaylistSongs(id),
+        searchSongs(artists[0], 1, 5, "qq").then((r) => r.songs),
+        searchSongs(artists[1] || artists[0], 1, 5, "kugou").then((r) => r.songs),
       ]);
-      const known = new Set(
-        tracks.map((t) => `${t.name}|${(t.artists || []).map((a) => a.name.trim()).filter(Boolean).sort().join("/")}`)
-      );
-      const mixed: Song[] = [];
-      for (const r of extra) {
-        if (r.status !== "fulfilled") continue;
-        for (const s of r.value.songs) {
-          const key = `${s.name}|${(s.artists || []).map((a) => a.name.trim()).filter(Boolean).sort().join("/")}`;
-          if (!known.has(key)) {
-            known.add(key);
-            mixed.push(s);
-          }
-        }
-      }
-
-      // 合并去重后统一洗牌，取 30 首
-      const newSongs = shuffle([...tracks, ...mixed]).slice(0, 30);
+      const pools = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+      const newSongs = shuffle(playableSongs(mergeSongs(...pools))).slice(0, 30);
+      if (!newSongs.length) throw new Error("没有可播放的推荐");
       setSongs(newSongs);
       saveCachedSongs(newSongs);
     } catch (err) {
       logWarn("Failed to load daily recommendations:", err);
-      setSongs([]);
+      setFailed(true);
       showToast("加载推荐失败，请检查网络后重试", "error");
     } finally {
       setLoading(false);
-      setIsRefreshing(false);
     }
   }, [showToast]);
 
@@ -151,8 +112,7 @@ export function DailyRecommend() {
 
   const handlePlayAll = () => {
     if (songs.length === 0) return;
-    setQueue(songs);
-    playSong(songs[0], songs, songs);
+    playAll(songs);
   };
 
   if (loading) {
@@ -177,6 +137,7 @@ export function DailyRecommend() {
             variant="outline"
             size="sm"
             onClick={handlePlayAll}
+            disabled={!songs.length}
             className="cursor-pointer"
           >
             <Play className="h-4 w-4 mr-1.5" />
@@ -186,17 +147,20 @@ export function DailyRecommend() {
             variant="outline"
             size="sm"
             onClick={handleRefresh}
-            disabled={isRefreshing}
+            title="换一批推荐"
             className="cursor-pointer"
           >
-            <RefreshCw
-              className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`}
-            />
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
       </div>
       <div className="flex-1 min-h-0">
-        <SongList songs={songs} showIndex showAlbum={false} virtual fill />
+        {failed && !songs.length ? (
+          <div className="text-center py-12 space-y-4 text-muted-foreground" role="status">
+            <p>暂时无法获取推荐</p>
+            <Button variant="outline" onClick={handleRefresh}>重新加载</Button>
+          </div>
+        ) : <SongList songs={songs} showIndex showAlbum={false} virtual fill />}
       </div>
     </div>
   );

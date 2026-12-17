@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Home, Heart, Clock, ListMusic, Sparkles, Radio,
+  Home, Search, Heart, Clock, ListMusic, Sparkles, Radio,
   Sun, Moon, Settings, Ban, Menu, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { LogoBlock } from "@/components/ui/logo";
 
 const NAV_ITEMS = [
   { href: "/", label: "发现音乐", icon: Home },
+  { href: "/search", label: "搜索音乐", icon: Search },
   { href: "/daily", label: "每日推荐", icon: Sparkles },
   { href: "/roaming", label: "音乐漫游", icon: Radio },
 ];
@@ -39,6 +40,15 @@ export function Sidebar() {
   // 导航后关闭移动抽屉：在各导航链接的 onClick 里直接收起
   // （React 对相同 state 值会自动跳过渲染，桌面端无副作用），不用 effect 监听
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [mobileOpen]);
+
   const toggleTheme = () => setTheme(theme === "dark" ? "light" : "dark");
 
   const navContent = (
@@ -48,7 +58,7 @@ export function Sidebar() {
         <Link href="/" onClick={() => setMobileOpen(false)}>
           <LogoBlock compact />
         </Link>
-        <button onClick={() => setMobileOpen(false)} className="p-1 rounded-lg hover:bg-white/10 cursor-pointer">
+        <button aria-label="关闭菜单" onClick={() => setMobileOpen(false)} className="p-1 rounded-lg hover:bg-white/10 cursor-pointer">
           <X className="h-5 w-5" />
         </button>
       </div>
@@ -64,7 +74,7 @@ export function Sidebar() {
           const Icon = item.icon;
           const active = pathname === item.href;
           return (
-            <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
+            <Link aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
               <Icon className="h-4 w-4" />{item.label}
             </Link>
           );
@@ -77,7 +87,7 @@ export function Sidebar() {
           const Icon = item.icon;
           const active = pathname === item.href;
           return (
-            <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
+            <Link aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
               <Icon className="h-4 w-4" />{item.label}
             </Link>
           );
@@ -101,14 +111,14 @@ export function Sidebar() {
       {/* 桌面端：固定侧栏（高度：12px 顶距 + 播放栏顶边 92px + 12px 呼吸位——
           底边离栏顶一拳距离，既不贴死也不露大块渐变。
           宽度收窄 + 内边距加大：行内容不再贴左、右侧空白收敛，视觉重心居中） */}
-      <aside className="fs-sidebar hidden md:flex flex-col w-52 shrink-0 glass h-[calc(100vh-116px)] rounded-[28px] m-3 mr-0 px-5 py-4 overflow-hidden sticky top-3 self-start">
+      <aside className="fs-sidebar hidden md:flex flex-col w-52 shrink-0 glass h-[calc(100dvh-116px)] rounded-[28px] m-3 mr-0 px-5 py-4 overflow-y-auto scrollbar-hide sticky top-3 self-start">
         {navContent}
       </aside>
 
       {/* 移动端：汉堡按钮 */}
       <button
         onClick={() => setMobileOpen(true)}
-        className="md:hidden fixed top-3 left-3 z-40 p-2 rounded-lg glass cursor-pointer"
+        className="md:hidden fixed top-1.5 left-3 z-40 p-2 rounded-lg glass cursor-pointer"
         aria-label="打开菜单"
       >
         <Menu className="h-5 w-5" />
@@ -116,14 +126,14 @@ export function Sidebar() {
 
       {/* 移动端：遮罩 */}
       {mobileOpen && (
-        <div className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+        <div className="md:hidden fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
       )}
 
       {/* 移动端：侧滑抽屉 */}
-      <aside className={cn(
-        "md:hidden fixed top-0 left-0 bottom-0 z-50 w-64 glass p-4 overflow-y-auto transition-transform duration-300",
+      <aside inert={!mobileOpen} className={cn(
+        "md:hidden fixed top-0 left-0 bottom-0 z-[71] w-64 glass p-4 overflow-y-auto transition-transform duration-300",
         mobileOpen ? "translate-x-0" : "-translate-x-full"
-      )} style={{ borderRadius: "0 12px 12px 0" }}>
+      )} style={{ borderRadius: "0 12px 12px 0", paddingTop: "calc(1rem + var(--safe-top))" }}>
         {navContent}
       </aside>
     </>

@@ -1,188 +1,122 @@
-// 网易云音乐平台适配器
-
 import type { PlatformAdapter } from "./types";
 import type { Song } from "@/lib/types";
-import { extractQualities } from "@/lib/song-slim";
 import { parseLRC } from "@/lib/parse-lrc";
 import { NETEASE_API, NETEASE_BASE, NETEASE_HEADERS, FETCH_TIMEOUT } from "@/lib/constants";
 
-let neteaseCookie = "";
-// 最近一次 getSongUrl 实际提供的音质等级（供路由层透传给客户端）
-let lastSongLevel: string | undefined;
-
-// 游客登录。
-// 注意：网易云该接口现在要求签名参数，无参数调用恒返回 400「参数错误」，
-// 因此这里按时间间隔节流，避免每次取歌址都白跑一次注定失败的请求（拖慢播放、增加被限流风险）。
-// 实测搜索/取址/歌词/歌单/评论等接口不带 Cookie 均可用，登录成功与否不影响功能。
-let loginAttemptedAt = 0;
-const LOGIN_RETRY_INTERVAL = 10 * 60 * 1000;
-
-async function ensureLogin(): Promise<string> {
-  if (neteaseCookie) return neteaseCookie;
-
-  const now = Date.now();
-  if (now - loginAttemptedAt < LOGIN_RETRY_INTERVAL) return "";
-  loginAttemptedAt = now;
-
-  try {
-    const res = await fetch("https://music.163.com/api/register/anonimous", {
-      method: "POST",
-      headers: NETEASE_HEADERS,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT),
-    });
-    const data = await res.json();
-    if (data.code === 200 && data.cookie) {
-      neteaseCookie = data.cookie;
-      return data.cookie;
-    }
-  } catch {
-    // ignore
-  }
-  return "";
+// 所有请求只用公开数据。错误状态即便被上游包装在 HTTP 200 中也不能作为空列表缓存。
+export async function fetchNetease<T>(url: string, signal = AbortSignal.timeout(FETCH_TIMEOUT)): Promise<T> {
+  const response = await fetch(url, { headers: NETEASE_HEADERS, signal });
+  if (!response.ok) throw new Error(`NetEase HTTP ${response.status}`);
+  const data = await response.json();
+  if (data?.code !== 200) throw new Error(`NetEase code ${data?.code}`);
+  return data;
 }
 
-async function fetchJSON<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      ...NETEASE_HEADERS,
-      ...(neteaseCookie ? { Cookie: neteaseCookie } : {}),
-      ...(options.headers || {}),
-    },
-    signal: options.signal || AbortSignal.timeout(FETCH_TIMEOUT),
-  });
-  return res.json();
+type Privilege = { id: number; pl?: number; st?: number };
+export type NeteaseTrack = {
+  id: number;
+  name: string;
+  ar: Song["artists"];
+  al: Song["album"];
+  dt: number;
+  fee?: number;
+  privilege?: Privilege;
+};
+
+function playable(fee?: number, privilege?: Privilege) {
+  return fee !== 1 && fee !== 4 && privilege?.pl !== 0 && (privilege?.st ?? 0) >= 0;
+}
+
+// cloudsearch 与 v6 歌单返回短字段，同时带封面、MV 和音质，无需逐歌请求详情。
+export function normalizeTrack(track: NeteaseTrack): Song {
+  return {
+    ...track,
+    artists: track.ar,
+    album: track.al,
+    duration: track.dt,
+    platform: "netease",
+    platformId: String(track.id),
+  };
 }
 
 export const neteaseAdapter: PlatformAdapter = {
-  async search(keywords, page, limit) {
-    const offset = (page - 1) * limit;
-    const data = await fetchJSON<{
-      result: { songs: Song[]; songCount: number };
-    }>(NETEASE_API.search, {
-      method: "POST",
-      body: new URLSearchParams({
-        s: keywords,
-        type: "1",
-        offset: String(offset),
-        limit: String(limit),
-      }),
+  async search(keywords, page, limit, signal) {
+    const query = new URLSearchParams({
+      s: keywords,
+      type: "1",
+      offset: String((page - 1) * limit),
+      limit: String(limit),
     });
-
-    // VIP（fee=1）歌曲匿名无法取址且无跨平台替代时同样失败，直接不下发，
-    // 避免列表里出现点了没反应的死歌
-    const songs = (data.result?.songs || [])
-      .filter((s: Song) => s.fee !== 1)
-      .map((s: Song) => ({
-        ...s,
-        platform: "netease" as const,
-        platformId: String(s.id),
-      }));
-
-    // 补充专辑封面与音质档：搜索接口不返回 picUrl 和各档音质字段。
-    // 用批量歌曲详情接口一次拿全（原先逐个请求专辑接口，10 个并发会被网易云限流，
-    // 约一半封面拿不到，表现为搜索结果大量缺图）；song/detail 返回 l/h/sq 简写字段
-    // 和 fee，正好用于生成"该歌匿名实际可选的音质档"
-    const missing = songs.filter((s) => !s.album?.picUrl && s.id);
-    if (missing.length > 0) {
-      try {
-        const detail = await fetchJSON<{
-          songs: Array<{
-            id: number;
-            album?: { picUrl?: string };
-            fee?: number;
-            l?: unknown;
-            h?: unknown;
-            sq?: unknown;
-            hr?: unknown;
-          }>;
-        }>(`${NETEASE_BASE}/api/song/detail?ids=[${missing.map((s) => s.id).join(",")}]`);
-        const detailById = new Map((detail.songs || []).map((x) => [x.id, x]));
-        for (const s of missing) {
-          const d = detailById.get(s.id);
-          if (!d) continue;
-          if (!s.album?.picUrl && d.album?.picUrl && s.album) s.album.picUrl = d.album.picUrl;
-          s.qualities = extractQualities(d as unknown as Song);
-        }
-      } catch {
-        // ignore
-      }
+    const { result } = await fetchNetease<{
+      result: { songs?: NeteaseTrack[]; songCount: number };
+    }>(`${NETEASE_API.search}?${query}`, signal);
+    if (!Number.isSafeInteger(result?.songCount) || (result.songCount && !Array.isArray(result.songs))) {
+      throw new Error("Invalid NetEase search response");
     }
-
-    return {
-      songs,
-      total: data.result?.songCount || 0,
-      hasMore: page * limit < (data.result?.songCount || 0),
-    };
+    const songs = (result.songs ?? [])
+      .filter((track) => playable(track.fee, track.privilege))
+      .map(normalizeTrack);
+    return { songs, total: result.songCount, hasMore: page * limit < result.songCount };
   },
 
   async getSongUrl(songId, br = "320000") {
-    await ensureLogin();
-
-    const data = await fetchJSON<{
-      data: { url: string; level?: string }[];
-    }>(`${NETEASE_API.songUrl}?ids=[${songId}]&br=${br}`);
-
-    // 记录实际提供的音质等级：匿名账号请求无损时上游会降级（level=exhigh 即 320k），
-    // 客户端据此给出"无损需会员"的明确提示
-    const item = data.data?.[0];
-    lastSongLevel = item?.level ?? undefined;
-    return item?.url || "";
-  },
-
-  getLastLevel() {
-    return lastSongLevel;
+    const { data } = await fetchNetease<{ data: { url?: string; freeTrialInfo?: unknown }[] }>(
+      `${NETEASE_API.songUrl}?ids=[${songId}]&br=${br}`,
+      AbortSignal.timeout(6000)
+    );
+    const item = data?.[0];
+    return item?.freeTrialInfo ? "" : item?.url || "";
   },
 
   async getLyrics(songId) {
-    const data = await fetchJSON<{
+    const data = await fetchNetease<{
       lrc?: { lyric: string };
       tlyric?: { lyric: string };
     }>(`${NETEASE_API.lyric}?lv=1&tv=-1&id=${songId}`);
-
-    const lrc = data.lrc?.lyric || "";
-    const tLrc = data.tlyric?.lyric || "";
-    return parseLRC(lrc, tLrc);
+    return parseLRC(data.lrc?.lyric || "", data.tlyric?.lyric);
   },
 
   async getPlaylistDetail(listId) {
-    await ensureLogin();
-
-    // v6 接口：trackIds 拿全量曲目 ID（旧接口匿名只回前几首），再批量 song/detail 补全详情
-    const data = await fetchJSON<{
-      playlist?: {
-        trackIds?: Array<{ id: number }>;
-        tracks?: Song[];
-      };
-    }>(`${NETEASE_BASE}/api/v6/playlist/detail?id=${listId}&n=10`);
-
-    const ids = (data.playlist?.trackIds || [])
-      .map((x) => x.id)
-      .filter(Boolean);
-    if (ids.length === 0) {
-      // 兜底：v6 无 trackIds 时回退旧接口（部分歌单旧链路仍返回完整 tracks）
-      const legacy = await fetchJSON<{ result?: { tracks: Song[] } }>(
-        `${NETEASE_API.playlistDetail}?id=${listId}`
-      );
-      return (legacy.result?.tracks || []).filter((s: Song) => s.fee !== 1);
+    // 榜单一般一次取全。部分普通歌单匿名只返回前 10 首，按 ID 补齐缺失项。
+    const deadline = AbortSignal.timeout(FETCH_TIMEOUT);
+    const { playlist, privileges } = await fetchNetease<{
+      playlist: { trackIds?: { id: number }[]; tracks?: NeteaseTrack[] };
+      privileges?: Privilege[];
+    }>(`${NETEASE_BASE}/api/v6/playlist/detail?id=${listId}&n=1000`, deadline);
+    if (!playlist || (!Array.isArray(playlist.trackIds) && !Array.isArray(playlist.tracks))) {
+      throw new Error("Invalid NetEase playlist response");
     }
 
-    // 批量取曲目详情（每批 50 个 ID），song/detail 返回完整字段（歌手/专辑图/fee）
-    const songs: Song[] = [];
-    for (let i = 0; i < ids.length; i += 50) {
-      const batch = ids.slice(i, i + 50);
-      try {
-        const detail = await fetchJSON<{ songs?: Song[] }>(
-          `${NETEASE_BASE}/api/song/detail?ids=[${batch.join(",")}]`
-        );
-        for (const s of detail.songs || []) {
-          if (s.fee === 1) continue; // VIP 匿名取不到址，不下发
-          songs.push(s);
+    const available = playlist.tracks || [];
+    const ids = (playlist.trackIds?.length ? playlist.trackIds : available)
+      .map((item) => item.id)
+      .filter((id) => Number.isSafeInteger(id) && id > 0);
+    const byId = new Map(available.map((track) => [track.id, normalizeTrack(track)]));
+    const rights = new Map(privileges?.map((item) => [item.id, item]));
+    const missing = ids.filter((id) => !byId.has(id));
+
+    // 最多两批并发，整个歌单共用超时预算，避免大歌单每批再等十秒。
+    let failure: unknown;
+    async function fill(start: number) {
+      for (let index = start; index < missing.length; index += 100) {
+        const batch = missing.slice(index, index + 50);
+        try {
+          const { songs } = await fetchNetease<{ songs: Song[] }>(
+            `${NETEASE_BASE}/api/song/detail?ids=[${batch.join(",")}]`,
+            deadline
+          );
+          for (const song of songs) byId.set(song.id, song);
+        } catch (error) {
+          failure = error;
+          if (deadline.aborted) break;
         }
-      } catch {
-        // 该批次失败跳过，不影响整体
       }
     }
-    return songs;
+    await Promise.all([fill(0), fill(50)]);
+    const tracks = ids.map((id) => byId.get(id)).filter((track): track is Song =>
+      !!track && playable(track.fee, rights.get(track.id))
+    );
+    if (failure && !tracks.length) throw failure;
+    return { tracks, partial: !!failure };
   },
 };

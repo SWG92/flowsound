@@ -16,3 +16,16 @@ export function getCoverUrl(song: Song | null | undefined): string {
   const url = song.album?.picUrl || "";
   return url.replace(/^http:/, "https:");
 }
+
+/** 网易云支持按尺寸裁剪，其他来源保留原始查询参数和签名。 */
+export function coverImage(song: Song | undefined, size: number): string {
+  const url = getCoverUrl(song);
+  if (!url) return "/icon-192.svg";
+  return /^https:\/\/[^/]*\.music\.126\.net\//i.test(url) && !url.includes("?")
+    ? `${url}?param=${size}y${size}` : url;
+}
+
+export function fallbackCover(event: React.SyntheticEvent<HTMLImageElement>) {
+  const img = event.currentTarget;
+  if (img.getAttribute("src") !== "/icon-192.svg") img.src = "/icon-192.svg";
+}

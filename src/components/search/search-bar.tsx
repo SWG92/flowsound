@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useId } from "react";
 import { useRouter } from "next/navigation";
-import { Search, X, Clock, UserRound, Music2, TrendingUp } from "lucide-react";
+import { Search, X, Clock, UserRound, Music2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useSearchStore } from "@/lib/search-store";
 import { searchSuggest, type SearchSuggest } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 interface SearchBarProps {
   defaultValue?: string;
@@ -14,202 +15,133 @@ interface SearchBarProps {
   autoFocus?: boolean;
 }
 
-export function SearchBar({
-  defaultValue = "",
-  onSearch,
-  autoFocus,
-}: SearchBarProps) {
+export function SearchBar({ defaultValue = "", onSearch, autoFocus }: SearchBarProps) {
   const [query, setQuery] = useState(defaultValue);
-  const [showHistory, setShowHistory] = useState(false);
-  const [suggest, setSuggest] = useState<SearchSuggest>({ artists: [], songs: [] });
-  const suggestGenRef = useRef(0);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [suggest, setSuggest] = useState<SearchSuggest | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const listId = useId();
   const router = useRouter();
-  const containerRef = useRef<HTMLDivElement>(null);
-
   const history = useSearchStore((s) => s.history);
-  const addToHistory = useSearchStore((s) => s.addToHistory);
-  const removeFromHistory = useSearchStore((s) => s.removeFromHistory);
-  const clearHistory = useSearchStore((s) => s.clearHistory);
+  const { addToHistory, clearHistory, removeFromHistory } = useSearchStore.getState();
 
-  const hasSuggest = suggest.artists.length > 0 || suggest.songs.length > 0;
+  const keyword = query.trim();
+  const options = !keyword
+    ? history.map((value) => ({ value, icon: Clock, type: "历史" }))
+    : [
+      ...(suggest?.artists || []).map((a) => ({ value: a.name, icon: UserRound, type: "歌手" })),
+      ...(suggest?.songs || []).map((s) => ({ value: [s.name, s.artist].filter(Boolean).join(" "), icon: Music2, type: "歌曲" })),
+    ];
+  const visible = open && options.length > 0;
+  const selected = visible ? options[active] : undefined;
 
-  const handleSearch = useCallback(
-    (q?: string) => {
-      const searchQuery = (q || query).trim();
-      if (!searchQuery) return;
+  const search = (value: string) => {
+    const q = value.trim().slice(0, 100);
+    if (!q) return;
+    addToHistory(q);
+    setQuery(q);
+    setOpen(false);
+    setActive(-1);
+    if (onSearch) onSearch(q);
+    else router.push(`/search?q=${encodeURIComponent(q)}`);
+  };
 
-      addToHistory(searchQuery);
-      setShowHistory(false);
-
-      if (onSearch) {
-        onSearch(searchQuery);
-      } else {
-        router.push(`/search?q=${encodeURIComponent(searchQuery)}`);
-      }
-    },
-    [query, onSearch, router, addToHistory]
-  );
-
-  // 输入联想：300ms 防抖 + 代际号防竞态（旧响应不覆盖新输入）
   useEffect(() => {
-    const kw = query.trim();
-    if (!kw) {
-      // 清空联想也延后一拍，避免同步 setState 触发级联渲染告警
-      const clear = setTimeout(() => setSuggest({ artists: [], songs: [] }), 0);
-      return () => clearTimeout(clear);
-    }
-    const gen = ++suggestGenRef.current;
-    const t = setTimeout(async () => {
-      const result = await searchSuggest(kw);
-      if (gen === suggestGenRef.current) setSuggest(result);
+    if (!open || !keyword) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const result = await searchSuggest(keyword, controller.signal);
+      if (!controller.signal.aborted) setSuggest(result);
     }, 300);
-    return () => clearTimeout(t);
-  }, [query]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, keyword]);
 
-  // 点击外部关闭历史面板
   useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setShowHistory(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
+    if (active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, listId]);
+
+  function change(value: string) {
+    setQuery(value);
+    setOpen(true);
+    setSuggest(null);
+    setActive(-1);
+  }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div className="relative z-20" role="search" onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        setOpen(false);
+        setActive(-1);
+      }
+    }}>
       <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none z-10" />
           <Input
+            ref={input}
+            role="combobox"
+            aria-label="搜索歌曲、歌手、专辑"
+            aria-expanded={visible}
+            aria-autocomplete="list"
+            aria-controls={visible ? listId : undefined}
+            aria-activedescendant={selected ? `${listId}-${active}` : undefined}
+            autoComplete="off"
+            enterKeyHint="search"
+            maxLength={100}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-            onFocus={() => setShowHistory(true)}
-            placeholder="搜索歌曲、歌手、专辑..."
-            className="pl-9 pr-8 bg-white/40 border-black/5 backdrop-blur-sm"
+            onChange={(e) => change(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                search(selected?.value || keyword);
+              } else if (e.key === "Escape") {
+                setOpen(false);
+                setActive(-1);
+              } else if (options.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                e.preventDefault();
+                setOpen(true);
+                setActive(e.key === "ArrowDown" ? (active + 1) % options.length : (active <= 0 ? options.length : active) - 1);
+              }
+            }}
+            onFocus={() => setOpen(true)}
+            onClick={() => setOpen(true)}
+            placeholder="搜索歌曲、歌手、专辑"
+            className="h-10 rounded-full pl-10 pr-9 bg-white/50 border-black/5 dark:bg-white/8"
             autoFocus={autoFocus}
           />
-          {query && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 cursor-pointer"
-              onClick={() => setQuery("")}
-            >
-              <X className="h-3 w-3" />
-            </Button>
-          )}
+          {query && <Button variant="ghost" size="icon" aria-label="清空搜索框"
+            className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full cursor-pointer"
+            onClick={() => { change(""); input.current?.focus(); }}><X /></Button>}
         </div>
-        <Button
-          onClick={() => handleSearch()}
-          className="cursor-pointer"
-          disabled={!query.trim()}
-        >
-          搜索
-        </Button>
+        <Button onClick={() => search(keyword)} className="cursor-pointer rounded-full h-10 px-5" disabled={!keyword}>搜索</Button>
       </div>
-
-      {/* 搜索联想（输入时）/ 搜索历史（聚焦未输入时） */}
-      {showHistory && (hasSuggest || history.length > 0) && (
-        <div className="absolute top-full mt-1 left-0 right-0 z-50 glass rounded-lg shadow-lg overflow-hidden">
-          {query.trim() && hasSuggest ? (
-            /* 联想列表 */
-            <div className="py-1 max-h-72 overflow-y-auto">
-              {suggest.artists.length > 0 && (
-                <>
-                  <p className="px-4 pt-1.5 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                    <TrendingUp className="h-3 w-3" />歌手
-                  </p>
-                  {suggest.artists.map((a) => (
-                    <div
-                      key={"a-" + a.id}
-                      className="flex items-center gap-3 px-4 py-2 hover:bg-muted/30 cursor-pointer transition-colors"
-                      onClick={() => {
-                        setQuery(a.name);
-                        handleSearch(a.name);
-                      }}
-                    >
-                      <UserRound className="h-4 w-4 text-muted-foreground shrink-0" />
-                      <span className="text-sm flex-1 truncate">{a.name}</span>
-                      <span className="text-[10px] text-muted-foreground">歌手</span>
-                    </div>
-                  ))}
-                </>
-              )}
-              {suggest.songs.length > 0 && (
-                <>
-                  <p className="px-4 pt-1.5 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                    <Music2 className="h-3 w-3" />歌曲
-                  </p>
-                  {suggest.songs.map((s, i) => (
-                    <div
-                      key={"s-" + i}
-                      className="flex items-center gap-3 px-4 py-2 hover:bg-muted/30 cursor-pointer transition-colors"
-                      onClick={() => {
-                        const q = s.artist ? `${s.name} ${s.artist}` : s.name;
-                        setQuery(q);
-                        handleSearch(q);
-                      }}
-                    >
-                      <Music2 className="h-4 w-4 text-muted-foreground shrink-0" />
-                      <span className="text-sm flex-1 truncate">
-                        {s.name}
-                        <span className="text-muted-foreground"> - {s.artist}</span>
-                      </span>
-                    </div>
-                  ))}
-                </>
-              )}
+      {visible && (
+        <div className="absolute top-full mt-2 left-0 right-0 bg-background border rounded-2xl shadow-xl overflow-hidden"
+          onMouseDown={(e) => e.preventDefault()}>
+          {!keyword && (
+            <div className="flex items-center justify-between px-4 py-2 border-b text-xs text-muted-foreground">
+              搜索历史<button onClick={clearHistory} className="hover:text-foreground cursor-pointer">清除全部</button>
             </div>
-          ) : history.length > 0 ? (
-            /* 搜索历史 */
-            <>
-              <div className="flex items-center justify-between px-4 py-2 border-b border-border/30">
-                <span className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Clock className="h-3 w-3" />
-                  搜索历史
-                </span>
-                <button
-                  onClick={clearHistory}
-                  className="text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                >
-                  清除全部
+          )}
+          <div role="listbox" aria-label={keyword ? "搜索建议" : "搜索历史"} id={listId} className="py-1 max-h-[min(18rem,42dvh)] overflow-y-auto">
+            {options.map(({ value, icon: Icon, type }, i) => (
+              <div key={i} className={cn("flex items-center px-3 gap-2 hover:bg-primary/10", active === i && "bg-primary/10")}>
+                <button role="option" id={`${listId}-${i}`} aria-selected={active === i} onClick={() => search(value)}
+                  className="flex flex-1 min-w-0 items-center gap-3 py-2.5 text-left text-sm cursor-pointer">
+                  <Icon className="size-4 text-muted-foreground shrink-0" />
+                  <span className="flex-1 truncate">{value}</span>
+                  {keyword && <span className="text-xs text-muted-foreground">{type}</span>}
                 </button>
+                {!keyword && <button aria-label={`删除搜索记录 ${value}`} onClick={() => { removeFromHistory(value); setActive(-1); }}
+                  className="p-2 text-muted-foreground hover:text-foreground cursor-pointer"><X className="size-4" /></button>}
               </div>
-              <div className="py-1">
-                {history.map((item) => (
-                  <div
-                    key={item}
-                    className="flex items-center justify-between px-4 py-2 hover:bg-muted/30 cursor-pointer transition-colors"
-                  >
-                    <span
-                      className="text-sm flex-1 truncate"
-                      onClick={() => {
-                        setQuery(item);
-                        handleSearch(item);
-                      }}
-                    >
-                      {item}
-                    </span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeFromHistory(item);
-                      }}
-                      className="shrink-0 text-muted-foreground hover:text-foreground transition-colors cursor-pointer ml-2"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : null}
+            ))}
+          </div>
         </div>
       )}
     </div>

@@ -1,0 +1,128 @@
+import { expect, test, type Page } from "@playwright/test";
+
+test.use({ serviceWorkers: "block", viewport: { width: 1280, height: 850 } });
+
+// 30 秒单声道静音 PCM。让浏览器真实解码和定位，不替换 Howler、Audio 或计时器。
+const seconds = 30;
+const byteRate = 8000 * 2;
+const wav = Buffer.alloc(44 + seconds * byteRate);
+wav.write("RIFF", 0);
+wav.writeUInt32LE(wav.length - 8, 4);
+wav.write("WAVEfmt ", 8);
+wav.writeUInt32LE(16, 16);
+wav.writeUInt16LE(1, 20);
+wav.writeUInt16LE(1, 22);
+wav.writeUInt32LE(8000, 24);
+wav.writeUInt32LE(byteRate, 28);
+wav.writeUInt16LE(2, 32);
+wav.writeUInt16LE(16, 34);
+wav.write("data", 36);
+wav.writeUInt32LE(wav.length - 44, 40);
+
+const tracks = [101, 102].map((id) => ({
+  id, name: `声轨 ${id}`, artists: [{ id: 1, name: "测试歌手" }],
+  album: { id: 1, name: "播放回归", picUrl: "" }, duration: seconds * 1000,
+}));
+
+async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promise<void> | undefined) {
+  await page.route(/\/fixture-\d+-\d+\.wav$/, async (route) => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || "");
+    const start = Number(range?.[1] || 0);
+    const end = Math.min(Number(range?.[2] || wav.length - 1), wav.length - 1);
+    await route.fulfill({
+      status: range ? 206 : 200,
+      contentType: "audio/wav",
+      headers: {
+        "Accept-Ranges": "bytes",
+        ...(range && { "Content-Range": `bytes ${start}-${end}/${wav.length}` }),
+      },
+      body: wav.subarray(start, end + 1),
+    });
+  });
+  await page.route((url) => url.pathname === "/api/music", async (route) => {
+    const { origin, searchParams } = new URL(route.request().url());
+    const fn = searchParams.get("fn") || "";
+    const id = searchParams.get("id") || "";
+    await delay?.(fn, id);
+    if (fn === "playlist/detail") return route.fulfill({ json: { playlist: { tracks } } });
+    if (fn === "song/url") {
+      const url = `${origin}/fixture-${id}-${searchParams.get("br")}.wav`;
+      return route.fulfill({ json: { data: [{ url }] } });
+    }
+    if (fn === "lyric") return route.fulfill({ json: [{ time: 0, text: `歌词 ${id}` }] });
+    await route.fulfill({ json: { songs: [] } });
+  });
+  await page.goto("/");
+  const player = page.getByRole("region", { name: "播放控制" });
+  await expect(player).toBeVisible();
+  const slider = player.getByRole("slider", { name: "播放进度" });
+  const position = async () => Number(await slider.inputValue());
+  const button = (name: string) => player.getByRole("button", { name, exact: true });
+  const playAll = page.getByRole("button", { name: "播放全部", exact: true });
+  await playAll.click();
+  return { player, slider, position, button };
+}
+
+test("音频进度前进，暂停定位后刷新保持暂停，再取址从保存处续播", async ({ page }) => {
+  const { player, slider, position, button } = await openPlayer(page);
+  await expect.poll(position).toBeGreaterThan(0.5);
+  await button("暂停").click();
+  await expect(button("播放")).toBeVisible();
+  await player.locator('[data-slot="slider"]').filter({ has: page.getByRole("slider", { name: "播放进度" }) })
+    .locator('[data-slot="slider-track"]').click();
+  await expect.poll(position).toBeCloseTo(seconds / 2, 0);
+  const target = await position();
+
+  await page.reload();
+  await expect(player.getByText("声轨 101")).toBeVisible();
+  await expect(button("播放")).toBeVisible();
+  await expect.poll(position).toBeCloseTo(target, 1);
+  await slider.press("ArrowRight");
+  await expect.poll(position).toBeCloseTo(target + 0.1, 1);
+  const fresh = page.waitForRequest((request) => {
+    const query = new URL(request.url()).searchParams;
+    return query.get("fn") === "song/url" && query.get("fresh") === "1" && query.get("id") === "101";
+  });
+  await button("播放").click();
+  await fresh;
+  await expect.poll(position).toBeGreaterThan(target + 0.6);
+  await button("暂停").click();
+  await button("320K").click();
+  await player.getByRole("button", { name: /标准/ }).click();
+  await expect(button("128K")).toBeVisible();
+  await expect(button("播放")).toBeVisible();
+  await expect.poll(position).toBeGreaterThan(target);
+});
+
+test("小屏下慢歌词不阻塞播放，切歌后旧歌词不覆盖当前歌曲", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const slow = Promise.withResolvers<void>();
+  const { player, position, button } = await openPlayer(page, (fn, id) =>
+    fn === "lyric" && id === "101" ? slow.promise : undefined);
+  try {
+    await expect.poll(position).toBeGreaterThan(0.5);
+    await button("下一首").click();
+    await expect(player.getByText("声轨 102")).toBeVisible();
+  } finally {
+    slow.resolve();
+  }
+  await expect.poll(position).toBeGreaterThan(0.5);
+  await button("展开播放器").click();
+  await expect(page.getByText("歌词 102", { exact: true })).toBeVisible();
+  await expect(page.getByText("歌词 101", { exact: true })).toHaveCount(0);
+});
+
+test("取消正在取址的点播后，延迟回包不会自行起播", async ({ page }) => {
+  const slow = Promise.withResolvers<void>();
+  const { player, button } = await openPlayer(page, (fn) => fn === "song/url" ? slow.promise : undefined);
+  const completed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/music") &&
+    new URL(response.url()).searchParams.get("fn") === "song/url");
+  try {
+    await button("取消加载").click();
+  } finally {
+    slow.resolve();
+  }
+  await (await completed).finished();
+  await expect(player.getByText("还没有播放歌曲")).toBeVisible();
+  await expect(button("暂停")).toHaveCount(0);
+});

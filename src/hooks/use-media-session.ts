@@ -67,8 +67,8 @@ export function useMediaSession() {
     if (!("mediaSession" in navigator)) return;
 
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ["play", () => { usePlayerStore.getState().togglePlay(); }],
-      ["pause", () => { usePlayerStore.getState().togglePlay(); }],
+      ["play", () => { usePlayerStore.getState().setPlaying(true); }],
+      ["pause", () => { usePlayerStore.getState().setPlaying(false); }],
       ["previoustrack", () => { usePlayerStore.getState().prevSong(); }],
       ["nexttrack", () => { usePlayerStore.getState().nextSong(); }],
       ["seekbackward", (details) => {

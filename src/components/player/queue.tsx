@@ -20,6 +20,7 @@ function hexA(hex: string, alpha: number): string {
 }
 
 export function PlayQueue() {
+  "use no memo"; // TanStack Virtual 依赖可变实例，滚动时必须重新计算可见行。
   // 字段级订阅：currentTime 等高频切片变化不再引发整个队列列表重渲染
   const queue = usePlayerStore((s) => s.queue);
   const currentSong = usePlayerStore((s) => s.currentSong);
@@ -41,6 +42,7 @@ export function PlayQueue() {
   // 队列虚拟化：大歌单（数百首）打开/滚动不再全量渲染 DOM。
   // 拖拽只发生在可见行之间（不可见的行本来也拖不到），与虚拟化天然兼容。
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library -- 上方 use no memo 已明确退出 React Compiler 优化。
   const rowVirtualizer = useVirtualizer({
     count: queue.length,
     getScrollElement: () => scrollRef.current,
@@ -151,7 +153,7 @@ export function PlayQueue() {
     <div className={fullPlayerOpen ? "dark" : undefined}>
       <div
         className={cn(
-          "fixed right-3 w-80 rounded-[26px] z-[110] flex flex-col shadow-xl overflow-hidden",
+          "fixed right-3 w-80 max-w-[calc(100vw-1.5rem)] rounded-[26px] z-[110] flex flex-col shadow-xl overflow-hidden",
           // 全屏页上用折射玻璃（透出专辑主色），主界面保持主题玻璃
           fullPlayerOpen ? "glass-refract" : "glass"
         )}
@@ -194,6 +196,7 @@ export function PlayQueue() {
             variant="ghost"
             size="icon"
             className="cursor-pointer h-8 w-8"
+            aria-label="关闭播放队列"
             onClick={() => setShowQueue(false)}
           >
             <X className="h-4 w-4" />
@@ -312,7 +315,7 @@ export function PlayQueue() {
                 {/* 移除单曲（正在播放的不可移除） */}
                 {!isCurrent && !isPaid && (
                   <button
-                    className="shrink-0 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-muted-foreground hover:text-destructive"
+                    className="shrink-0 p-1 rounded md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer text-muted-foreground hover:text-destructive"
                     onClick={(e) => handleRemove(e, index)}
                     title="从队列移除"
                   >

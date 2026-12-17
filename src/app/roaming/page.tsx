@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Radio, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SongList } from "@/components/playlist/song-list";
-import { usePlayerStore } from "@/lib/store";
+import { playAll } from "@/lib/play-all";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import type { Song } from "@/lib/types";
@@ -25,26 +25,28 @@ export default function RoamingPage() {
   const [pool, setPool] = useState<Song[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
-  const setQueue = usePlayerStore((s) => s.setQueue);
-  const playSong = usePlayerStore((s) => s.playSong);
   const { showToast } = useToast();
 
+  const request = useRef(0);
   const loadPool = useCallback(
     async (g: RoamingGenre) => {
+      const id = ++request.current;
       setLoading(true);
       setError(false);
       setPool([]);
       try {
         const songs = await buildRoamingPool(g);
+        if (id !== request.current) return;
         if (songs.length === 0) throw new Error("empty");
         // 只更新展示列表，不动队列——选流派就该看到该流派的歌单；
         // 入队发生在「开始漫游」或点击列表行，不打断正在播的歌
         setPool(songs);
       } catch {
+        if (id !== request.current) return;
         setError(true);
         showToast("漫游曲池拉取失败，请重试或换个流派", "error");
       } finally {
-        setLoading(false);
+        if (id === request.current) setLoading(false);
       }
     },
     [showToast]
@@ -52,9 +54,7 @@ export default function RoamingPage() {
 
   const startRoaming = () => {
     if (pool.length === 0) return;
-    setQueue(pool);
-    playSong(pool[0], pool, pool);
-    showToast(`开始漫游「${genre?.label}」· ${pool.length} 首已入列`, "success");
+    playAll(pool);
   };
 
   // 刷新/切页后恢复上次选的流派，并拉取该流派的真实歌单展示
@@ -73,7 +73,7 @@ export default function RoamingPage() {
         }
       } catch { /* ignore */ }
     }, 0);
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); request.current = -1; };
   }, [loadPool]);
 
   const selectGenre = (g: RoamingGenre) => {

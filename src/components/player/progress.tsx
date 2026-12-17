@@ -24,8 +24,9 @@ export function ProgressBar() {
 
   return (
     <div className="relative flex items-center gap-2 w-full group/bar">
-      <span className="text-xs text-muted-foreground w-10 text-right tabular-nums">{formatTime(currentTime)}</span>
+      <span className="hidden sm:inline text-xs text-muted-foreground w-10 text-right tabular-nums">{formatTime(currentTime)}</span>
       <Slider
+        aria-label="播放进度"
         value={[dragTime ?? currentTime]}
         max={duration || 100}
         step={0.1}
@@ -45,7 +46,7 @@ export function ProgressBar() {
         }}
         className="flex-1 group/bar"
       />
-      <span className="text-xs text-muted-foreground w-10 tabular-nums">{formatTime(duration)}</span>
+      <span className="hidden sm:inline text-xs text-muted-foreground w-10 tabular-nums">{formatTime(duration)}</span>
       {/* 悬停时间提示：02:10 / 04:49 */}
       <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 opacity-0 group-hover/bar:opacity-100 transition-opacity rounded-md bg-foreground/85 px-2 py-0.5 text-[11px] text-background whitespace-nowrap tabular-nums shadow-md">
         {formatTime(dragTime ?? currentTime)} / {formatTime(duration)}
@@ -67,6 +68,7 @@ export function ProgressFill({ className }: { className?: string }) {
     <div className={cn("flex items-center gap-3 text-xs text-white/60 tabular-nums w-full", className)}>
       <span>{formatTime(dragTime ?? currentTime)}</span>
       <Slider
+        aria-label="播放进度"
         value={[dragTime ?? currentTime]}
         max={duration || 100}
         step={0.1}

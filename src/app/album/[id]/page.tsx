@@ -6,7 +6,7 @@ import { Disc3, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SongList } from "@/components/playlist/song-list";
-import { usePlayerStore } from "@/lib/store";
+import { playAll } from "@/lib/play-all";
 import { useToast } from "@/components/ui/toast";
 import { logError } from "@/lib/logger";
 import type { Song } from "@/lib/types";
@@ -25,9 +25,6 @@ export default function AlbumPage() {
   const [album, setAlbum] = useState<AlbumInfo | null>(null);
   const [songs, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
-  // 只订阅用到的 action：播放进度等 store 变化不再引发专辑页重渲染
-  const setQueue = usePlayerStore((s) => s.setQueue);
-  const playSong = usePlayerStore((s) => s.playSong);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -71,8 +68,7 @@ export default function AlbumPage() {
 
   const handlePlayAll = () => {
     if (songs.length === 0) return;
-    setQueue(songs);
-    playSong(songs[0], songs, songs);
+    playAll(songs);
   };
 
   if (loading) {

@@ -29,9 +29,6 @@ class AudioPlayer {
   // EQ 静音看门狗：跨域音频未带 crossOrigin 时接 Web Audio 会输出静音，需检测并回退
   private eqWatchdog: ReturnType<typeof setInterval> | null = null;
   private eqSilentCount = 0;
-  // 本次起播是否需要加载后立即暂停（切音质且原本暂停的场景）
-  private startPaused = false;
-  private eqUnsupportedNotified = false;
 
   // 当前播放参数（供 EQ 回退时原地重建播放）
   private lastUrl = "";
@@ -80,37 +77,36 @@ class AudioPlayer {
     return () => this.loadFailCallbacks.delete(cb);
   }
 
-  /** 卸载当前音频实例（加载彻底失败后的恢复路径用：
-   * 卸掉坏实例后，上层以同一 URL 重新走加载流程也能命中"无实例"分支） */
-  reset() {
+  // EQ 探测期间还没有 Howl，但已经接到了新曲的播放请求，不能再触发一次恢复。
+  hasSource() {
+    return !!this.lastUrl;
+  }
+
+  canReplay(url: string) {
+    return url === this.lastUrl && this.sound?.state() === "loaded";
+  }
+
+  private reset() {
+    this.playToken++;
+    this.lastUrl = "";
+    this.pendingSeek = 0;
     this.stopInternal();
   }
 
-  // 播放新歌曲。opts.startAt：加载后定位到的进度（秒）；
-  // opts.startPaused：加载后保持暂停（切音质时避免"暂停着切音质却突然开始播"）
   async play(
     url: string,
     volume: number,
     speed: number,
-    opts?: { startPaused?: boolean; startAt?: number; isRetry?: boolean }
+    opts?: { startAt?: number; isRetry?: boolean }
   ) {
-    // 取消待执行的 onend 回调
-    if (this.endTimeout) {
-      clearTimeout(this.endTimeout);
-      this.endTimeout = null;
-    }
-    const playToken = ++this.playToken;
-    const startPausedOpt = !!opts?.startPaused;
-    if (!opts?.isRetry) this.loadRetryCount = 0; // 用户新发起的播放重置重试预算
+    this.reset();
+    const playToken = this.playToken;
+    if (!opts?.isRetry) this.loadRetryCount = 0;
 
     this.lastUrl = url;
     this.lastVolume = volume;
     this.lastSpeed = speed;
-
-    if (opts?.startAt !== undefined) {
-      this.pendingSeek = opts.startAt > 1 ? opts.startAt : 0;
-    }
-    this.startPaused = !!opts?.startPaused;
+    this.pendingSeek = opts?.startAt ?? 0;
 
     // EQ 开启时：先探测音源是否允许跨域，允许才用带 crossOrigin 的元素加载并接入 Web Audio。
     // 不支持跨域的音源若硬加 crossOrigin 会直接加载失败，因此这种情况跳过 EQ、保持原生播放。
@@ -123,7 +119,6 @@ class AudioPlayer {
       if (this.playToken !== playToken) return;
       setPendingCors(useCors);
       if (!useCors) {
-        this.eqUnsupportedNotified = true;
         try {
           useToastStore
             .getState()
@@ -134,137 +129,100 @@ class AudioPlayer {
       setPendingCors(false);
     }
 
-    // 停止当前播放
-    this.stopInternal();
-
+    // Howler 的事件采用异步分发，卸载后仍可能收到旧音频的回调。
+    const isCurrent = () => this.playToken === playToken;
     try {
       this.sound = new Howl({
         src: [url],
-        html5: true, // HTML5 Audio 模式：兼容性好，支持 CDN 跨域音频流
-        volume,
-        rate: speed,
+        html5: true,
+        volume: this.lastVolume,
+        rate: this.lastSpeed,
         onplay: () => {
-          const duration = this.sound?.duration() || 0;
-          usePlayerStore.getState().setDuration(duration);
-          usePlayerStore.getState().setPlaying(true);
+          if (!isCurrent()) return;
+          if (!usePlayerStore.getState().isPlaying) {
+            this.pause();
+            return;
+          }
           this.startTimeUpdate();
-          // 通知可视化器等模块：新的音频元素已就绪
           this.notifySongStart();
-          // EQ 开启且音源支持跨域时，为新音频元素建立 Web Audio 图
           if (useCors) this.setupEQ();
-          // 恢复重建前的播放进度（EQ 静音回退场景）
-          if (this.pendingSeek > 0) {
-            const t = this.pendingSeek;
-            this.pendingSeek = 0;
-            try {
-              this.sound?.seek(t);
-            } catch { /* ignore */ }
-          }
         },
-        // HTML5 流媒体在 onplay 触发时 duration 可能还是 0，元数据加载完成后补一次；
-        // startPaused 路径也在这里定位到原进度（加载后不发声，等用户点播放）
         onload: () => {
+          if (!isCurrent()) return;
           const d = this.sound?.duration() || 0;
-          if (d > 0) usePlayerStore.getState().setDuration(d);
-          // 试听片段检测：实际音频显著短于元数据时长（QQ/酷狗 VIP 歌常给 1 分钟左右试听）
-          const meta = usePlayerStore.getState().currentSong;
-          const trial = !!meta?.duration && d > 0 && d < (meta.duration / 1000) * 0.9;
-          usePlayerStore.getState().setTrialClip(trial);
-          if (this.startPaused && this.pendingSeek > 0) {
-            const t = this.pendingSeek;
+          const state = usePlayerStore.getState();
+          if (Number.isFinite(d) && d > 0) state.setDuration(d);
+          const meta = state.currentSong;
+          state.setTrialClip(!!meta?.duration && d > 0 && d < (meta.duration / 1000) * 0.9);
+          // 先定位再起播，避免续播时漏出开头的音频；试听片段可能比保存的进度短。
+          if (this.pendingSeek > 0) {
+            const target = d > 0 && this.pendingSeek >= d ? 0 : this.pendingSeek;
             this.pendingSeek = 0;
-            try {
-              this.sound?.seek(t);
-            } catch { /* ignore */ }
+            this.seek(target);
           }
+          // 只在这里按最新意图起播。加载时点暂停、切音质、重试都不提前排队 play()。
+          if (state.isPlaying) this.resume();
         },
         onpause: () => {
-          this.stopTimeUpdate();
+          if (isCurrent() && !this.sound?.playing()) this.stopTimeUpdate();
+        },
+        onseek: () => {
+          // Howler 在播放中 seek 会异步恢复，期间用户可能已暂停。
+          if (isCurrent() && !usePlayerStore.getState().isPlaying) this.pause();
         },
         onend: () => {
+          if (!isCurrent()) return;
           this.stopTimeUpdate();
-          // 保存当前 sound 引用，避免被新 play() 清除
-          const endedSound = this.sound;
           this.endTimeout = setTimeout(() => {
-            // 只在 sound 没有被替换时才执行
-            if (this.sound !== endedSound) return;
+            this.endTimeout = null;
             const state = usePlayerStore.getState();
-            // 睡眠定时"播完当前歌曲"：停止且不进入任何连播/循环
+            if (!isCurrent() || !state.isPlaying || state.isLoading || this.sound?.playing()) return;
             if (state.sleepAtEndOfTrack) {
               state.setSleepAtEndOfTrack(false);
               state.setPlaying(false);
+              state.setCurrentTime(0);
               return;
             }
-            if (state.playMode === "single") {
-              this.sound?.play();
-            } else {
-              // 自然播完（区别于手动点下一首）：单首队列时据此停止或补歌
-              usePlayerStore.getState().nextSong(true);
-            }
+            if (state.playMode === "single") this.replay();
+            else state.nextSong(true);
           }, 100);
         },
+        onplayerror: (_id, err) => {
+          if (!isCurrent()) return;
+          const state = usePlayerStore.getState();
+          if (!state.isPlaying || state.isLoading) return;
+          logError("Audio play error:", err);
+          this.stopTimeUpdate();
+          state.setPlaying(false);
+          useToastStore.getState().showToast("播放未能启动，请点击播放重试", "warning");
+        },
         onloaderror: (_id, err: unknown) => {
+          if (!isCurrent()) return;
           logError("Audio load error:", err);
-          // 自动重试一次（有界）：同一地址延后 600ms 重载，上游瞬时抖动常见。
-          // 令牌校验：重试落地前用户已切歌/重播则作废；二次仍失败才提示。
+          const pos = this.pendingSeek || this.getCurrentTime();
+          // 同一地址最多重载一次。延迟期间的音量、倍速、暂停操作继续有效。
           if (this.loadRetryCount < 1) {
             this.loadRetryCount++;
             setTimeout(() => {
-              if (this.playToken !== playToken) return;
-              let pos = this.pendingSeek;
-              try {
-                const t = this.sound?.seek();
-                if (typeof t === "number" && !isNaN(t) && t > 1) pos = t;
-              } catch { /* ignore */ }
-              this.play(url, volume, speed, {
-                ...(pos > 1 ? { startAt: pos } : {}),
-                startPaused: startPausedOpt,
-                isRetry: true,
-              });
+              if (!isCurrent()) return;
+              void this.play(url, this.lastVolume, this.lastSpeed, { startAt: pos, isRetry: true });
             }, 600);
             return;
           }
-          usePlayerStore.getState().setLoading(false);
-          // 彻底失败：通知上层（重新取址恢复）。失败位置供续播
-          let failPos = this.pendingSeek;
-          try {
-            const t = this.sound?.seek();
-            if (typeof t === "number" && !isNaN(t) && t > 1) failPos = t;
-          } catch { /* ignore */ }
-          let handled = false;
+          this.reset();
+          const state = usePlayerStore.getState();
+          if (state.isLoading) return;
           for (const cb of this.loadFailCallbacks) {
-            try {
-              if (cb(url, failPos)) { handled = true; break; }
-            } catch { /* ignore */ }
+            if (cb(url, pos)) return;
           }
-          if (!handled) {
-            // 上层未接管（如恢复预算用尽）时退回旧行为：提示用户手动处理
-            usePlayerStore.getState().setPlaying(false);
-            try {
-              useToastStore
-                .getState()
-                .showToast("歌曲加载失败，请切换音质或稍后重试", "error");
-            } catch {
-              // toast store 可能未初始化
-            }
-          }
+          state.setPlaying(false);
+          useToastStore.getState().showToast("歌曲加载失败，请切换音质或稍后重试", "error");
         },
       });
     } finally {
       // 元素已创建，恢复默认（后续非 EQ 加载不受影响）
       setPendingCors(false);
     }
-
-    // 暂停态切音质：只预加载并定位进度，不起播。
-    // Howler 在 play() 锁定期内会丢弃 pause()（源码 _queue 行为），"起播再暂停"
-    // 不可靠；预加载方案零漏音、零竞态，用户点播放时从原进度继续。
-    if (this.startPaused) {
-      this.startPaused = false;
-      usePlayerStore.getState().setPlaying(false);
-      return;
-    }
-
-    this.sound.play();
   }
 
   // ===== EQ 接入 =====
@@ -292,7 +250,9 @@ class AudioPlayer {
     // 元素已带跨域属性 → 直接接入
     if (this.setupEQ()) return;
 
+    const token = this.playToken;
     const ok = await probeCors(url);
+    if (this.playToken !== token || !useEQStore.getState().enabled) return;
     if (!ok) {
       // 音源不支持跨域：EQ 无法作用于它，关掉开关并告知，避免"开了没效果"
       useEQStore.setState({ enabled: false });
@@ -372,8 +332,9 @@ class AudioPlayer {
     const url = this.lastUrl;
     if (!url || !this.sound) return;
     const pos = this.sound.seek();
-    this.pendingSeek = typeof pos === "number" && !isNaN(pos) && pos > 1 ? pos : 0;
-    this.play(url, this.lastVolume, this.lastSpeed);
+    void this.play(url, this.lastVolume, this.lastSpeed, {
+      startAt: typeof pos === "number" && Number.isFinite(pos) ? pos : 0,
+    });
   }
 
   /** 当前播放进度（秒），供切换音质等场景保留位置 */
@@ -383,33 +344,31 @@ class AudioPlayer {
     return typeof t === "number" && !isNaN(t) ? t : 0;
   }
 
-  /** 用新的音频地址重新加载当前歌曲并保留播放进度（切换音质用）；
-   * paused 为 true 时加载完成后保持暂停，不会突然开始播放 */
-  reloadAtPosition(url: string, position: number, paused = false) {
-    if (!this.sound) return;
-    this.play(url, this.lastVolume, this.lastSpeed, {
-      startAt: position,
-      startPaused: paused,
+  /** 用新的音频地址重新加载当前歌曲，读取当前播放进度，不回退到取址前。 */
+  reloadAtPosition(url: string) {
+    if (!this.hasSource()) return;
+    void this.play(url, this.lastVolume, this.lastSpeed, {
+      startAt: this.pendingSeek || this.getCurrentTime(),
     });
   }
 
-  // 重播当前歌曲：回到开头继续播放（不重新加载音频流，瞬间完成）。
-  // 供单曲循环/手动重播同 URL 场景——URL 不变时 use-player 的 effect 不会触发 play，
-  // 由它调用本方法
   replay() {
     if (!this.sound) return;
-    try {
-      this.sound.seek(0);
-    } catch { /* ignore */ }
-    usePlayerStore.getState().setCurrentTime(0);
+    const playing = this.sound.playing();
+    this.seek(0);
     usePlayerStore.getState().setCurrentLyricIndex(-1);
-    this.sound.play();
+    // 正在播放时 Howler 的 seek 会自己恢复播放，重复 play 会创建第二条音轨。
+    if (!playing) this.resume();
   }
 
   // ===== 基础控制 =====
 
   // 暂停
   pause() {
+    if (this.endTimeout) {
+      clearTimeout(this.endTimeout);
+      this.endTimeout = null;
+    }
     if (this.sound && this.sound.playing()) {
       this.sound.pause();
     }
@@ -418,7 +377,7 @@ class AudioPlayer {
 
   // 继续播放
   resume() {
-    if (this.sound && !this.sound.playing()) {
+    if (this.sound?.state() === "loaded" && !this.sound.playing()) {
       this.sound.play();
     }
   }
@@ -430,14 +389,18 @@ class AudioPlayer {
 
   // 跳转
   seek(time: number) {
-    if (this.sound) {
-      this.sound.seek(time);
-      usePlayerStore.getState().setCurrentTime(time);
-    }
+    const state = usePlayerStore.getState();
+    if (!state.currentSong || !Number.isFinite(time)) return;
+    const target = Math.max(0, Math.min(time, state.duration || Infinity));
+    if (this.sound?.state() === "loaded") this.sound.seek(target);
+    else if (this.hasSource()) this.pendingSeek = target;
+    // 刷新恢复的暂停现场没有 Howl，也应允许拖动进度后再起播。
+    state.setCurrentTime(target);
   }
 
   // 设置音量
   setVolume(volume: number) {
+    this.lastVolume = volume;
     this.sound?.volume(volume);
   }
 
@@ -449,6 +412,11 @@ class AudioPlayer {
 
   // 停止内部
   private stopInternal() {
+    this.stopEQWatchdog();
+    if (this.endTimeout) {
+      clearTimeout(this.endTimeout);
+      this.endTimeout = null;
+    }
     this.stopTimeUpdate();
     if (this.sound) {
       this.sound.unload();

@@ -17,5 +17,5 @@ export default async function SearchPage({
   const raw = params.q;
   const initialQuery = (Array.isArray(raw) ? raw[0] : raw) ?? "";
 
-  return <SearchClient initialQuery={initialQuery} />;
+  return <SearchClient initialQuery={initialQuery.trim().slice(0, 100)} />;
 }

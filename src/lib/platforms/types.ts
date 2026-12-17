@@ -42,18 +42,16 @@ export interface PlatformAdapter {
   search(
     keywords: string,
     page: number,
-    limit: number
+    limit: number,
+    signal: AbortSignal
   ): Promise<SearchResult>;
 
   /** 获取歌曲播放 URL（br 为目标码率，如 "320000"；仅网易云支持，其他平台忽略） */
   getSongUrl(songId: string, br?: string): Promise<string>;
 
-  /** 最近一次 getSongUrl 实际提供的音质等级（如支持；网易云返回 standard/higher/exhigh/lossless 等） */
-  getLastLevel?(): string | undefined;
-
   /** 获取歌词 */
   getLyrics(songId: string): Promise<LyricLine[]>;
 
-  /** 获取歌单详情（返回歌曲列表） */
-  getPlaylistDetail(listId: string): Promise<Song[]>;
+  /** 部分批次失败仍可返回已有曲目，但不能把残缺歌单写入缓存。 */
+  getPlaylistDetail?(listId: string): Promise<{ tracks: Song[]; partial: boolean }>;
 }
