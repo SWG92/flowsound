@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { usePlayerStore } from "@/lib/store";
 import { useToast } from "@/components/ui/toast";
 import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
+import { trackMatcher } from "@/lib/library-tracks";
 import { loadPlaylists, writePlaylists } from "@/lib/playlists";
 import { useDominantColor } from "@/hooks/use-dominant-color";
 
@@ -20,11 +21,6 @@ function hexA(hex: string, alpha: number): string {
 }
 
 export function PlayQueue() {
-  const open = usePlayerStore((s) => s.showQueue);
-  return open ? <QueuePanel /> : null;
-}
-
-function QueuePanel() {
   "use no memo"; // TanStack Virtual 依赖可变实例，滚动时必须重新计算可见行。
   // 字段级订阅：currentTime 等高频切片变化不再引发整个队列列表重渲染
   const queue = usePlayerStore((s) => s.queue);
@@ -38,12 +34,13 @@ function QueuePanel() {
   const playNext = usePlayerStore((s) => s.playNext);
   const [query, setQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
-  const normalize = (s: string) => s.normalize("NFKC").toLowerCase().trim();
-  const term = normalize(query);
-  const rows = useMemo(() => queue.flatMap((song, index) => {
-    const label = [song.name, ...song.artists.map((a) => a.name), song.album?.name].join(" ");
-    return !term || normalize(label).includes(term) ? [index] : [];
-  }), [queue, term]);
+  const term = query.trim();
+  const rows = useMemo(() => {
+    const matches = trackMatcher(term);
+    const indices: number[] = [];
+    queue.forEach((song, index) => { if (matches(song)) indices.push(index); });
+    return indices;
+  }, [queue, term]);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const { showToast } = useToast();
   // 浮在全屏播放页上层时：切换为深色玻璃（.dark 作用域下 glass 用深色变量，
@@ -142,7 +139,8 @@ function QueuePanel() {
   useEffect(() => {
     if (!showQueue) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
       if (confirmClear) setConfirmClear(false);
       else if (query) setQuery("");
       else setShowQueue(false);

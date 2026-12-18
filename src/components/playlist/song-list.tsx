@@ -11,9 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePlayerStore } from "@/lib/store";
-import { SongInfoDialog } from "@/components/player/song-info";
-import { ShareDialog } from "@/components/player/share-dialog";
-import { CommentsDialog } from "@/components/player/comments-dialog";
+import dynamic from "next/dynamic";
 import { getSongUrl } from "@/lib/api";
 import { downloadSong } from "@/lib/download";
 import { useToast } from "@/components/ui/toast";
@@ -23,6 +21,10 @@ import { playableSongs, readBlacklist, songKey } from "@/lib/song-list";
 import { PLATFORMS } from "@/lib/platforms/types";
 import { AddToPlaylist } from "./add-to-playlist";
 import { useDominantColor } from "@/hooks/use-dominant-color";
+
+const SongInfoDialog = dynamic(() => import("@/components/player/song-info").then((m) => m.SongInfoDialog));
+const ShareDialog = dynamic(() => import("@/components/player/share-dialog").then((m) => m.ShareDialog));
+const CommentsDialog = dynamic(() => import("@/components/player/comments-dialog").then((m) => m.CommentsDialog));
 
 const ROW_HEIGHT = 56; // 每行固定高度
 
@@ -507,9 +509,9 @@ export function SongList({ songs, selection, counts, showIndex = true, showAlbum
       </Dialog>
 
       {adding && <AddToPlaylist songs={[adding]} onClose={() => setAdding(null)} />}
-      <SongInfoDialog song={infoSong} open={!!infoSong} onOpenChange={() => setInfoSong(null)} />
-      <ShareDialog song={shareSong} open={!!shareSong} onOpenChange={() => setShareSong(null)} />
-      <CommentsDialog song={commentsSong} open={!!commentsSong} onOpenChange={() => setCommentsSong(null)} />
+      {infoSong && <SongInfoDialog song={infoSong} open onOpenChange={() => setInfoSong(null)} />}
+      {shareSong && <ShareDialog song={shareSong} open onOpenChange={() => setShareSong(null)} />}
+      {commentsSong && <CommentsDialog song={commentsSong} open onOpenChange={() => setCommentsSong(null)} />}
     </>
   );
 }

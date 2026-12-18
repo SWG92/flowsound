@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
+import { usePlayerStore } from "@/lib/store";
 import { Sidebar } from "./sidebar";
 import { TopNav } from "./top-nav";
 // PlayerBar / PlayQueue 依赖 Zustand persist（客户端 hydration 前从 localStorage 恢复快照），
@@ -20,6 +21,7 @@ const FILL_PATHS = new Set(["/", "/search", "/roaming", "/history", "/favorites"
 
 export function ConditionalLayout({ children }: { children: React.ReactNode }) {
   useNavTracker();
+  const queueOpen = usePlayerStore((s) => s.showQueue);
   const pathname = usePathname();
   const fill = FILL_PATHS.has(pathname);
   return (
@@ -46,7 +48,7 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
         </div>
       </main>
       <PlayerBar />
-      <PlayQueue />
+      {queueOpen && <PlayQueue />}
     </>
   );
 }

@@ -108,3 +108,16 @@ test("批量加入队列去重，保存后已打开的歌单页即时同步", as
   await expect(page.getByText("3 首可播放")).toBeVisible();
   await expect(other.getByText("3 首可播放")).toBeVisible();
 });
+
+test("按需加载歌曲信息、分享和评论，退出后仍可操作列表", async ({ page }) => {
+  await page.goto("/favorites");
+  const menu = page.getByRole("button", { name: "更多操作 海 10" });
+  for (const [label, title] of [["歌曲信息", "歌曲信息"], ["分享", "分享歌曲"], ["查看评论", "评论"]]) {
+    await menu.click();
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.getByRole("dialog", { name: title })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  await expect(menu).toBeVisible();
+});

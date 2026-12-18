@@ -4,9 +4,6 @@ import { useEffect } from "react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 
-// 记录最后一次非零音量，供静音键恢复
-let lastNonZeroVolume = 0.8;
-
 export function useKeyboard() {
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -71,15 +68,7 @@ export function useKeyboard() {
           break;
         // M：静音/取消静音
         case "KeyM":
-          if (!mod && !e.altKey) {
-            const v = usePlayerStore.getState().volume;
-            if (v > 0) {
-              lastNonZeroVolume = v;
-              setVolume(0);
-            } else {
-              setVolume(lastNonZeroVolume);
-            }
-          }
+          if (!mod && !e.repeat) usePlayerStore.getState().toggleMute();
           break;
       }
     }

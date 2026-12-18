@@ -1,6 +1,7 @@
 "use client";
 
 import { SlidersHorizontal, RotateCcw } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { useEQStore, EQ_PRESETS, type EQPresetName } from "@/lib/eq-store";
@@ -31,42 +32,16 @@ export function EQPanel({ open, onClose }: EQPanelProps) {
   const setPreset = useEQStore((s) => s.setPreset);
   const resetBands = useEQStore((s) => s.resetBands);
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center">
-      {/* 背景遮罩 */}
-      <div
-        className="absolute inset-0 bg-black/30 backdrop-blur-sm"
-        onClick={onClose}
-      />
-
-      {/* 面板 */}
-      <div className="relative glass rounded-2xl p-6 w-[480px] max-w-[95vw] max-h-[85vh] overflow-y-auto shadow-2xl z-10">
-        <div className="flex items-center justify-between mb-6">
-          <h3 className="text-lg font-semibold flex items-center gap-2">
-            <SlidersHorizontal className="h-5 w-5 text-primary" />
-            均衡器
-          </h3>
-          <div className="flex items-center gap-2">
-            <Button
-              variant={enabled ? "default" : "outline"}
-              size="sm"
-              onClick={toggleEQ}
-              className="cursor-pointer"
-            >
-              {enabled ? "已开启" : "已关闭"}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onClose}
-              className="cursor-pointer h-8 w-8"
-            >
-              ✕
-            </Button>
-          </div>
-        </div>
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="glass sm:max-w-lg gap-0">
+        <DialogHeader className="flex-row items-center justify-between mb-4 pr-9">
+          <DialogTitle className="flex items-center gap-2"><SlidersHorizontal className="size-5 text-primary" />均衡器</DialogTitle>
+          <Button variant={enabled ? "default" : "outline"} size="sm" onClick={toggleEQ}
+            aria-pressed={enabled} className="cursor-pointer">
+            {enabled ? "已开启" : "已关闭"}
+          </Button>
+        </DialogHeader>
 
         {/* 预设选择 */}
         <div className="flex flex-wrap gap-1.5 mb-6">
@@ -89,15 +64,16 @@ export function EQPanel({ open, onClose }: EQPanelProps) {
         </div>
 
         {/* 频段滑块 */}
-        <div className="flex items-end justify-between gap-2 h-48 mb-4">
+        <div className="flex items-end justify-between gap-1 h-56 mb-4">
           {bands.map((band, i) => (
-            <div key={band.frequency} className="flex flex-col items-center gap-2 flex-1">
+            <div key={band.frequency} className="flex flex-col items-center gap-2 flex-1 min-w-0">
               <span className="text-[10px] text-muted-foreground font-mono">
                 {band.gain > 0 ? "+" : ""}
                 {band.gain.toFixed(1)}
               </span>
               <div className="flex-1 w-full flex justify-center">
                 <Slider
+                  aria-label={band.label + " 增益"}
                   orientation="vertical"
                   value={[band.gain]}
                   min={-12}
@@ -128,7 +104,7 @@ export function EQPanel({ open, onClose }: EQPanelProps) {
             重置
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

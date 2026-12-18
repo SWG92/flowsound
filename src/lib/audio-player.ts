@@ -33,6 +33,7 @@ class AudioPlayer {
   // 当前播放参数（供 EQ 回退时原地重建播放）
   private lastUrl = "";
   private lastVolume = 0.8;
+  private sleepGain = 1;
   private lastSpeed = 1;
   private pendingSeek = 0;
 
@@ -135,7 +136,7 @@ class AudioPlayer {
       this.sound = new Howl({
         src: [url],
         html5: true,
-        volume: this.lastVolume,
+        volume: this.lastVolume * this.sleepGain,
         rate: this.lastSpeed,
         onplay: () => {
           if (!isCurrent()) return;
@@ -281,7 +282,7 @@ class AudioPlayer {
       const analyser = getAnalyser();
       if (!howl || !analyser) return;
       // 静音/极低音量/音量渐弱时不判定，避免误伤
-      if (usePlayerStore.getState().volume < 0.01) {
+      if (this.lastVolume * this.sleepGain < 0.01) {
         this.eqSilentCount = 0;
         return;
       }
@@ -401,7 +402,13 @@ class AudioPlayer {
   // 设置音量
   setVolume(volume: number) {
     this.lastVolume = volume;
-    this.sound?.volume(volume);
+    this.sound?.volume(volume * this.sleepGain);
+  }
+
+  // 睡眠渐弱只改变本次输出增益，不写入用户音量偏好。
+  setSleepGain(gain: number) {
+    this.sleepGain = Math.max(0, Math.min(1, gain));
+    this.sound?.volume(this.lastVolume * this.sleepGain);
   }
 
   // 设置倍速

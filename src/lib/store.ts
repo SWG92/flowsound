@@ -8,6 +8,7 @@ import { useToastStore } from "./toast-store";
 import type { AudioQuality } from "./constants";
 import { logError } from "./logger";
 import { PLATFORMS } from "./platforms/types";
+import { playbackStep, resetShuffle, scheduleNext } from "./playback-order";
 import { readBlacklist, songKey, playableSongs } from "./song-list";
 
 interface PlayerState {
@@ -53,7 +54,7 @@ interface PlayerState {
   setLyricTrans: (on: boolean) => void;
 
   // 播放来源列表：点播时所在页面列表及当前歌的位置。
-  // 队列（用户加的歌）播完后按它顺序连播（"队列之外"的续播），session 内有效
+  // 仅单曲点播保留来源，显式编排队列后按队列播放。
   sourceList: Song[];
   sourceIndex: number;
 
@@ -64,6 +65,7 @@ interface PlayerState {
   setCurrentTime: (time: number) => void;
   setDuration: (duration: number) => void;
   setVolume: (volume: number) => void;
+  toggleMute: () => void;
   setPlayMode: (mode: PlayMode) => void;
   setSpeed: (speed: number) => void;
   nextSong: (fromEnd?: boolean) => void;
@@ -259,72 +261,14 @@ async function loadLyrics(song: Song, match: Song) {
   if (active() && lyrics.length) usePlayerStore.getState().setLyrics(lyrics);
 }
 
-// 随机顺序在首次切歌时创建。首曲固定为当前曲，剩余歌曲用 Fisher-Yates 洗牌。
-// 单曲点播沿来源列表使用同一规则，上一首也能沿本轮实际播放顺序后退。
-let shuffleKeys: string[] = [];
-
-function shuffle(keys: string[]) {
-  for (let i = keys.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [keys[i], keys[j]] = [keys[j], keys[i]];
-  }
-  return keys;
-}
-
-function syncShuffleOrder(list: Song[], current: Song) {
-  const key = songKey(current);
-  const remaining = new Set(list.map(songKey));
-  if (!shuffleKeys.includes(key)) shuffleKeys = [key];
-  shuffleKeys = shuffleKeys.filter((k) => remaining.delete(k));
-  shuffleKeys = shuffleKeys.concat(shuffle([...remaining]));
-}
-
-// 仅在切歌时构建一次候选序列。不可用时沿相同方向继续，点播仍只把成功的那首放进队列。
 function stepTrack(state: PlayerState, direction: 1 | -1, fromEnd = false) {
-  const { currentSong, queue, queueIndex, sourceList, sourceIndex, playMode } = state;
-  if (!currentSong || !queue.length) return;
-  const blocked = new Set(state.blacklist);
-  const allowed = (song: Song) => song.fee !== 1 && !blocked.has(song.id);
-  const forward = direction === 1;
-  const source = sourceIndex < 0 ? [] : forward
-    ? sourceList.slice(sourceIndex + 1) : sourceList.slice(0, sourceIndex).reverse();
-  let fromSource = queue.length === 1;
-  let candidates: Song[];
-  if (playMode === "single" && (forward || fromSource) && allowed(currentSong)) {
-    candidates = [currentSong];
-  } else if (playMode === "shuffle") {
-    const playable = (fromSource ? sourceList : queue)
-      .filter((song) => sameSong(song, currentSong) || allowed(song));
-    syncShuffleOrder(playable, currentSong);
-    const key = songKey(currentSong);
-    const index = shuffleKeys.indexOf(key);
-    if (forward && index === shuffleKeys.length - 1 && index > 0) {
-      shuffle(shuffleKeys);
-      if (shuffleKeys[0] === key) [shuffleKeys[0], shuffleKeys[1]] = [shuffleKeys[1], shuffleKeys[0]];
-    }
-    const tracks = new Map(playable.map((song) => [songKey(song), song]));
-    const order = forward && index === shuffleKeys.length - 1 ? shuffleKeys :
-      [...shuffleKeys.slice(index + 1), ...shuffleKeys.slice(0, index)];
-    candidates = (forward ? order : order.reverse()).filter((k) => k !== key).map((k) => tracks.get(k)!);
-  } else {
-    const remaining = source.filter(allowed);
-    if (fromEnd && queueIndex === queue.length - 1 && remaining.length && !sameSong(remaining[0], queue[0])) {
-      fromSource = true;
-    }
-    if (fromSource) candidates = remaining;
-    else {
-      const others = [...queue.slice(queueIndex + 1), ...queue.slice(0, queueIndex)];
-      candidates = (forward ? others : others.reverse()).filter(allowed);
-    }
-  }
-
-  if (!candidates.length && (!fromSource || !fromEnd) && allowed(currentSong)) candidates = [currentSong];
-  const [pick, ...alternatives] = candidates;
-  if (pick) void state.playSong(pick, fromSource ? [pick] : queue, undefined, { alternatives });
+  const step = playbackStep(state, direction, fromEnd);
+  if (step) void state.playSong(step.song, step.queue, undefined, { alternatives: step.alternatives });
 }
 
 // 音量的 localStorage 写入做尾部合并：滑块拖动/滚轮/睡眠渐弱会以最高 4 次/秒
 // 的频率调 setVolume，状态需要即时更新，但没必要每次都同步写存储
+let lastAudibleVolume = 0.8;
 let volumeSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 // 播放快照持久化：刷新/重启后恢复"正在播放的歌 + 队列 + 进度"的界面现场。
@@ -373,7 +317,7 @@ function loadPlaybackSnapshot(): PlaybackSnapshot | null {
     if (snap && isSong(currentSong) && typeof currentSong.url === "string" && currentSong.url) {
       const queue = validSongs(snap.queue);
       const queueIndex = queue.findIndex((s) => sameSong(s, currentSong));
-      const sourceList = validSongs(snap.sourceList);
+      const sourceList = queue.length > 1 ? [] : validSongs(snap.sourceList);
       const duration = Number.isFinite(snap.duration) && snap.duration! > 0 ? snap.duration! : 0;
       const time = Number.isFinite(snap.currentTime) && snap.currentTime! > 0 ? snap.currentTime! : 0;
       return {
@@ -524,19 +468,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
 
-    // 记录播放来源：显式传入的列表优先；否则在当前来源列表中定位本歌，
-    // 找不到（切到了别的列表的歌）就清除——避免沿错误的旧列表连播
-    let src = get().sourceList;
-    let srcIdx = -1;
-    if (sourceList && sourceList.length > 0) {
-      src = sourceList;
-      srcIdx = sourceList.findIndex((s) => sameSong(s, song));
-    } else if (src.length > 0) {
-      srcIdx = src.findIndex((s) => sameSong(s, song));
-      if (srcIdx < 0) src = [];
-    }
+    // 整个歌单已在队列中时无需再复制一份。保留旧来源会让移除的歌在队尾重新出现。
+    const origin = newQueue.length === 1 ? sourceList ?? get().sourceList : [];
+    const srcIdx = origin.findIndex((s) => sameSong(s, song));
+    const src = srcIdx < 0 ? [] : origin;
 
-    if (sourceList && sourceList !== get().sourceList) shuffleKeys = [];
+    if (sourceList && sourceList !== get().sourceList) resetShuffle();
     const songWithUrl = { ...song, url: resolved.url };
     set({
       currentSong: songWithUrl,
@@ -596,7 +533,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setCurrentTime: (time) => set({ currentTime: time }),
   setDuration: (duration) => set({ duration }),
+  toggleMute: () => get().setVolume(get().volume ? 0 : lastAudibleVolume),
   setVolume: (volume) => {
+    if (!Number.isFinite(volume)) return;
+    volume = Math.min(1, Math.max(0, volume));
+    if (volume === 0 && get().volume > 0) lastAudibleVolume = get().volume;
     set({ volume });
     if (volumeSaveTimer) clearTimeout(volumeSaveTimer);
     volumeSaveTimer = setTimeout(() => {
@@ -605,7 +546,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }, 500);
   },
   setPlayMode: (mode) => {
-    if (mode !== get().playMode) shuffleKeys = [];
+    if (mode !== get().playMode) resetShuffle();
     saveToStorage(STORAGE_KEYS.playMode, mode);
     set({ playMode: mode });
   },
@@ -642,14 +583,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (currentSong && sameSong(queue[index], currentSong)) return;
     const newQueue = queue.filter((_, i) => i !== index);
     const newIdx = queueIndex > index ? queueIndex - 1 : queueIndex;
-    set({ queue: newQueue, queueIndex: newIdx });
+    set({ queue: newQueue, queueIndex: newIdx, sourceList: [], sourceIndex: -1 });
   },
 
   // 清空队列（保留正在播放的歌曲，保证 next/prev 不悬空）
   clearQueue: () => {
     const { currentSong } = get();
     if (get().isLoading) playGeneration++;
-    shuffleKeys = [];
+    resetShuffle();
     set({ queue: currentSong ? [currentSong] : [], queueIndex: currentSong ? 0 : -1,
       sourceList: [], sourceIndex: -1, isLoading: false });
   },
@@ -665,7 +606,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       seen.add(key);
       return true;
     });
-    if (added.length) set({ queue: [...queue, ...added] });
+    if (added.length) set({ queue: [...queue, ...added], sourceList: [], sourceIndex: -1 });
     return added.length;
   },
 
@@ -683,11 +624,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const currentIndex = filtered.findIndex((s) => sameSong(s, currentSong));
     filtered.splice(currentIndex + 1, 0, song);
     if (get().playMode === "shuffle") {
-      syncShuffleOrder(filtered, currentSong);
-      shuffleKeys = shuffleKeys.filter((k) => k !== songKey(song));
-      shuffleKeys.splice(shuffleKeys.indexOf(songKey(currentSong)) + 1, 0, songKey(song));
+      scheduleNext(filtered, currentSong, song);
     }
-    set({ queue: filtered, queueIndex: currentIndex });
+    set({ queue: filtered, queueIndex: currentIndex, sourceList: [], sourceIndex: -1 });
   },
 
   setCurrentLyricIndex: (index) => set({ currentLyricIndex: index }),

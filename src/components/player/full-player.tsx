@@ -2,18 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { ChevronDown, Heart, Loader2, MessageCircle, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Shuffle } from "lucide-react";
+import { ChevronDown, ListMusic, Heart, Loader2, MessageCircle, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Shuffle } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 import { cn, coverImage, fallbackCover, getCoverUrl } from "@/lib/utils";
 import { ProgressFill } from "./progress";
 import { SourcePicker } from "./source-picker";
-import { CommentsDialog } from "./comments-dialog";
 import { VisualizerBars } from "./visualizer-bars";
 import { useDominantColor } from "@/hooks/use-dominant-color";
 import type { PlayMode } from "@/lib/types";
 
 // 声浪流场：懒加载（首次展开全屏页才拉取 chunk），纯 WebGL 单 pass
+const CommentsDialog = dynamic(() => import("./comments-dialog").then((m) => m.CommentsDialog));
 const FlowCanvas = dynamic(() => import("./flow-canvas"), { ssr: false });
 
 /**
@@ -23,6 +23,8 @@ const FlowCanvas = dynamic(() => import("./flow-canvas"), { ssr: false });
  */
 export function FullPlayer() {
   const fullOpen = usePlayerStore((s) => s.showFullPlayer);
+  const queueOpen = usePlayerStore((s) => s.showQueue);
+  const setQueueOpen = usePlayerStore((s) => s.setShowQueue);
   const setFullOpen = usePlayerStore((s) => s.setShowFullPlayer);
   // 字段级订阅：收藏状态用派生布尔（只在收藏与否翻转时重渲染），
   // 音量/队列等其他切片变化不再引发全屏页重渲染；
@@ -86,7 +88,7 @@ export function FullPlayer() {
   useEffect(() => {
     if (!fullOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !showComments && !usePlayerStore.getState().showQueue) setFullOpen(false);
+      if (e.key === "Escape" && !e.defaultPrevented && !showComments && !document.querySelector('[role="dialog"]') && !usePlayerStore.getState().showQueue) setFullOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -108,7 +110,7 @@ export function FullPlayer() {
   useEffect(() => {
     if (!fullOpen || !showLyricsView) return;
     if (!hasScrolled.current && currentLyricIndex >= 0) {
-      scrollToLyric(currentLyricIndex);
+      scrollToLyric(currentLyricIndex, false);
       hasScrolled.current = true;
       return;
     }
@@ -196,6 +198,7 @@ export function FullPlayer() {
       onTouchEnd={onTouchEnd}
       onTouchCancel={() => { touchStartRef.current = null; touchAxisRef.current = null; setDragY(0); }}
       onMouseMove={pokeControls}
+      onFocus={pokeControls}
       style={{
         transform: dragY ? `translateY(${dragY}px)` : undefined,
         transition: dragY ? "none" : "transform 0.3s ease",
@@ -228,7 +231,7 @@ export function FullPlayer() {
         onMouseLeave={pokeControls}
       >
         <button
-          onClick={() => setFullOpen(false)}
+          onClick={() => { setQueueOpen(false); setFullOpen(false); }}
           className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
           title="收起"
         >
@@ -239,8 +242,11 @@ export function FullPlayer() {
           {/* 显示歌名而非专辑名：专辑名与歌名无关时（如《晴天》显示"叶惠美"）容易被误认成歌名 */}
           <p className="text-sm text-white/90 truncate">{currentSong.name}</p>
         </div>
-        {/* 右侧占位：与左侧收起按钮等宽，保证标题绝对居中（评论/收藏已移至下方歌名区） */}
-        <div className="w-[52px]" />
+        <button aria-label="全屏播放队列" aria-expanded={queueOpen} title="查看队列"
+          onClick={() => setQueueOpen(!queueOpen)}
+          className="rounded-full p-2.5 text-white/90 hover:bg-white/10 cursor-pointer">
+          <ListMusic className="size-6" />
+        </button>
       </div>
 
       {/* 中部：封面 / 歌词 */}
@@ -376,7 +382,7 @@ export function FullPlayer() {
             onClick={togglePlay}
             className="w-16 h-16 rounded-full flex items-center justify-center cursor-pointer shadow-lg transition-transform active:scale-90"
             style={{ background: accent ?? "#fff", color: "#111" }}
-            title={isPlaying ? "暂停" : "播放"}
+            title={isLoading ? "取消加载" : isPlaying ? "暂停" : "播放"}
           >
             {isLoading ? (
               <Loader2 className="h-7 w-7 animate-spin" />
@@ -414,7 +420,7 @@ export function FullPlayer() {
       </div>
 
       {/* 评论弹窗（层级高于全屏页） */}
-      <CommentsDialog song={currentSong} open={showComments} onOpenChange={setShowComments} />
+      {showComments && <CommentsDialog song={currentSong} open onOpenChange={setShowComments} />}
     </div>
   );
 }

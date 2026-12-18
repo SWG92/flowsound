@@ -337,3 +337,52 @@ test("批量追加不打断当前播放，跳过重复、屏蔽和付费曲目",
   assert.equal(state().isPlaying, true);
   assert.equal(state().appendQueue([song(3)]), 0);
 });
+
+test("移除队尾后自然结束不再把原歌单的曲目带回，快照只存一次队列", async () => {
+  const list = [1, 2, 3].map(song);
+  await state().playSong(list[1], list, list);
+  flushPlaybackSnapshot();
+  const snapshot = JSON.parse(saved.get("flowsound_pb_static"));
+  assert.equal(snapshot.queue.length, 3);
+  assert.deepEqual(snapshot.sourceList, []);
+  state().removeFromQueue(2);
+  state().nextSong(true);
+  await setImmediate();
+  assert.equal(state().currentSong.id, 1);
+  assert.deepEqual(state().queue.map((s) => s.id), [1, 2]);
+  state().removeFromQueue(1);
+  state().nextSong(true);
+  await setImmediate();
+  assert.equal(state().isPlaying, false);
+});
+
+test("单曲循环允许手动上下切曲，播完仍重复当前曲", async () => {
+  const list = [1, 2, 3].map(song);
+  await state().playSong(list[0], list, list);
+  state().setPlayMode("single");
+  state().nextSong();
+  await setImmediate();
+  assert.equal(state().currentSong.id, 2);
+  state().nextSong(true);
+  await setImmediate();
+  assert.equal(state().currentSong.id, 2);
+  state().prevSong();
+  await setImmediate();
+  assert.equal(state().currentSong.id, 1);
+});
+
+test("睡眠渐弱独立于用户音量，渐弱中修改偏好、静音和恢复都生效", async () => {
+  await audioPlayer.play("https://example.test/fade.mp3", 0.8, 1);
+  const sound = audioPlayer.getHowl();
+  audioPlayer.setSleepGain(0.5);
+  assert.equal(sound.options.volume, 0.4);
+  state().setVolume(0.25);
+  audioPlayer.setVolume(state().volume);
+  assert.equal(sound.options.volume, 0.125);
+  state().toggleMute();
+  assert.equal(state().volume, 0);
+  state().toggleMute();
+  assert.equal(state().volume, 0.25);
+  audioPlayer.setSleepGain(1);
+  assert.equal(sound.options.volume, 0.25);
+});

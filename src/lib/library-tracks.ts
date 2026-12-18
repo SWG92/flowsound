@@ -5,15 +5,28 @@ export type Order = "original" | "reverse" | "title" | "artist" | "count" | "dur
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 const normalize = (s: string) => s.normalize("NFKC").trim().toLowerCase();
 
+// 歌曲按不可变对象使用。仅在首次搜索该对象时生成检索文本，列表释放后可随对象回收。
+const labels = new WeakMap<Song, string>();
+export function trackMatcher(query: string) {
+  const words = normalize(query).split(/\s+/).filter(Boolean);
+  return (song: Song) => {
+    if (!words.length) return true;
+    let label = labels.get(song);
+    if (label === undefined) {
+      label = normalize([song.name, ...song.artists.map((a) => a.name), song.album?.name].join(" "));
+      labels.set(song, label);
+    }
+    return words.every((word) => label.includes(word));
+  };
+}
+
 export function libraryView(songs: Song[], blocked: number[], query: string,
   platform: MusicPlatform | "all", order: Order, counts: Record<number, number>) {
-  const words = normalize(query).split(/\s+/).filter(Boolean);
+  const matches = trackMatcher(query);
   const visible = playableSongs(songs, blocked);
   const tracks = visible.filter((s) => {
     if (platform !== "all" && (s.platform || "netease") !== platform) return false;
-    if (!words.length) return true;
-    const label = normalize([s.name, ...s.artists.map((a) => a.name), s.album?.name].join(" "));
-    return words.every((word) => label.includes(word));
+    return matches(s);
   });
   switch (order) {
     case "reverse": tracks.reverse(); break;

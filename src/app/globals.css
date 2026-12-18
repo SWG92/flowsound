@@ -830,3 +830,16 @@ body:focus-within .app-splash,
 @media (prefers-reduced-motion: reduce) {
   .chart-tab, .chart-tab:hover { transform: none; transition: none; }
 }
+
+/* 弹窗和播放菜单覆盖歌曲文字，需要比普通卡片更实的底色。 */
+[data-slot="dialog-content"].glass,
+.playback-menu.glass,
+[aria-label="播放队列"].glass {
+  background-color: oklch(0.98 0.009 270 / 0.94);
+}
+.dark [data-slot="dialog-content"].glass,
+.dark .playback-menu.glass,
+.dark [aria-label="播放队列"].glass,
+.dark [aria-label="播放队列"].glass-refract {
+  background-color: oklch(0.22 0.019 270 / 0.94);
+}
