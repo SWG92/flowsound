@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ChevronDown, ListMusic, Heart, Loader2, MessageCircle, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Shuffle } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
-import { audioPlayer } from "@/lib/audio-player";
+import { SyncedLyrics } from "./synced-lyrics";
+import { songKey } from "@/lib/song-list";
 import { cn, coverImage, fallbackCover, getCoverUrl } from "@/lib/utils";
 import { ProgressFill } from "./progress";
 import { SourcePicker } from "./source-picker";
@@ -33,7 +34,6 @@ export function FullPlayer() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoading = usePlayerStore((s) => s.isLoading);
   const lyrics = usePlayerStore((s) => s.lyrics);
-  const currentLyricIndex = usePlayerStore((s) => s.currentLyricIndex);
   const playMode = usePlayerStore((s) => s.playMode);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const nextSong = usePlayerStore((s) => s.nextSong);
@@ -43,7 +43,7 @@ export function FullPlayer() {
   const lyricTrans = usePlayerStore((s) => s.lyricTrans);
   const setLyricTrans = usePlayerStore((s) => s.setLyricTrans);
   // 当前歌词是否含译文（决定"译"按钮是否显示）
-  const hasTrans = usePlayerStore((s) => (s.lyrics ?? []).some((l) => l.transText));
+  const hasTrans = lyrics.some((l) => l.transText);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
   const fav = usePlayerStore((s) => (s.currentSong ? s.favorites.includes(s.currentSong.id) : false));
 
@@ -62,13 +62,14 @@ export function FullPlayer() {
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const hasScrolled = useRef(false);
 
   // 3 秒无操作自动隐藏控制区；触摸/移动鼠标恢复，悬停在控制区上时保持显示
   const pokeControls = () => {
     setControlsVisible(true);
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => setControlsVisible(false), 3000);
+    hideTimerRef.current = setTimeout(() => {
+      if (!document.querySelector(".immersive .transport:hover, .immersive .transport:focus-within")) setControlsVisible(false);
+    }, 3000);
   };
   // 悬停在控制区上时取消隐藏计时（移出后重新计时）
   const holdControls = () => {
@@ -93,32 +94,6 @@ export function FullPlayer() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [fullOpen, setFullOpen, showComments]);
-
-  // 歌词自动滚动。不用 scrollIntoView(block:"center")：末尾几行后方内容不足时
-  // 浏览器为满足"居中"会过度滚动（配合 smooth 动画表现为整块歌词向上喷出/抖动，
-  // 即用户报告的"歌曲快结束页面自己上升"）。改为手动计算目标 scrollTop，
-  // 边界自然钳制在 [0, scrollHeight - clientHeight]，末尾安静停住
-  const scrollToLyric = (index: number, smooth = true) => {
-    const container = containerRef.current;
-    const el = container?.querySelector(`[data-lyric-index="${index}"]`);
-    if (!container || !el) return;
-    const rect = el.getBoundingClientRect();
-    const cRect = container.getBoundingClientRect();
-    const target = container.scrollTop + (rect.top - cRect.top) - container.clientHeight / 2 + rect.height / 2;
-    container.scrollTo({ top: target, behavior: smooth ? "smooth" : "instant" });
-  };
-  useEffect(() => {
-    if (!fullOpen || !showLyricsView) return;
-    if (!hasScrolled.current && currentLyricIndex >= 0) {
-      scrollToLyric(currentLyricIndex, false);
-      hasScrolled.current = true;
-      return;
-    }
-    scrollToLyric(currentLyricIndex);
-  }, [currentLyricIndex, fullOpen, showLyricsView]);
-  useEffect(() => {
-    hasScrolled.current = false;
-  }, [fullOpen, currentSong?.id]);
 
   // 播放模式：三态图标（单曲循环用 Repeat1 与列表循环区分）+ 切换浮标提示
   const MODE_META: Record<PlayMode, { label: string; Icon: typeof Repeat }> = {
@@ -151,6 +126,7 @@ export function FullPlayer() {
     // 拖动进度条不应触发左右切歌，手动翻歌词不应触发下滑关闭。
     const target = e.target as Element;
     if (e.touches.length !== 1 || target.closest('button,[data-slot="slider"]')) {
+      pokeControls();
       touchStartRef.current = null;
       return;
     }
@@ -192,7 +168,7 @@ export function FullPlayer() {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] overflow-hidden flex flex-col animate-in fade-in-0 duration-300"
+    <div className="immersive fixed inset-0 z-[80] bg-[#10111c] overflow-hidden flex flex-col animate-in fade-in-0 duration-300"
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
@@ -213,10 +189,10 @@ export function FullPlayer() {
           className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl"
         />
       )}
-      <div className="absolute inset-0 bg-black/55" />
+      <div className="absolute inset-0 bg-black/65" />
       {accent && <div className="absolute inset-0" style={{ background: "var(--accent-soft)" }} />}
       {/* 声浪流场：音频驱动的 WebGL 流场，随鼓点加速/提亮（性能模式下不渲染） */}
-      <FlowCanvas accent={accent} className="absolute inset-0 w-full h-full pointer-events-none mix-blend-screen opacity-70" />
+      <FlowCanvas accent={accent} className="absolute inset-0 w-full h-full pointer-events-none mix-blend-screen opacity-45" />
 
       {/* 桌面壳拖拽区：铺顶部按钮之间的空档（左按钮区/中标题/右按钮区物理隔离） */}
       <div className="fs-drag-strip" style={{ left: 90, width: "24%", top: 0, height: 60 }} />
@@ -226,7 +202,7 @@ export function FullPlayer() {
       {/* 顶部：收起 + 标题（悬停时保持显示） */}
       <div
         className="relative z-10 flex items-center justify-between px-6 pt-6 transition-opacity duration-300"
-        style={{ opacity: controlsVisible ? 1 : 0, paddingTop: "calc(1.5rem + var(--safe-top))" }}
+        style={{ opacity: controlsVisible || isLoading || !isPlaying || queueOpen ? 1 : 0, paddingTop: "calc(1.5rem + var(--safe-top))" }}
         onMouseEnter={holdControls}
         onMouseLeave={pokeControls}
       >
@@ -238,7 +214,7 @@ export function FullPlayer() {
           <ChevronDown className="h-7 w-7" />
         </button>
         <div className="text-center min-w-0 max-w-[40%]">
-          <p className="text-[10px] uppercase tracking-[0.25em] text-white/50">正在播放</p>
+          <p className="text-[10px] uppercase tracking-[0.25em] text-white/60">{isLoading ? "正在切换" : isPlaying ? "正在播放" : "已暂停"}</p>
           {/* 显示歌名而非专辑名：专辑名与歌名无关时（如《晴天》显示"叶惠美"）容易被误认成歌名 */}
           <p className="text-sm text-white/90 truncate">{currentSong.name}</p>
         </div>
@@ -249,59 +225,23 @@ export function FullPlayer() {
         </button>
       </div>
 
-      {/* 中部：封面 / 歌词 */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-8 min-h-0">
-        {showLyricsView ? (
-          <div ref={containerRef} className="w-full max-w-xl flex-1 overflow-y-auto pt-12 pb-40 scrollbar-hide [mask-image:linear-gradient(to_bottom,transparent,black_12%,black_78%,transparent_94%)]">
-            {lyrics.length === 0 ? (
-              <p className="text-center text-white/50 mt-16">暂无歌词</p>
-            ) : (
-              lyrics.map((line, i) => (
-                <div
-                  key={i}
-                  data-lyric-index={i}
-                  onClick={() => audioPlayer.seek(line.time)}
-                  className={cn(
-                    "text-center cursor-pointer select-none py-2 transition-all duration-300",
-                    i === currentLyricIndex
-                      ? "text-2xl font-semibold"
-                      : "text-base text-white/45 hover:text-white/70"
-                  )}
-                  style={i === currentLyricIndex ? { color: accent ?? "#fff" } : undefined}
-                >
-                  {line.text}
-                  {line.transText && lyricTrans && (
-                    <p className={cn("text-sm mt-0.5", i === currentLyricIndex ? "text-white/85" : "text-white/25")}>
-                      {line.transText}
-                    </p>
-                  )}
-                </div>
-              ))
-            )}
+      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-4 sm:px-8">
+        <div className={showLyricsView ? "stage stage-split" : "stage"}>
+          <div className="stage-cover" key={songKey(currentSong)}>
+            <img src={coverImage(currentSong, 640)} onError={fallbackCover} alt={currentSong.name} />
+            {!showLyricsView && <VisualizerBars barCount={14} maxHeight={30} className="mt-4" />}
           </div>
-        ) : (
-          <div className="flex flex-col items-center gap-8">
-            <div
-              className={cn(
-                "w-64 h-64 md:w-80 md:h-80 rounded-[28px] overflow-hidden shadow-2xl",
-                isPlaying && "shadow-primary/30"
-              )}
-            >
-              {cover ? (
-                <img src={coverImage(currentSong, 500)} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full bg-white/10 flex items-center justify-center text-6xl">🎵</div>
-              )}
+          {showLyricsView && (
+            <div className="stage-lines" ref={containerRef}>
+              <SyncedLyrics key={songKey(currentSong)} />
             </div>
-            {/* 真实频谱可视化（音频增强开启时随音乐律动；关闭时为节奏动画兜底） */}
-            <VisualizerBars barCount={14} maxHeight={34} className="mt-2" />
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* 歌名 + 歌手（与歌词区拉开距离） */}
       <div className="relative z-10 px-8 mt-4 pb-2 text-center">
-        <h2 className="text-2xl font-bold text-white truncate">{currentSong.name}</h2>
+        <h2 className="text-xl sm:text-2xl font-bold text-white truncate">{currentSong.name}</h2>
         <div className="flex items-center gap-2 justify-center text-white/75 text-sm mt-1">
           <SourcePicker full />
           <span className="truncate">{currentSong.artists?.map((a) => a.name).join(" / ")}</span>
@@ -310,21 +250,21 @@ export function FullPlayer() {
 
       {/* 底部控制区（悬停时保持显示） */}
       <div
-        className="relative z-10 px-8 pt-2 max-w-xl mx-auto w-full transition-opacity duration-300"
-        style={{ opacity: controlsVisible ? 1 : 0, pointerEvents: "auto", paddingBottom: "calc(2.5rem + var(--safe-bottom))" }}
+        className="transport relative z-10 px-3 sm:px-8 pt-2 max-w-xl mx-auto w-full transition-opacity duration-300"
+        style={{ opacity: controlsVisible || isLoading || !isPlaying || queueOpen ? 1 : 0, pointerEvents: "auto", paddingBottom: "calc(2.5rem + var(--safe-bottom))" }}
         onMouseEnter={holdControls}
         onMouseLeave={pokeControls}
       >
         {/* 视图切换：封面 / 歌词（+ 翻译开关，仅歌词视图且有译文内容时显示） */}
         <div className="flex justify-center mb-3 gap-2 items-center">
           <button
-            onClick={() => setShowLyricsView(false)}
+            aria-pressed={!showLyricsView} onClick={() => setShowLyricsView(false)}
             className={cn("px-3 py-1 rounded-full text-xs cursor-pointer transition-colors", !showLyricsView ? "bg-white/25 text-white" : "text-white/50 hover:text-white/80")}
           >
             封面
           </button>
           <button
-            onClick={() => setShowLyricsView(true)}
+            aria-pressed={showLyricsView} onClick={() => setShowLyricsView(true)}
             className={cn("px-3 py-1 rounded-full text-xs cursor-pointer transition-colors", showLyricsView ? "bg-white/25 text-white" : "text-white/50 hover:text-white/80")}
           >
             歌词
@@ -347,7 +287,7 @@ export function FullPlayer() {
         <ProgressFill />
 
         {/* 控制按钮 */}
-        <div className="flex items-center justify-center gap-8 mt-5 relative">
+        <div className="transport-buttons flex items-center justify-center gap-8 mt-5 relative">
           {/* 切换模式后浮出模式名称，消除"图标没变像卡住"的困惑
               （列表循环/单曲循环共用循环图标，需文字辅助区分） */}
           {/* 常驻渲染 + opacity 过渡：淡入淡出；底色用专辑主色柔光（与页面同色系，不用高对比黑）；
@@ -368,7 +308,7 @@ export function FullPlayer() {
           <button
             onClick={cyclePlayMode}
             className={cn(
-              "cursor-pointer transition-colors",
+              "absolute left-0 size-10 grid place-items-center cursor-pointer transition-colors",
               playMode === "shuffle" ? "text-white" : "text-white/70 hover:text-white"
             )}
             title={MODE_META[playMode].label}
@@ -381,7 +321,7 @@ export function FullPlayer() {
           <button
             onClick={togglePlay}
             className="w-16 h-16 rounded-full flex items-center justify-center cursor-pointer shadow-lg transition-transform active:scale-90"
-            style={{ background: accent ?? "#fff", color: "#111" }}
+            style={{ background: "#fff", color: "#111" }}
             title={isLoading ? "取消加载" : isPlaying ? "暂停" : "播放"}
           >
             {isLoading ? (

@@ -86,7 +86,7 @@ export const MAX_SEARCH_HISTORY = 20;
 // 应用信息
 export const APP_INFO = {
   name: "FlowSound",
-  version: "1.4.0",
+  version: "1.5.0",
   tech: "Next.js 16 + React 19 + TypeScript + Tailwind CSS 4",
 } as const;
 

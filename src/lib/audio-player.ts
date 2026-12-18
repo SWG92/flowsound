@@ -1,5 +1,7 @@
 "use client";
 
+import { prefetchSongUrl } from "./api";
+import { lyricIndex } from "./lyric-time";
 import { Howl } from "howler";
 import { usePlayerStore } from "./store";
 import { useToastStore } from "./toast-store";
@@ -132,6 +134,7 @@ class AudioPlayer {
 
     // Howler 的事件采用异步分发，卸载后仍可能收到旧音频的回调。
     const isCurrent = () => this.playToken === playToken;
+    let prefetched = false;
     try {
       this.sound = new Howl({
         src: [url],
@@ -146,6 +149,21 @@ class AudioPlayer {
           }
           this.startTimeUpdate();
           this.notifySongStart();
+          // 让当前音频先起播，顺序模式只预取一首的地址，不下载下一首音频。
+          const state = usePlayerStore.getState();
+          if (!prefetched && state.playMode === "list" && !state.sleepAtEndOfTrack) {
+            prefetched = true;
+            const explicit = state.queue.length > 1;
+            const list = explicit ? state.queue : state.sourceList;
+            const index = explicit ? state.queueIndex : state.sourceIndex;
+            for (let i = 1; index >= 0 && i < list.length; i++) {
+              if (!explicit && index + i >= list.length) break;
+              const track = list[(index + i) % list.length];
+              if (track.fee === 1 || state.blacklist.includes(track.id)) continue;
+              prefetchSongUrl(track);
+              break;
+            }
+          }
           if (useCors) this.setupEQ();
         },
         onload: () => {
@@ -457,33 +475,9 @@ class AudioPlayer {
             usePlayerStore.getState().setCurrentTime(time);
           }
 
-          // 歌词索引检测：每帧都执行，确保歌词同步精度。
-          // 正常播放时时间单调递增：从当前行向后找（均摊 O(1)）；
-          // 时间早于当前行（seek 回退/切歌）时再从头完整扫描
-          const { lyrics, currentLyricIndex } = usePlayerStore.getState();
-          if (lyrics.length > 0) {
-            let newIndex = -1;
-            const cur = currentLyricIndex;
-            if (cur >= 0 && cur < lyrics.length && time >= lyrics[cur].time) {
-              for (let i = cur; i < lyrics.length; i++) {
-                if (time >= lyrics[i].time) {
-                  newIndex = i;
-                } else {
-                  break;
-                }
-              }
-            } else {
-              for (let i = lyrics.length - 1; i >= 0; i--) {
-                if (time >= lyrics[i].time) {
-                  newIndex = i;
-                  break;
-                }
-              }
-            }
-            if (newIndex !== currentLyricIndex) {
-              usePlayerStore.getState().setCurrentLyricIndex(newIndex);
-            }
-          }
+          const state = usePlayerStore.getState();
+          const index = lyricIndex(state.lyrics, time, state.currentLyricIndex);
+          if (index !== state.currentLyricIndex) state.setCurrentLyricIndex(index);
         }
       } catch {
         // ignore seek errors

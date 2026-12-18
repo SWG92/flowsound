@@ -2,12 +2,13 @@
 
 import { create } from "zustand";
 import type { Song, PlayMode, LyricLine, MusicPlatform } from "./types";
-import { getSongUrl, getLyrics, prefetchSongUrl, searchSongs } from "./api";
+import { getSongUrl, getLyrics, searchSongs } from "./api";
 import { STORAGE_KEYS, MAX_HISTORY, THEME_COOKIE, AUDIO_QUALITY } from "./constants";
 import { useToastStore } from "./toast-store";
 import type { AudioQuality } from "./constants";
 import { logError } from "./logger";
 import { PLATFORMS } from "./platforms/types";
+import { lyricIndex } from "./lyric-time";
 import { playbackStep, resetShuffle, scheduleNext } from "./playback-order";
 import { readBlacklist, songKey, playableSongs } from "./song-list";
 
@@ -29,6 +30,7 @@ interface PlayerState {
   queueIndex: number;
   // 歌词
   lyrics: LyricLine[];
+  lyricsLoading: boolean;
   currentLyricIndex: number;
 
   // 收藏（单一数据源）
@@ -217,23 +219,32 @@ async function resolveAudio(song: Song, gen: number, freshUrl = false, target?: 
     } catch (error) { logError("源平台 URL 取址失败", { platform, error }); }
   }
 
-  for (const other of platforms) {
-    if (stale()) return;
-    if (other === platform || (target && target !== other)) continue;
-    try {
-      // QQ 和酷狗的多关键词搜索容易返回空结果，按歌名搜后在本地校验歌手。
+  if (stale()) return;
+  // 主平台失败后并行检查备用来源，只有通过版本校验并成功取址才算命中。
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener("abort", stop, { once: true });
+  const alternatives = platforms.filter((other) => other !== platform && (!target || target === other));
+  try {
+    return await Promise.any(alternatives.map(async (other) => {
       const query = other !== "netease" ? song.name : `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
-      const { songs } = await searchSongs(query, 1, 10, other, signal);
+      const { songs } = await searchSongs(query, 1, 10, other, controller.signal);
       receivedResponse = true;
-      if (stale()) return;
+      if (stale() || controller.signal.aborted) throw new Error("已取消");
       const blocked = usePlayerStore.getState().blacklist;
       const match = songs.find((candidate) => candidate.fee !== 1 && !blocked.includes(candidate.id)
         && sameRecording(song, candidate)
         && (!song.duration || !candidate.duration || Math.abs(song.duration - candidate.duration) <= 12000));
-      if (!match) continue;
+      if (!match) throw new Error("无匹配版本");
       const url = await getSongUrl(match.id, undefined, other, match.platformId, freshUrl);
-      if (url) return { url, match: { ...match, platform: other } };
-    } catch (error) { logError("跨平台 URL 回退失败", { platform: other, error }); }
+      if (!url || stale()) throw new Error("无可用地址");
+      return { url, match: { ...match, platform: other } };
+    }));
+  } catch {
+    if (stale()) return;
+  } finally {
+    stop();
+    signal?.removeEventListener("abort", stop);
   }
   // 空地址可以自动跳过。所有平台均请求失败时停止，不对整张队列逐首发请求。
   return receivedResponse ? undefined : null;
@@ -258,7 +269,7 @@ async function loadLyrics(song: Song, match: Song) {
       if (candidate) lyrics = await getLyrics(candidate.id, other, candidate.platformId);
     } catch { /* 继续尝试下一平台 */ }
   }
-  if (active() && lyrics.length) usePlayerStore.getState().setLyrics(lyrics);
+  if (active()) usePlayerStore.getState().setLyrics(lyrics);
 }
 
 function stepTrack(state: PlayerState, direction: 1 | -1, fromEnd = false) {
@@ -363,6 +374,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const updated = { ...currentSong, url: result.url };
     set({
       currentSong: updated, audioSource: result.match, switchingSource: null,
+      lyricsLoading: true,
       lyrics: [], currentLyricIndex: -1, trialClip: false,
       replayNonce: get().replayNonce + 1,
     });
@@ -378,6 +390,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   speed: Number.isFinite(initialSpeed) && initialSpeed >= 0.5 && initialSpeed <= 2 ? initialSpeed : 1,
   queue: playbackSnapshot?.queue ?? [],
   queueIndex: playbackSnapshot?.queueIndex ?? -1,
+  lyricsLoading: false,
   lyrics: [],
   currentLyricIndex: -1,
   favorites: initialFavorites,
@@ -484,6 +497,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       trialClip: false,
       queue: newQueue,
       queueIndex: index,
+      lyricsLoading: true,
       lyrics: [],
       currentLyricIndex: -1,
       isLoading: false,
@@ -498,11 +512,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       useToastStore.getState().showToast("已自动换源至" + PLATFORMS[resolved.match.platform || "netease"].name, "info");
     }
 
-    // 预加载下一首
-    const nextIdx = index + 1;
-    if (nextIdx < newQueue.length && newQueue[nextIdx].fee !== 1 && !get().blacklist.includes(newQueue[nextIdx].id)) {
-      prefetchSongUrl(newQueue[nextIdx]);
-    }
     // 失败后重取同一首的地址，不应重复累计播放次数。
     if (opts?.freshUrl && sameSong(song, requestedSong)) return;
 
@@ -531,7 +540,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ isPlaying: false, isLoading: false });
     }
   },
-  setCurrentTime: (time) => set({ currentTime: time }),
+  setCurrentTime: (time) => set((state) => ({
+    currentTime: time, currentLyricIndex: lyricIndex(state.lyrics, time, state.currentLyricIndex),
+  })),
   setDuration: (duration) => set({ duration }),
   toggleMute: () => get().setVolume(get().volume ? 0 : lastAudibleVolume),
   setVolume: (volume) => {
@@ -630,7 +641,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   setCurrentLyricIndex: (index) => set({ currentLyricIndex: index }),
-  setLyrics: (lyrics) => set({ lyrics }),
+  setLyrics: (lyrics) => set((state) => ({
+    lyrics, lyricsLoading: false, currentLyricIndex: lyricIndex(lyrics, state.currentTime),
+  })),
 
   toggleFavorite: (song: Song) => {
     // 按用户看到的心形决定增删，写入前重读，保留其他标签页刚保存的歌曲。

@@ -812,3 +812,52 @@ body:focus-within .app-splash,
 .dark [aria-label="播放队列"].glass-refract {
   background-color: oklch(0.22 0.019 270 / 0.94);
 }
+
+/* 全屏播放：歌词高亮只变换视觉层，保持整行占位不变。 */
+.stage { display: flex; align-items: center; justify-content: center; width: min(100%, 1120px); height: 100%; }
+.stage-cover { width: min(72vw, 420px, max(96px, 100dvh - 430px)); }
+.stage-cover img {
+  width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6%;
+  box-shadow: 0 20px 52px #0006, 0 0 0 1px #ffffff20;
+}
+.stage-split .stage-cover { display: none; }
+.stage-lines { width: min(100%, 620px); height: 100%; display: grid; grid-template-rows: minmax(0,1fr); align-items: center; }
+.lyric-scroll {
+  position: relative; height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  mask-image: linear-gradient(transparent, black 18%, black 82%, transparent);
+  overflow-anchor: none;
+}
+.lyric-line {
+  display: block; width: 92%; margin-inline: auto; padding: 12px 4px; cursor: pointer;
+  font-weight: 600; font-size: clamp(17px, 1.65vw, 25px); line-height: 1.48;
+  color: white; opacity: .51; overflow-wrap: anywhere;
+  transition: opacity .25s, transform .32s cubic-bezier(.22,1,.36,1);
+}
+.lyric-line span { display: block; margin-top: 4px; font-size: .72em; font-weight: 400; opacity: .85; }
+.lyric-line:hover, .lyric-line:focus-visible { opacity: .84; }
+.lyric-line[aria-current] { opacity: 1; transform: scale(1.075); }
+@media (min-width: 850px) and (min-height: 570px) {
+  .stage-split { gap: 7%; }
+  .stage-split .stage-cover { display: block; width: min(36vw, 410px, calc(100dvh - 390px)); flex-shrink: 0; }
+  .stage-split .stage-lines { width: 51%; }
+  .lyric-line { text-align: left; transform-origin: left center; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stage-cover img { animation: cover-arrive .32s ease-out; }
+  @keyframes cover-arrive { from { opacity: .45; transform: scale(.975); } }
+}
+@media (max-height: 620px) {
+  .immersive > div:has(> button[title="收起"]) { padding-top: 4px !important; }
+  .immersive > div:has([data-slot="slider"]) { padding-bottom: 10px !important; }
+  .lyric-line { padding-block: 7px; }
+}
+
+@media (max-width: 480px) {
+  .transport-buttons { gap: clamp(10px, 4vw, 20px); padding-right: 28px; }
+  .transport-buttons > div:last-child { gap: 0; }
+  .transport-buttons > div:last-child button { width: 34px; }
+}
+@media (max-width: 340px) {
+  .transport-buttons { gap: 8px; }
+  .transport-buttons > button.size-10 { width: 32px; }
+}

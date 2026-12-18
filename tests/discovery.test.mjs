@@ -68,3 +68,20 @@ test("并发歌单只发一次请求，残缺的批次允许重试，播放重�
   assert.equal(urls.length, 4);
   assert.equal(urls.at(-1).get("fresh"), "1");
 });
+
+test("预取与点播共享请求，迟到的预取不能覆盖刷新后的音源", async (t) => {
+  const slow = Promise.withResolvers();
+  let calls = 0;
+  mockFetch(t, (q) => {
+    calls++;
+    return q.get("fresh") ? { ok: true, json: async () => ({ url: "new" }) } : slow.promise;
+  });
+  const first = getSongUrl(809, "high");
+  const second = getSongUrl(809, "high");
+  assert.equal(calls, 1);
+  assert.equal(await getSongUrl(809, "high", "netease", undefined, true), "new");
+  slow.resolve({ ok: true, json: async () => ({ url: "old" }) });
+  await Promise.all([first, second]);
+  assert.equal(await getSongUrl(809, "high"), "new");
+  assert.equal(calls, 2);
+});

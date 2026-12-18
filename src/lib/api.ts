@@ -30,6 +30,7 @@ function setCache(key: string, data: unknown) {
 /** 清空内存中的接口缓存（搜索结果、歌曲地址、歌词等）。供设置页"清除缓存"调用。 */
 export function clearApiCache() {
   cache.clear();
+  pendingUrls.clear();
 }
 
 async function fetchJSON<T>(
@@ -122,6 +123,8 @@ export async function searchAllPlatforms(
 
 // ============ 歌曲播放 URL ============
 
+const pendingUrls = new Map<string, { fresh: boolean; promise: Promise<string> }>();
+
 export async function getSongUrl(
   id: number | string,
   quality?: AudioQuality,
@@ -139,6 +142,9 @@ export async function getSongUrl(
     if (cached) return cached;
   }
 
+  const pending = pendingUrls.get(cacheKey);
+  if (pending && (!fresh || pending.fresh)) return pending.promise;
+
   // 对于非网易云平台，发送 platformId
   const params: Record<string, string> = {
     id: platform !== "netease" ? pid : String(id),
@@ -151,15 +157,17 @@ export async function getSongUrl(
     cache.delete(cacheKey);
     params.fresh = "1";
   }
-  const data = await fetchJSON<{ data?: Array<{ url: string }>; url?: string }>(
-    "song/url",
-    params
-  );
-
-  // 服务端已在同音质下重试，避免前后端嵌套重试拖延其他来源。
-  const url = extractUrl(data);
-  if (url) setCache(cacheKey, url);
-  return url;
+  // 点击下一首复用未完成的预取。强制刷新后旧响应不得覆盖新地址。
+  const promise = fetchJSON<{ data?: Array<{ url: string }>; url?: string }>("song/url", params)
+    .then((data) => {
+      const url = extractUrl(data);
+      if (url && pendingUrls.get(cacheKey)?.promise === promise) setCache(cacheKey, url);
+      return url;
+    }).finally(() => {
+      if (pendingUrls.get(cacheKey)?.promise === promise) pendingUrls.delete(cacheKey);
+    });
+  pendingUrls.set(cacheKey, { fresh, promise });
+  return promise;
 }
 
 function extractUrl(data: { data?: Array<{ url: string }>; url?: string }): string {

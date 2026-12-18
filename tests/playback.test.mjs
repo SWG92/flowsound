@@ -386,3 +386,28 @@ test("睡眠渐弱独立于用户音量，渐弱中修改偏好、静音和恢�
   audioPlayer.setSleepGain(1);
   assert.equal(sound.options.volume, 0.25);
 });
+
+test("主平台无地址时较快的匹配来源可以先起播，迟到结果不会覆盖", async () => {
+  const slow = Promise.withResolvers();
+  respond = (p) => {
+    if (p.fn === "song/url" && p.platform === "netease") return { url: "" };
+    if (p.fn === "search") return p.platform === "qq" ? slow.promise : { songs: [song(81)] };
+    return success(p);
+  };
+  const play = state().playSong(song(81), [song(81)]);
+  await setImmediate();
+  assert.equal(state().audioSource?.platform, "kugou");
+  slow.resolve({ songs: [song(81)] });
+  await play;
+  assert.equal(state().audioSource.platform, "kugou");
+});
+
+test("暂停中歌词延迟到达、倒退到前奏和重复时间戳均即时定位", () => {
+  state().setCurrentTime(12);
+  state().setLyrics([2, 5, 5, 10].map((time) => ({ time, text: String(time) })));
+  assert.equal(state().currentLyricIndex, 3);
+  audioPlayer.seek(5);
+  assert.equal(state().currentLyricIndex, 2);
+  audioPlayer.seek(0);
+  assert.equal(state().currentLyricIndex, -1);
+});

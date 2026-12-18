@@ -24,7 +24,7 @@ const tracks = [101, 102].map((id) => ({
   album: { id: 1, name: "播放回归", picUrl: "" }, duration: seconds * 1000,
 }));
 
-async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promise<void> | undefined) {
+async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promise<void> | undefined, longLyrics = false) {
   await page.route(/\/fixture-\d+-\d+\.wav$/, async (route) => {
     const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || "");
     const start = Number(range?.[1] || 0);
@@ -52,6 +52,9 @@ async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promis
     if (fn === "search" && searchParams.get("platform") === "kugou") {
       return route.fulfill({ json: { songs: [{ ...tracks[0], id: 201, platform: "kugou", platformId: "201" }] } });
     }
+    if (fn === "lyric" && longLyrics) return route.fulfill({ json: Array.from({ length: 27 }, (_, i) => ({
+      time: i, text: ["晚风吹过安静的街道", "天边的云慢慢散开", "远处灯火映着星海", "我们沿着河岸走向明天"][i % 4] + " " + i,
+    })) });
     if (fn === "lyric") return route.fulfill({ json: [{ time: 0, text: `歌词 ${id}` }] });
     await route.fulfill({ json: { songs: [] } });
   });
@@ -284,4 +287,42 @@ test("背景画布暂停后停止持续绘制，恢复播放后重新绘制", as
   console.log("暂停一秒内新增绘制", (await frames()) - paused);
   await button("播放").click();
   await expect.poll(frames).toBeGreaterThan(paused + 1);
+});
+
+test("全屏歌词手动浏览、暂停跳转、回到当前行与小屏布局", async ({ page }, info) => {
+  const { button, position } = await openPlayer(page, undefined, true);
+  await expect.poll(position).toBeGreaterThan(0.2);
+  await button("暂停").click();
+  await button("展开播放器").click();
+  const lyrics = page.getByRole("region", { name: "同步歌词" });
+  await expect(lyrics).toBeVisible();
+  await expect(page.locator(".stage-cover")).toBeVisible();
+  await lyrics.hover();
+  await page.mouse.wheel(0, 300);
+  await expect(page.getByText("回到当前行")).toBeVisible();
+  await page.getByText("回到当前行").click();
+  await lyrics.getByRole("button").nth(12).click();
+  await expect.poll(position).toBe(12);
+  await expect(lyrics.locator('[aria-current="true"]')).toContainText("12");
+  await page.screenshot({ path: info.outputPath("lyrics-wide.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(page.locator(".stage-cover")).toBeHidden();
+  await expect(lyrics.locator('[aria-current="true"]')).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("lyrics-phone.png"), animations: "disabled" });
+  await page.getByRole("button", { name: "封面", exact: true }).click();
+  await expect(page.locator(".stage-cover")).toBeVisible();
+});
+
+test("切歌复用正在取址的下一首，只请求一次", async ({ page }) => {
+  const slow = Promise.withResolvers<void>();
+  let calls = 0;
+  const { player, button } = await openPlayer(page, (fn, id) => {
+    if (fn === "song/url" && id === "102") { calls++; return slow.promise; }
+  });
+  await expect.poll(() => calls).toBe(1);
+  await button("下一首").click();
+  await expect(button("取消加载")).toBeVisible();
+  slow.resolve();
+  await expect(player.getByText("声轨 102")).toBeVisible();
+  expect(calls).toBe(1);
 });

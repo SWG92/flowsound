@@ -20,6 +20,13 @@ test("在线榜单与三源搜索，浏览器实际解码和播放", async ({ pa
   await page.getByRole("button", { name: "播放全部", exact: true }).click();
   await expectPlayback();
   await page.screenshot({ path: info.outputPath("home.png"), animations: "disabled" });
+  await player.getByRole("button", { name: "展开播放器" }).click();
+  const artwork = page.locator(".stage-cover img");
+  await expect(artwork).toBeVisible();
+  await expect.poll(() => artwork.evaluate((img: HTMLImageElement) => img.complete ? img.naturalWidth : 0)).toBeGreaterThan(0);
+  await artwork.evaluate((img: HTMLImageElement) => img.decode());
+  await page.screenshot({ path: info.outputPath("full-online.png"), animations: "disabled" });
+  await page.getByTitle("收起", { exact: true }).click();
   const sources = ["netease", "qq", "kugou"].map((platform) => page.waitForResponse((r) => {
     const q = new URL(r.url()).searchParams;
     return q.get("fn") === "search" && q.get("platform") === platform && q.get("keywords") === "晴天";

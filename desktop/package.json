@@ -1,6 +1,6 @@
 {
   "name": "flowsound-desktop",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "FlowSound 桌面版（内嵌 Next.js 服务器）",
   "main": "main.cjs",
   "private": true,
