@@ -35,6 +35,7 @@ export interface Album {
 
 // 歌词行
 export interface LyricLine {
+  syllables?: { time: number; text: string }[];
   time: number;     // 秒
   text: string;     // 原文
   transText?: string; // 翻译（如有）

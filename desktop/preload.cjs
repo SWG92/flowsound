@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("flowsoundDesktop", {
     return () => ipcRenderer.removeListener("media-command", h);
   },
   // —— 窗口控制（自绘标题栏用）——
+  setMini: (enabled) => ipcRenderer.invoke("mini-mode", enabled),
   windowMinimize: () => ipcRenderer.send("window-minimize"),
   windowMaxToggle: () => ipcRenderer.send("window-max-toggle"),
   windowClose: () => ipcRenderer.send("window-close"),

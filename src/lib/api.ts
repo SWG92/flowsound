@@ -1,3 +1,4 @@
+import { recordLookup } from "./source-speed";
 import type { Song, SearchResult, LyricLine, MusicPlatform } from "./types";
 import { CLIENT_FETCH_TIMEOUT, CACHE_TTL, STORAGE_KEYS, DEFAULT_PLAYLIST_IDS, AUDIO_QUALITY } from "./constants";
 import type { AudioQuality } from "./constants";
@@ -158,11 +159,16 @@ export async function getSongUrl(
     params.fresh = "1";
   }
   // 点击下一首复用未完成的预取。强制刷新后旧响应不得覆盖新地址。
+  const started = performance.now();
   const promise = fetchJSON<{ data?: Array<{ url: string }>; url?: string }>("song/url", params)
     .then((data) => {
       const url = extractUrl(data);
+      recordLookup(platform, performance.now() - started, !!url);
       if (url && pendingUrls.get(cacheKey)?.promise === promise) setCache(cacheKey, url);
       return url;
+    }, (error) => {
+      recordLookup(platform, performance.now() - started, false);
+      throw error;
     }).finally(() => {
       if (pendingUrls.get(cacheKey)?.promise === promise) pendingUrls.delete(cacheKey);
     });

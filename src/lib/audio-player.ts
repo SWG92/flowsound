@@ -1,7 +1,9 @@
 "use client";
 
-import { prefetchSongUrl } from "./api";
+import { getSongUrl, prefetchSongUrl } from "./api";
 import { lyricIndex } from "./lyric-time";
+import { songKey } from "./song-list";
+import { playbackStep } from "./playback-order";
 import { Howl } from "howler";
 import { usePlayerStore } from "./store";
 import { useToastStore } from "./toast-store";
@@ -18,6 +20,50 @@ class AudioPlayer {
   private sound: Howl | null = null;
   private animFrame: number = 0;
   private isUpdating = false;
+  private standby?: { url: string; sound: Howl };
+  private candidate?: ReturnType<typeof usePlayerStore.getState>["currentSong"];
+  private handingOff = false;
+  private backgroundCheck?: ReturnType<typeof setInterval>;
+  private preparedFor?: ReturnType<typeof usePlayerStore.getState>;
+
+  private discardStandby() {
+    this.preparedFor = undefined;
+    this.candidate = undefined;
+    this.standby?.sound.unload();
+    this.standby = undefined;
+  }
+
+  private prepareNext() {
+    const state = usePlayerStore.getState();
+    if (!state.isPlaying || state.isLoading || state.sleepAtEndOfTrack || state.playMode !== "list"
+      || useEQStore.getState().enabled || (navigator as Navigator & { connection?: { saveData: boolean } }).connection?.saveData) {
+      this.discardStandby();
+      return;
+    }
+    const prev = this.preparedFor;
+    if (prev && prev.queue === state.queue && prev.sourceList === state.sourceList && prev.blacklist === state.blacklist
+      && prev.queueIndex === state.queueIndex && prev.sourceIndex === state.sourceIndex) return;
+    const track = playbackStep(state, 1, true)?.song;
+    this.discardStandby();
+    this.preparedFor = state;
+    if (!track || !state.currentSong || songKey(track) === songKey(state.currentSong)) return;
+    this.candidate = track;
+    const token = this.playToken;
+    void getSongUrl(track.id, undefined, track.platform || "netease", track.platformId).then((url) => {
+      if (!url || token !== this.playToken || this.candidate !== track || !this.sound?.playing()) return;
+      const sound = new Howl({
+        src: [url], html5: true, preload: true, volume: 0,
+        onloaderror: () => {
+          if (this.standby?.sound === sound) {
+            sound.unload();
+            this.standby = undefined;
+          }
+        },
+      });
+      this.standby = { url, sound };
+    }).catch(() => {});
+  }
+
   private endTimeout: ReturnType<typeof setTimeout> | null = null;
 
   // 歌曲切换通知（供可视化器等模块重新绑定音频元素）
@@ -90,6 +136,8 @@ class AudioPlayer {
   }
 
   private reset() {
+    this.discardStandby();
+    this.handingOff = false;
     this.playToken++;
     this.lastUrl = "";
     this.pendingSeek = 0;
@@ -102,6 +150,16 @@ class AudioPlayer {
     speed: number,
     opts?: { startAt?: number; isRetry?: boolean }
   ) {
+    const ready = this.standby?.url === url && this.standby.sound.state() === "loaded"
+      && !useEQStore.getState().enabled && !opts?.isRetry ? this.standby.sound : null;
+    if (ready) {
+      this.standby = undefined;
+      if (this.handingOff && this.sound?.playing()) {
+        const tail = this.sound;
+        this.sound = null;
+        setTimeout(() => tail.unload(), 100);
+      }
+    }
     this.reset();
     const playToken = this.playToken;
     if (!opts?.isRetry) this.loadRetryCount = 0;
@@ -136,7 +194,7 @@ class AudioPlayer {
     const isCurrent = () => this.playToken === playToken;
     let prefetched = false;
     try {
-      this.sound = new Howl({
+      const options = {
         src: [url],
         html5: true,
         volume: this.lastVolume * this.sleepGain,
@@ -149,7 +207,7 @@ class AudioPlayer {
           }
           this.startTimeUpdate();
           this.notifySongStart();
-          // 让当前音频先起播，顺序模式只预取一首的地址，不下载下一首音频。
+          // 让当前音频先起播，顺序模式只预取一首的地址，临近曲尾才缓冲音频。
           const state = usePlayerStore.getState();
           if (!prefetched && state.playMode === "list" && !state.sleepAtEndOfTrack) {
             prefetched = true;
@@ -192,6 +250,13 @@ class AudioPlayer {
         onend: () => {
           if (!isCurrent()) return;
           this.stopTimeUpdate();
+          const current = usePlayerStore.getState();
+          if (this.standby?.sound.state() === "loaded" && current.isPlaying && !current.isLoading
+            && !current.sleepAtEndOfTrack && current.playMode === "list" && !this.sound?.playing()
+            && playbackStep(current, 1, true)?.song === this.candidate) {
+            current.nextSong();
+            return;
+          }
           this.endTimeout = setTimeout(() => {
             this.endTimeout = null;
             const state = usePlayerStore.getState();
@@ -204,7 +269,7 @@ class AudioPlayer {
             }
             if (state.playMode === "single" && state.currentSong && !state.blacklist.includes(state.currentSong.id)) this.replay();
             else state.nextSong(true);
-          }, 100);
+          }, this.standby ? 0 : 100);
         },
         onplayerror: (_id, err) => {
           if (!isCurrent()) return;
@@ -237,7 +302,18 @@ class AudioPlayer {
           state.setPlaying(false);
           useToastStore.getState().showToast("歌曲加载失败，请切换音质或稍后重试", "error");
         },
-      });
+      } satisfies ConstructorParameters<typeof Howl>[0];
+      if (ready) {
+        this.sound = ready;
+        ready.off("loaderror");
+        ready.on("play", options.onplay).on("pause", options.onpause).on("seek", options.onseek)
+          .on("end", options.onend).on("playerror", options.onplayerror).on("loaderror", options.onloaderror);
+        ready.volume(options.volume);
+        ready.rate(options.rate);
+        options.onload();
+      } else {
+        this.sound = new Howl(options);
+      }
     } finally {
       // 元素已创建，恢复默认（后续非 EQ 加载不受影响）
       setPendingCors(false);
@@ -384,6 +460,8 @@ class AudioPlayer {
 
   // 暂停
   pause() {
+    this.discardStandby();
+    this.handingOff = false;
     if (this.endTimeout) {
       clearTimeout(this.endTimeout);
       this.endTimeout = null;
@@ -453,6 +531,12 @@ class AudioPlayer {
   private startTimeUpdate() {
     if (this.isUpdating) return;
     this.isUpdating = true;
+    // 最小化到托盘后 rAF 会停，保持低频缓冲检查，曲终由 onend 接管。
+    this.backgroundCheck = setInterval(() => {
+      if (!document.hidden || !this.sound?.playing()) return;
+      const remaining = this.sound.duration() - this.getCurrentTime();
+      if (remaining > 0 && remaining <= 18 * this.lastSpeed) this.prepareNext();
+    }, 2000);
 
     let lastStoreUpdate = 0;
     const STORE_UPDATE_INTERVAL = 250; // 每 250ms 更新一次 UI 状态，减少重渲染
@@ -473,9 +557,20 @@ class AudioPlayer {
           if (!this.isSeeking && now - lastStoreUpdate >= STORE_UPDATE_INTERVAL) {
             lastStoreUpdate = now;
             usePlayerStore.getState().setCurrentTime(time);
+            const remaining = this.sound.duration() - time;
+            if (remaining > 0 && remaining <= 18 * this.lastSpeed) this.prepareNext();
+            else if (this.candidate) this.discardStandby();
           }
 
           const state = usePlayerStore.getState();
+          // 预留浏览器调度时间。旧音轨自然播完，已解码的下一轨接管。
+          if (this.standby && !this.handingOff && !this.isSeeking && !state.isLoading && state.isPlaying
+            && state.playMode === "list" && !state.sleepAtEndOfTrack && !useEQStore.getState().enabled
+            && this.sound.duration() - time <= .045 * this.lastSpeed && this.standby.sound.state() === "loaded"
+            && playbackStep(state, 1, true)?.song === this.candidate) {
+            this.handingOff = true;
+            state.nextSong();
+          }
           const index = lyricIndex(state.lyrics, time, state.currentLyricIndex);
           if (index !== state.currentLyricIndex) state.setCurrentLyricIndex(index);
         }
@@ -491,6 +586,7 @@ class AudioPlayer {
 
   // 停止时间更新
   private stopTimeUpdate() {
+    clearInterval(this.backgroundCheck);
     this.isUpdating = false;
     if (this.animFrame) {
       cancelAnimationFrame(this.animFrame);

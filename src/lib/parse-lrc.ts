@@ -55,7 +55,14 @@ export function parseLRC(lrc: string, tlyric?: string): LyricLine[] {
     // 必须逐个展开，否则第二个时间点起的歌词整段丢失
     const stamps = [...line.matchAll(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g)];
     if (stamps.length === 0) continue;
-    const text = line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "").trim();
+    const raw = line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "").trim();
+    const parts = [...raw.matchAll(/<(\d{2}):(\d{2})\.(\d{2,3})>([^<]*)/g)];
+    const text = raw.replace(/<\d{2}:\d{2}\.\d{2,3}>/g, "").trim();
+    const timed = parts.map(([, min, sec, sub, word]) => ({
+      time: Number(min) * 60 + Number(sec + "." + sub), text: word,
+    }));
+    const precise = stamps.length === 1 && timed.length && timed.map(x => x.text).join("").trim() === text
+      && timed.every((x, i) => !i || x.time >= timed[i - 1].time);
     if (!text || isMetaLine(text)) continue;
     for (const m of stamps) {
       const minutes = parseInt(m[1]);
@@ -69,7 +76,7 @@ export function parseLRC(lrc: string, tlyric?: string): LyricLine[] {
           break;
         }
       }
-      result.push({ time, text, transText });
+      result.push({ time, text, transText, ...(precise && { syllables: timed }) });
     }
   }
 

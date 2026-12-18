@@ -200,7 +200,40 @@ function loadWindowState() {
   }
 }
 
+let miniRestore = null;
+function setMini(enabled) {
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || win.isFullScreen()) return !!miniRestore;
+  if (enabled && !miniRestore) {
+    saveWindowState();
+    miniRestore = { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    if (miniRestore.maximized) win.unmaximize();
+    win.setMinimumSize(360, 88);
+    win.setBounds({ x: area.x + area.width - 400, y: area.y + area.height - 112, width: 380, height: 92 });
+    win.setResizable(false);
+    win.setMaximizable(false);
+    win.setAlwaysOnTop(true);
+  } else if (!enabled && miniRestore) {
+    win.setAlwaysOnTop(false);
+    win.setResizable(true);
+    win.setMaximizable(true);
+    win.setMinimumSize(380, 600);
+    const { x, y, width, height } = miniRestore.bounds;
+    win.setPosition(x, y);
+    win.setSize(width, height);
+    if (miniRestore.maximized) win.maximize();
+    miniRestore = null;
+  }
+  return !!miniRestore;
+}
+ipcMain.handle("mini-mode", (event, enabled) => {
+  if (event.sender !== mainWindow?.webContents) return false;
+  return setMini(enabled === true);
+});
+
 function saveWindowState() {
+  if (miniRestore) return;
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
   if (mainWindow.isFullScreen()) return; // 全屏尺寸不记，保留最后一次窗口态
   try {
@@ -265,6 +298,9 @@ function createWindow() {
   mainWindow.loadURL(appOrigin);
 
   // 窗口状态记忆：尺寸/位置变化防抖落盘
+  mainWindow.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument && miniRestore) setMini(false);
+  });
   mainWindow.on("resize", queueSaveWindowState);
   mainWindow.on("move", queueSaveWindowState);
   mainWindow.on("maximize", queueSaveWindowState);

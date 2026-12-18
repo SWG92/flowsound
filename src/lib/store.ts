@@ -9,6 +9,7 @@ import type { AudioQuality } from "./constants";
 import { logError } from "./logger";
 import { PLATFORMS } from "./platforms/types";
 import { lyricIndex } from "./lyric-time";
+import { sourceDelay } from "./source-speed";
 import { playbackStep, resetShuffle, scheduleNext } from "./playback-order";
 import { readBlacklist, songKey, playableSongs } from "./song-list";
 
@@ -211,22 +212,30 @@ async function resolveAudio(song: Song, gen: number, freshUrl = false, target?: 
   const platform = song.platform || "netease";
   const stale = () => gen !== playGeneration || signal?.aborted;
   let receivedResponse = false;
-  if (!target || target === platform) {
+  // 手动指定平台严格遵守选择。自动模式给原平台动态领先时间，超时仍保留它参加竞速。
+  const primary = async () => {
     try {
       const url = await getSongUrl(song.id, undefined, platform, song.platformId, freshUrl);
       receivedResponse = true;
-      if (url) return { url, match: song };
+      if (url && !stale()) return { url, match: song };
     } catch (error) { logError("源平台 URL 取址失败", { platform, error }); }
+  };
+  const pending = !target || target === platform ? primary() : undefined;
+  if (pending) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const first = target ? await pending : await Promise.race([
+      pending, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), sourceDelay(platform)); }),
+    ]);
+    clearTimeout(timer);
+    if (first || stale()) return first;
+    if (target) return receivedResponse ? undefined : null;
   }
-
-  if (stale()) return;
-  // 主平台失败后并行检查备用来源，只有通过版本校验并成功取址才算命中。
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal?.addEventListener("abort", stop, { once: true });
   const alternatives = platforms.filter((other) => other !== platform && (!target || target === other));
   try {
-    return await Promise.any(alternatives.map(async (other) => {
+    const races = alternatives.map(async (other): Promise<{ url: string; match: Song }> => {
       const query = other !== "netease" ? song.name : `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
       const { songs } = await searchSongs(query, 1, 10, other, controller.signal);
       receivedResponse = true;
@@ -239,7 +248,12 @@ async function resolveAudio(song: Song, gen: number, freshUrl = false, target?: 
       const url = await getSongUrl(match.id, undefined, other, match.platformId, freshUrl);
       if (!url || stale()) throw new Error("无可用地址");
       return { url, match: { ...match, platform: other } };
+    });
+    if (pending) races.push(pending.then((result) => {
+      if (!result) throw new Error("原平台无地址");
+      return result;
     }));
+    return await Promise.any(races);
   } catch {
     if (stale()) return;
   } finally {

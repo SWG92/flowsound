@@ -5,6 +5,7 @@ export interface FlowSoundDesktop {
   isDesktop: boolean;
   // 事件订阅统一返回取消函数（preload 已绑定 removeListener）
   onMediaCommand(cb: (cmd: string) => void): () => void;
+  setMini(enabled: boolean): Promise<boolean>;
   windowMinimize(): void;
   windowMaxToggle(): void;
   windowClose(): void;

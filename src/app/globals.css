@@ -861,3 +861,10 @@ body:focus-within .app-splash,
   .transport-buttons { gap: 8px; }
   .transport-buttons > button.size-10 { width: 32px; }
 }
+
+.karaoke { font-weight: inherit; }
+.karaoke i { font-style: normal; }
+@media (prefers-reduced-motion: no-preference) {
+  .karaoke i { opacity: .58; transition: opacity .14s ease-out, text-shadow .18s; }
+  .karaoke i.lit { opacity: 1; text-shadow: 0 0 14px #ffffff45; }
+}

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Minus, Square, X, Copy } from "lucide-react";
+import { PictureInPicture2, Minus, Square, X, Copy } from "lucide-react";
+import { MiniPlayer } from "./mini-player";
 import { getDesktop } from "@/lib/desktop";
 
 /**
@@ -12,6 +13,7 @@ import { getDesktop } from "@/lib/desktop";
  */
 export function DesktopWindowControls() {
   const shell = getDesktop();
+  const [mini, setMini] = useState(false);
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -26,9 +28,12 @@ export function DesktopWindowControls() {
   }, [shell]);
 
   if (!shell) return null;
+  const toggleMini = async () => setMini(await shell.setMini(!mini));
+  if (mini) return <MiniPlayer restore={toggleMini} />;
 
   return (
     <div className="app-no-drag fixed top-2.5 right-3 z-[200] flex items-center gap-0.5">
+      <button title="迷你播放器" onClick={toggleMini} className="grid place-items-center size-8 rounded-lg text-muted-foreground hover:bg-foreground/10 cursor-pointer"><PictureInPicture2 size={17} /></button>
       <button
         onClick={() => getDesktop()?.windowMinimize()}
         title="最小化"

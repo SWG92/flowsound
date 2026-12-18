@@ -326,3 +326,48 @@ test("切歌复用正在取址的下一首，只请求一次", async ({ page }) 
   await expect(player.getByText("声轨 102")).toBeVisible();
   expect(calls).toBe(1);
 });
+
+test("顺序播放提前缓冲第二轨，曲尾交接复用同一个音频元素", async ({ page }) => {
+  let buffered = 0;
+  let playing = 0;
+  await page.addInitScript(() => {
+    const original = HTMLMediaElement.prototype.load;
+    HTMLMediaElement.prototype.load = function () {
+      if (this.src.includes("fixture-102-")) {
+        const tag = String(Math.random());
+        this.addEventListener("canplaythrough", () => console.debug("ready:" + tag), { once: true });
+        this.addEventListener("playing", () => console.debug("start:" + tag), { once: true });
+      }
+      original.call(this);
+    };
+  });
+  page.on("console", msg => {
+    if (msg.text().startsWith("ready:")) buffered ||= Number(msg.text().slice(6));
+    if (msg.text().startsWith("start:")) playing = Number(msg.text().slice(6));
+  });
+  const { player, position } = await openPlayer(page);
+  await expect.poll(position).toBeGreaterThan(.2);
+  const bar = player.locator('[data-slot="slider"]').filter({ has: page.getByRole("slider", { name: "播放进度" }) })
+    .locator('[data-slot="slider-track"]');
+  const box = (await bar.boundingBox())!;
+  await bar.click({ position: { x: box.width * .88, y: box.height / 2 } });
+  await expect.poll(() => buffered).toBeGreaterThan(0);
+  expect(playing).toBe(0);
+  await expect(player.getByText("声轨 102")).toBeVisible({ timeout: 7000 });
+  await expect.poll(() => playing).toBe(buffered);
+  await expect.poll(position).toBeGreaterThan(.2);
+});
+
+test("逐字高亮随播放前进并在暂停时冻结", async ({ page }) => {
+  const { button } = await openPlayer(page);
+  await button("展开播放器").click();
+  const lit = page.locator(".karaoke i.lit");
+  await expect.poll(() => lit.count()).toBeGreaterThan(1);
+  await page.getByTitle("收起", { exact: true }).click();
+  await button("暂停").click();
+  await button("展开播放器").click();
+  await expect(lit.first()).toBeVisible();
+  const count = await lit.count();
+  await page.waitForTimeout(500);
+  expect(await lit.count()).toBe(count);
+});

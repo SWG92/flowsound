@@ -411,3 +411,30 @@ test("暂停中歌词延迟到达、倒退到前奏和重复时间戳均即时�
   audioPlayer.seek(0);
   assert.equal(state().currentLyricIndex, -1);
 });
+
+test("主音源长时间不返回，动态启动备用音源并忽略迟到的原平台", async (t) => {
+  const slow = Promise.withResolvers();
+  respond = p => {
+    if (p.fn === "song/url" && p.platform === "netease") return slow.promise;
+    if (p.fn === "search") return { songs: p.platform === "qq" ? [song(89)] : [] };
+    return success(p);
+  };
+  const play = state().playSong(song(89), [song(89)]);
+  await setImmediate();
+  assert.equal(requests.filter(p => p.fn === "search").length, 0);
+  t.mock.timers.tick(1200);
+  await setImmediate();
+  assert.equal(state().audioSource?.platform, "qq");
+  slow.resolve({ url: "https://example.test/late.mp3" });
+  await play;
+  await setImmediate();
+  assert.equal(state().audioSource?.platform, "qq");
+});
+
+test("增强歌词保留音节时间，普通歌词不带虚构的时间戳", async () => {
+  const { parseLRC } = await import("@/lib/parse-lrc");
+  const [first, second] = parseLRC("[00:01.00]<00:01.00>春<00:01.550>风\n[00:04.00]再见");
+  assert.deepEqual(first.syllables, [{ text: "春", time: 1 }, { text: "风", time: 1.55 }]);
+  assert.equal(first.text, "春风");
+  assert.equal(second.syllables, undefined);
+});

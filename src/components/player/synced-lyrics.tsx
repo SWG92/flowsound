@@ -6,13 +6,48 @@ import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 import type { LyricLine } from "@/lib/types";
 
-const Line = memo(function Line({ line, active, translated }: {
-  line: LyricLine; active: boolean; translated: boolean;
+// 普通 LRC 只有行时间，用相邻行估算。增强 LRC 优先使用原始音节。
+function Karaoke({ line, end }: { line: LyricLine; end?: number }) {
+  const root = useRef<HTMLElement>(null);
+  const parts = line.syllables ?? Array.from(line.text, text => ({ text }));
+  useEffect(() => {
+    const nodes = root.current?.children;
+    if (!nodes || !nodes.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const until = Math.min(end ?? Infinity, line.time + Math.min(9, Math.max(2, nodes.length * .36)));
+    const duration = Math.max(.1, (until - line.time) / nodes.length);
+    let frame = 0;
+    let previous = -1;
+    const draw = () => {
+      const state = usePlayerStore.getState();
+      const time = state.isPlaying && audioPlayer.getHowl()?.playing() ? audioPlayer.getCurrentTime() : state.currentTime;
+      const words = line.syllables;
+      let index = words ? 0 : Math.max(0, Math.min(nodes.length, 1 + Math.floor((time - line.time) / duration)));
+      if (words) while (index < words.length && words[index].time <= time) index++;
+      if (index !== previous) {
+        for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle("lit", i < index);
+        previous = index;
+      }
+      if (usePlayerStore.getState().isPlaying) frame = requestAnimationFrame(draw);
+    };
+    draw();
+    const unsubscribe = usePlayerStore.subscribe((state, prev) => {
+      if (state.isPlaying !== prev.isPlaying || (!state.isPlaying && state.currentTime !== prev.currentTime)) {
+        cancelAnimationFrame(frame);
+        draw();
+      }
+    });
+    return () => { unsubscribe(); cancelAnimationFrame(frame); };
+  }, [line, end]);
+  return <strong ref={root} className="karaoke">{parts.map((part, i) => <i key={i}>{part.text}</i>)}</strong>;
+}
+
+const Line = memo(function Line({ line, active, translated, end }: {
+  end?: number; line: LyricLine; active: boolean; translated: boolean;
 }) {
   return (
     <button type="button" className="lyric-line" aria-current={active ? "true" : undefined}
       onClick={() => audioPlayer.seek(line.time)}>
-      {line.text}
+      {active ? <Karaoke line={line} end={end} /> : line.text}
       {translated && line.transText && <span>{line.transText}</span>}
     </button>
   );
@@ -66,7 +101,7 @@ export function SyncedLyrics() {
         onKeyDown={(e) => { if (["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Tab"].includes(e.key)) browse(); }}
         onClick={() => setBrowsing(false)}>
         <div className="h-1/2" />
-        {lyrics.map((line, i) => <Line key={i} line={line} active={index === i} translated={translated} />)}
+        {lyrics.map((line, i) => <Line key={i} line={line} end={lyrics[i + 1]?.time} active={index === i} translated={translated} />)}
         <div className="h-1/2" />
       </div>
       {browsing && (

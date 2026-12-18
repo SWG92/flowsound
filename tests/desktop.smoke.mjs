@@ -48,6 +48,21 @@ test("桌面版启动、窗口控制、版本号、批量创建歌单和播放�
     await page.goto(new URL("/playlist", page.url()).href);
     await page.getByRole("button", { name: "桌面测试歌单", exact: true }).click();
     await expect(page.getByRole("button", { name: "播放 桌面测试曲" })).toBeVisible();
+    const win = await app.browserWindow(page);
+    const initial = await win.evaluate(w => w.getSize());
+    await page.getByTitle("迷你播放器").click();
+    const mini = page.getByRole("region", { name: "迷你播放" });
+    await expect(mini).toContainText("桌面测试曲");
+    await expect.poll(() => win.evaluate(w => w.isAlwaysOnTop())).toBe(true);
+    await expect.poll(() => win.evaluate(w => w.getSize()[1])).toBeLessThan(130);
+    await page.screenshot({ path: resolve(home, "mini.png") });
+    await mini.getByTitle("恢复主窗口").click();
+    // Windows 150% DPI 下 DIP 与物理像素往返可能有 1px 舍入误差。
+    await expect.poll(async () => {
+      const size = await win.evaluate(w => w.getSize());
+      return Math.max(...size.map((n, i) => Math.abs(initial[i] - n)));
+    }).toBeLessThanOrEqual(1);
+    await expect.poll(() => win.evaluate(w => w.isAlwaysOnTop())).toBe(false);
     await page.getByTitle("均衡器", { exact: true }).click();
     await expect(page.getByRole("dialog", { name: "均衡器" })).toBeVisible();
     await page.keyboard.press("Escape");
