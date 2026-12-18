@@ -1,5 +1,5 @@
 // 只接管同源静态图标和断网导航，不触碰流媒体、Range、RSC、API 或其他应用的缓存。
-const CACHE = "flowsound-v3";
+const CACHE = "flowsound-v4";
 const ASSETS = ["/icon-192.png", "/icon-512.png", "/icon-192.svg", "/icon-512.svg", "/apple-touch-icon.png", "/offline.html"];
 
 self.addEventListener("install", (event) => {

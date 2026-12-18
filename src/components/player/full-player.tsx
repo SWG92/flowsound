@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { ChevronDown, ListMusic, Heart, Loader2, MessageCircle, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Shuffle } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
@@ -16,6 +16,13 @@ import type { PlayMode } from "@/lib/types";
 // 声浪流场：懒加载（首次展开全屏页才拉取 chunk），纯 WebGL 单 pass
 const CommentsDialog = dynamic(() => import("./comments-dialog").then((m) => m.CommentsDialog));
 const FlowCanvas = dynamic(() => import("./flow-canvas"), { ssr: false });
+
+const wideStage = "(min-width: 850px) and (min-height: 570px)";
+function watchStage(update: () => void) {
+  const query = window.matchMedia(wideStage);
+  query.addEventListener("change", update);
+  return () => query.removeEventListener("change", update);
+}
 
 /**
  * 全屏播放页（iOS 风格）：点播放栏封面/歌名展开。
@@ -51,7 +58,9 @@ export function FullPlayer() {
   // hook 必须在 early return 之前调用（React 规则）
   const accent = useDominantColor(fullOpen ? getCoverUrl(currentSong) : null);
 
-  const [showLyricsView, setShowLyricsView] = useState(true);
+  const [preferLyrics, setShowLyricsView] = useState(true);
+  const wide = useSyncExternalStore(watchStage, () => window.matchMedia(wideStage).matches, () => false);
+  const showLyricsView = lyrics.length > 0 && (wide || preferLyrics);
   const [showComments, setShowComments] = useState(false);
   // 模式切换浮标：切换后短暂显示模式名（list/single 共用循环图标，需文字区分）
   const [modeTip, setModeTip] = useState(false);
@@ -196,7 +205,7 @@ export function FullPlayer() {
 
       {/* 桌面壳拖拽区：铺顶部按钮之间的空档（左按钮区/中标题/右按钮区物理隔离） */}
       <div className="fs-drag-strip" style={{ left: 90, width: "24%", top: 0, height: 60 }} />
-      <div className="fs-drag-strip" style={{ left: "62%", right: 150, top: 0, height: 60 }} />
+      <div className="fs-drag-strip" style={{ left: "62%", right: 224, top: 0, height: 60 }} />
 
 
       {/* 顶部：收起 + 标题（悬停时保持显示） */}
@@ -213,10 +222,8 @@ export function FullPlayer() {
         >
           <ChevronDown className="h-7 w-7" />
         </button>
-        <div className="text-center min-w-0 max-w-[40%]">
+        <div className="stage-status absolute left-1/2 -translate-x-1/2 text-center pointer-events-none">
           <p className="text-[10px] uppercase tracking-[0.25em] text-white/60">{isLoading ? "正在切换" : isPlaying ? "正在播放" : "已暂停"}</p>
-          {/* 显示歌名而非专辑名：专辑名与歌名无关时（如《晴天》显示"叶惠美"）容易被误认成歌名 */}
-          <p className="text-sm text-white/90 truncate">{currentSong.name}</p>
         </div>
         <button aria-label="全屏播放队列" aria-expanded={queueOpen} title="查看队列"
           onClick={() => setQueueOpen(!queueOpen)}
@@ -255,33 +262,35 @@ export function FullPlayer() {
         onMouseEnter={holdControls}
         onMouseLeave={pokeControls}
       >
-        {/* 视图切换：封面 / 歌词（+ 翻译开关，仅歌词视图且有译文内容时显示） */}
-        <div className="flex justify-center mb-3 gap-2 items-center">
-          <button
-            aria-pressed={!showLyricsView} onClick={() => setShowLyricsView(false)}
-            className={cn("px-3 py-1 rounded-full text-xs cursor-pointer transition-colors", !showLyricsView ? "bg-white/25 text-white" : "text-white/50 hover:text-white/80")}
-          >
-            封面
-          </button>
-          <button
-            aria-pressed={showLyricsView} onClick={() => setShowLyricsView(true)}
-            className={cn("px-3 py-1 rounded-full text-xs cursor-pointer transition-colors", showLyricsView ? "bg-white/25 text-white" : "text-white/50 hover:text-white/80")}
-          >
-            歌词
-          </button>
-          {showLyricsView && hasTrans && (
+        {/* 仅单栏布局需要切换视图。宽屏保留独立翻译开关。 */}
+        {lyrics.length > 0 && (!wide || hasTrans) && (
+          <div className="flex justify-center mb-3 gap-2 items-center">
             <button
-              onClick={() => setLyricTrans(!lyricTrans)}
-              className={cn(
-                "px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors border",
-                lyricTrans ? "bg-white/25 text-white border-white/25" : "text-white/50 border-white/15 hover:text-white/80"
-              )}
-              title={lyricTrans ? "隐藏翻译" : "显示翻译"}
+              aria-pressed={!showLyricsView} onClick={() => setShowLyricsView(false)}
+              className={cn("stage-tabs px-3 py-1 rounded-full text-xs cursor-pointer transition-colors", !showLyricsView ? "bg-white/25 text-white" : "text-white/50 hover:text-white/80")}
             >
-              译
+              封面
             </button>
-          )}
-        </div>
+            <button
+              aria-pressed={showLyricsView} onClick={() => setShowLyricsView(true)}
+              className={cn("stage-tabs px-3 py-1 rounded-full text-xs cursor-pointer transition-colors", showLyricsView ? "bg-white/25 text-white" : "text-white/50 hover:text-white/80")}
+            >
+              歌词
+            </button>
+            {showLyricsView && hasTrans && (
+              <button
+                onClick={() => setLyricTrans(!lyricTrans)}
+                className={cn(
+                  "px-2.5 py-1 rounded-full text-xs cursor-pointer transition-colors border",
+                  lyricTrans ? "bg-white/25 text-white border-white/25" : "text-white/50 border-white/15 hover:text-white/80"
+                )}
+                title={lyricTrans ? "隐藏翻译" : "显示翻译"}
+              >
+                译
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 进度条（自订阅组件） */}
         <ProgressFill />

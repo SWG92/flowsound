@@ -41,7 +41,11 @@ test("侧栏宽度记忆、深色和窄窗口布局", async ({ page }, info) => 
   await page.goto("/");
   const sidebar = page.locator(".fs-sidebar");
   await expect(page.locator(".song-row").first()).toBeVisible();
+  const fold = sidebar.locator(".nav-fold");
+  const initial = await fold.boundingBox();
   await sidebar.getByRole("button", { name: "收起侧栏" }).click();
+  await expect(sidebar).toHaveCSS("width", "72px");
+  expect(await fold.boundingBox()).toEqual(initial);
   await page.reload();
   await expect(sidebar.getByRole("button", { name: "展开侧栏" })).toBeVisible();
   await expect(sidebar).toHaveCSS("width", "72px");

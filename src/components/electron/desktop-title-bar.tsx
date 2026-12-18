@@ -32,7 +32,7 @@ export function DesktopWindowControls() {
   if (mini) return <MiniPlayer restore={toggleMini} />;
 
   return (
-    <div className="app-no-drag fixed top-2.5 right-3 z-[200] flex items-center gap-0.5">
+    <div className="window-tools app-no-drag fixed top-2.5 right-3 z-[200] flex items-center gap-0.5">
       <button title="迷你播放器" onClick={toggleMini} className="grid place-items-center size-8 rounded-lg text-muted-foreground hover:bg-foreground/10 cursor-pointer"><PictureInPicture2 size={17} /></button>
       <button
         onClick={() => getDesktop()?.windowMinimize()}

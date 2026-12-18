@@ -1,6 +1,5 @@
 "use client";
 
-import { useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import {
   Play,
@@ -49,16 +48,6 @@ export function PlayerBar() {
   useAudioPlayer();
   const fullOpen = usePlayerStore((s) => s.showFullPlayer);
   const toggleMute = usePlayerStore((s) => s.toggleMute);
-  // 歌名跑马灯：名称溢出时悬停滚动查看完整名称
-  const titleRef = useRef<HTMLParagraphElement>(null);
-  const [marqueeOn, setMarqueeOn] = useState(false);
-  const [marqueeDelta, setMarqueeDelta] = useState(0);
-  const checkMarquee = () => {
-    const el = titleRef.current;
-    if (!el) { setMarqueeOn(false); return; }
-    const delta = el.scrollWidth - el.clientWidth;
-    if (delta > 4) { setMarqueeDelta(delta); setMarqueeOn(true); } else { setMarqueeOn(false); }
-  };
   // 启用系统媒体控制（锁屏/通知中心）
   useMediaSession();
   // 标签页标题显示当前歌曲
@@ -136,7 +125,7 @@ export function PlayerBar() {
         style={{ bottom: "calc(12px + var(--safe-bottom))" }}
       >
         {/* 歌曲信息 + 封面 */}
-        <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1 sm:flex-none sm:w-44 lg:w-60">
+        <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1 sm:flex-none sm:w-44 lg:w-60 xl:w-72 2xl:w-80">
           <button aria-label="展开播放器"
             className={cn(
               "size-10 sm:size-12 rounded-xl overflow-hidden shrink-0 cursor-pointer",
@@ -156,10 +145,8 @@ export function PlayerBar() {
 
           <div className="min-w-0 flex-1">
             <p
-              ref={titleRef}
-              className={cn("text-sm font-medium truncate cursor-pointer hover:underline", marqueeOn && "title-marquee")}
-              style={marqueeOn ? ({ "--mq-delta": `-${marqueeDelta}px` } as React.CSSProperties) : undefined}
-              onMouseEnter={checkMarquee}
+              title={currentSong?.name}
+              className="text-sm font-medium truncate cursor-pointer hover:underline"
               onClick={() => setShowFullPlayer(true)}
             >
               {currentSong?.name || "加载中..."}

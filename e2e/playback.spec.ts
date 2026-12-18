@@ -24,7 +24,7 @@ const tracks = [101, 102].map((id) => ({
   album: { id: 1, name: "播放回归", picUrl: "" }, duration: seconds * 1000,
 }));
 
-async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promise<void> | undefined, longLyrics = false) {
+async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promise<void> | undefined, longLyrics = false, instrumental = false) {
   await page.route(/\/fixture-\d+-\d+\.wav$/, async (route) => {
     const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || "");
     const start = Number(range?.[1] || 0);
@@ -44,7 +44,7 @@ async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promis
     const fn = searchParams.get("fn") || "";
     const id = searchParams.get("id") || "";
     await delay?.(fn, id);
-    if (fn === "playlist/detail") return route.fulfill({ json: { playlist: { tracks } } });
+    if (fn === "playlist/detail") return route.fulfill({ json: { playlist: { tracks: instrumental ? tracks.map(t => ({ ...t, name: "很长的歌名用于测试播放栏是否存在无意的位移 " + t.id })) : tracks } } });
     if (fn === "song/url") {
       const url = `${origin}/fixture-${id}-${searchParams.get("br")}.wav`;
       return route.fulfill({ json: { data: [{ url }] } });
@@ -52,6 +52,7 @@ async function openPlayer(page: Page, delay?: (fn: string, id: string) => Promis
     if (fn === "search" && searchParams.get("platform") === "kugou") {
       return route.fulfill({ json: { songs: [{ ...tracks[0], id: 201, platform: "kugou", platformId: "201" }] } });
     }
+    if (fn === "lyric" && instrumental) return route.fulfill({ json: [] });
     if (fn === "lyric" && longLyrics) return route.fulfill({ json: Array.from({ length: 27 }, (_, i) => ({
       time: i, text: ["晚风吹过安静的街道", "天边的云慢慢散开", "远处灯火映着星海", "我们沿着河岸走向明天"][i % 4] + " " + i,
     })) });
@@ -297,6 +298,7 @@ test("全屏歌词手动浏览、暂停跳转、回到当前行与小屏布局",
   const lyrics = page.getByRole("region", { name: "同步歌词" });
   await expect(lyrics).toBeVisible();
   await expect(page.locator(".stage-cover")).toBeVisible();
+  await expect(page.getByRole("button", { name: "封面", exact: true })).toHaveCount(0);
   await lyrics.hover();
   await page.mouse.wheel(0, 300);
   await expect(page.getByText("回到当前行")).toBeVisible();
@@ -370,4 +372,20 @@ test("逐字高亮随播放前进并在暂停时冻结", async ({ page }) => {
   const count = await lit.count();
   await page.waitForTimeout(500);
   expect(await lit.count()).toBe(count);
+});
+
+test("无歌词时仅居中显示封面，长歌名悬停后保持原位", async ({ page }) => {
+  const { player, button, position } = await openPlayer(page, undefined, false, true);
+  await expect.poll(position).toBeGreaterThan(.2);
+  const title = player.locator('p[title^="很长的歌名"]');
+  const bounds = await title.boundingBox();
+  await title.hover();
+  await expect(title).toHaveCSS("animation-name", "none");
+  await expect(title).toHaveCSS("text-overflow", "ellipsis");
+  expect(await title.boundingBox()).toEqual(bounds);
+  await button("展开播放器").click();
+  await expect(page.locator(".stage-cover")).toBeVisible();
+  await expect(page.locator(".stage-lines, .stage-tabs")).toHaveCount(0);
+  const cover = (await page.locator(".stage-cover").boundingBox())!;
+  expect(Math.abs(cover.x + cover.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);
 });

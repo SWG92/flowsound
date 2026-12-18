@@ -214,6 +214,11 @@ function setMini(enabled) {
     win.setResizable(false);
     win.setMaximizable(false);
     win.setAlwaysOnTop(true);
+    // Windows 切换窗口样式、修改尺寸后可能异步丢失置顶，布局稳定后仅补一次。
+    const active = miniRestore;
+    setTimeout(() => {
+      if (active === miniRestore && !win.isDestroyed() && !win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
+    }, 350);
   } else if (!enabled && miniRestore) {
     win.setAlwaysOnTop(false);
     win.setResizable(true);

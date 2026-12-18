@@ -578,15 +578,7 @@ a:active {
   background: var(--accent, rgba(255, 255, 255, 0.85));
 }
 
-/* 播放栏歌名跑马灯：名称溢出时悬停滚动（往复），未溢出无动画 */
-.title-marquee {
-  text-overflow: clip;
-  animation: title-marquee 7s ease-in-out infinite alternate;
-}
-@keyframes title-marquee {
-  from { transform: translateX(0); }
-  to { transform: translateX(var(--mq-delta, -40px)); }
-}
+
 
 
 /* ============ Electron 桌面壳（汽水式：无独立标题横栏）============ */
@@ -725,11 +717,11 @@ body:focus-within .app-splash,
 .fs-sidebar a:not([aria-current]):hover, .fs-sidebar button:hover { background: color-mix(in oklch, var(--primary) 8%, transparent); }
 .fs-sidebar nav p { padding-left: 12px; letter-spacing: .09em; }
 .fs-sidebar nav svg, .fs-sidebar > div svg { width: 18px; height: 18px; flex-shrink: 0; }
-.nav-fold { position: absolute; top: 24px; right: 12px; cursor: pointer; padding: 7px; border-radius: 10px; color: var(--muted-foreground); }
+.nav-fold { display: grid; place-items: center; width: 32px; height: 32px; flex: none; margin-left: 5px; cursor: pointer; border-radius: 10px; color: var(--muted-foreground); }
 .fs-sidebar[data-compact="true"] { width: 72px; padding-inline: 10px; }
-.fs-sidebar[data-compact="true"] :is(.fs-sidebar-head,nav p) { display: none; }
+.fs-sidebar[data-compact="true"] nav p { display: none; }
 .fs-sidebar[data-compact="true"] :is(nav a,div a,div button) { font-size: 0; justify-content: center; gap: 0; }
-.fs-sidebar[data-compact="true"] .nav-fold { position: static; margin: 6px auto 0; }
+.fs-sidebar[data-compact="true"] .nav-fold { margin-left: 9px; }
 .track-surface {
   background: oklch(1 0 0 / .77);
   border-color: oklch(.4 .03 270 / .08);
@@ -838,6 +830,7 @@ body:focus-within .app-splash,
 .lyric-line[aria-current] { opacity: 1; transform: scale(1.075); }
 @media (min-width: 850px) and (min-height: 570px) {
   .stage-split { gap: 7%; }
+  .stage-tabs { display: none; }
   .stage-split .stage-cover { display: block; width: min(36vw, 410px, calc(100dvh - 390px)); flex-shrink: 0; }
   .stage-split .stage-lines { width: 51%; }
   .lyric-line { text-align: left; transform-origin: left center; }
@@ -867,4 +860,10 @@ body:focus-within .app-splash,
 @media (prefers-reduced-motion: no-preference) {
   .karaoke i { opacity: .58; transition: opacity .14s ease-out, text-shadow .18s; }
   .karaoke i.lit { opacity: 1; text-shadow: 0 0 14px #ffffff45; }
+}
+
+.desktop-shell .immersive [aria-label="全屏播放队列"] { margin-right: 140px; }
+.desktop-shell:has(.immersive) .window-tools button { color: #fffd !important; }
+@media (max-width: 540px) {
+  .desktop-shell .stage-status { display: none; }
 }

@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePlayerStore } from "@/lib/store";
-import { LogoBlock, LogoMark } from "@/components/ui/logo";
+import { LogoBlock } from "@/components/ui/logo";
 
 const NAV_ITEMS = [
   { href: "/", label: "发现音乐", icon: Home },
@@ -71,11 +71,6 @@ export function Sidebar() {
         </button>
       </div>
 
-      {/* 桌面端 Logo + 标志语（桌面壳下兼任窗口拖拽区） */}
-      <Link href="/" className="fs-sidebar-head hidden md:flex items-center mb-7 px-1">
-        <LogoBlock compact />
-      </Link>
-
       <nav className="space-y-1.5 mb-7">
         <p className="text-xs text-muted-foreground px-2 mb-2.5 uppercase tracking-wider">推荐</p>
         {NAV_ITEMS.map((item) => {
@@ -120,12 +115,14 @@ export function Sidebar() {
           底边离栏顶一拳距离，既不贴死也不露大块渐变。
           宽度收窄 + 内边距加大：行内容不再贴左、右侧空白收敛，视觉重心居中） */}
       <aside data-compact={compact} className="fs-sidebar hidden md:flex flex-col w-52 shrink-0 glass h-[calc(100dvh-116px)] rounded-[28px] m-3 mr-0 px-5 py-4 overflow-y-auto scrollbar-hide sticky top-3 self-start">
-        {compact && <LogoMark className="size-8 mx-auto mb-4 shrink-0" />}
+        <header className="fs-sidebar-head flex items-center mb-7 gap-2 shrink-0">
+          <button className="nav-fold" aria-expanded={!compact} onClick={toggleCompact} title={compact ? "展开侧栏" : "收起侧栏"}
+            aria-label={compact ? "展开侧栏" : "收起侧栏"}>
+            {compact ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+          </button>
+          {!compact && <Link href="/"><LogoBlock compact /></Link>}
+        </header>
         {navContent}
-        <button className="nav-fold" onClick={toggleCompact} title={compact ? "展开侧栏" : "收起侧栏"}
-          aria-label={compact ? "展开侧栏" : "收起侧栏"}>
-          {compact ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-        </button>
       </aside>
 
       {/* 移动端：汉堡按钮 */}
