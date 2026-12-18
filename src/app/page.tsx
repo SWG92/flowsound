@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Flame, TrendingUp, Sparkles, Play, WifiOff, RotateCw, Shuffle } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -29,11 +29,14 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<Chart>("hot");
 
   const blacklist = usePlayerStore((s) => s.blacklist);
-  const lists: ChartState = {};
-  for (const { id } of charts) {
-    const tracks = raw[id];
-    lists[id] = tracks ? playableSongs(tracks, blacklist) : tracks;
-  }
+  const lists = useMemo(() => {
+    const result: ChartState = {};
+    for (const { id } of charts) {
+      const tracks = raw[id];
+      result[id] = tracks ? playableSongs(tracks, blacklist) : tracks;
+    }
+    return result;
+  }, [raw, blacklist]);
 
   function load(id: Chart) {
     return getChartSongs(id)
@@ -46,10 +49,10 @@ export default function Home() {
   }, []);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-4">
+    <div className="discovery flex-1 min-h-0 flex flex-col gap-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold tracking-tight">发现音乐</h1>
-        <div className="sm:w-[56%] max-w-xl"><SearchBar /></div>
+        <h1 className="text-2xl md:text-[26px] font-bold tracking-tight">发现音乐</h1>
+        <div className="sm:w-[56%] max-w-lg"><SearchBar /></div>
       </div>
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as Chart)} className="gap-4 flex-1 min-h-0 flex flex-col">
         <TabsList aria-label="选择榜单" className="grid grid-cols-3 w-full h-auto! p-0 gap-2 md:gap-4 bg-transparent">
@@ -57,18 +60,18 @@ export default function Home() {
             const first = lists[id]?.[0];
             return (
               <TabsTrigger key={id} value={id} aria-label={name} className="chart-tab" data-chart={id}>
-                <span className="min-w-0 text-left">
-                  <span className="flex items-center gap-1.5 sm:gap-2 text-sm sm:text-lg font-bold">
+                <span className="min-w-0 text-left relative z-10">
+                  <span className="flex items-center gap-1.5 sm:gap-2 text-sm sm:text-lg xl:text-xl font-bold">
                     <Icon />{name}
                   </span>
-                  <span className="hidden lg:block truncate text-xs mt-2 opacity-80">
+                  <span className="hidden lg:block truncate text-xs mt-1.5 opacity-90">
                     {first ? `${first.name} · ${first.artists.map((a) => a.name).join(" / ")}` :
                       lists[id] === undefined ? "正在加载…" : lists[id] === null ? "加载失败" : "暂无可播放歌曲"}
                   </span>
                 </span>
                 {first && (
                   <span className="chart-sleeve" aria-hidden="true">
-                    <img src={coverImage(first, 180)} onError={fallbackCover} alt="" />
+                    <img src={coverImage(first, 180)} onError={fallbackCover} decoding="async" alt="" />
                   </span>
                 )}
               </TabsTrigger>
@@ -97,13 +100,13 @@ export default function Home() {
               ) : (
                 <>
                   <div className="flex items-center gap-2">
-                    <h2 className="font-semibold text-lg">{name}</h2>
+                    <h2 className="font-bold text-lg">{name}</h2>
                     <span className="text-muted-foreground text-xs mr-auto">
                       <span className="hidden sm:inline">网易云音乐 · </span>{songs.length} 首
                     </span>
-                    <Button variant="ghost" size="icon" title="打乱顺序播放" disabled={!songs.length}
+                    <Button variant="outline" size="icon" className="size-8 rounded-full" title="打乱顺序播放" disabled={!songs.length}
                       onClick={() => playAll(shuffle(songs))}><Shuffle /></Button>
-                    <Button className="rounded-full px-4" disabled={!songs.length} onClick={() => playAll(songs)}>
+                    <Button className="rounded-full px-4 h-8" disabled={!songs.length} onClick={() => playAll(songs)}>
                       <Play className="fill-current" />播放全部
                     </Button>
                   </div>

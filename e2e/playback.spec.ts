@@ -257,3 +257,31 @@ test("定时渐弱不覆盖手动音量，到时暂停，快捷键和按钮共�
   await player.getByTitle("取消静音").click();
   await expect.poll(async () => Number(await player.getByRole("slider", { name: "音量" }).inputValue())).toBeCloseTo(0.79);
 });
+
+test("背景画布暂停后停止持续绘制，恢复播放后重新绘制", async ({ page }) => {
+  await page.addInitScript(() => {
+    const proto = WebGLRenderingContext.prototype;
+    const draw = proto.drawArrays;
+    proto.drawArrays = function (...args) {
+      if (this.canvas instanceof HTMLCanvasElement) {
+        const data = this.canvas.dataset;
+        data.draws = String(Number(data.draws || 0) + 1);
+      }
+      return draw.apply(this, args);
+    };
+  });
+  const { button } = await openPlayer(page);
+  const canvas = page.locator("canvas").first();
+  await expect(canvas).toHaveAttribute("data-flow", /on|failed/, { timeout: 9000 });
+  test.skip(await canvas.getAttribute("data-flow") === "failed", "当前设备不支持 WebGL");
+  const frames = async () => Number(await canvas.getAttribute("data-draws"));
+  await expect.poll(frames).toBeGreaterThan(2);
+  await button("暂停").click();
+  await page.waitForTimeout(300);
+  const paused = await frames();
+  await page.waitForTimeout(1000);
+  expect(await frames()).toBe(paused);
+  console.log("暂停一秒内新增绘制", (await frames()) - paused);
+  await button("播放").click();
+  await expect.poll(frames).toBeGreaterThan(paused + 1);
+});

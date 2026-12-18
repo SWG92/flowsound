@@ -114,20 +114,20 @@ function initGl(canvas: HTMLCanvasElement, getAccent: () => string | null): (() 
   const uColB = gl.getUniformLocation(prog, "u_colB");
 
   let raf = 0;
-  let running = true;
-  let bass = 0, mid = 0, frame = 0;
+  let lastDraw = -Infinity;
+  let bass = 0, mid = 0;
   let spec = new Uint8Array(64);
   const start = performance.now();
 
   const render = (now: number) => {
-    if (!running) return;
-    frame++;
-    // 闲置降频：未播放时每 2 帧渲染 1 帧（缓慢呼吸足够），省一半 GPU/CPU
+    raf = 0;
+    if (document.hidden) return;
     const playing = usePlayerStore.getState().isPlaying;
-    if (!playing && frame % 2 === 1) {
+    if (playing && now - lastDraw < 32) {
       raf = requestAnimationFrame(render);
       return;
     }
+    lastDraw = now;
     // 能量提取：低频段=鼓点，中频段=人声；无分析节点（未播放）时缓慢衰减
     const an = getAnalyser();
     if (an && an.frequencyBinCount > 0) {
@@ -163,25 +163,29 @@ function initGl(canvas: HTMLCanvasElement, getAccent: () => string | null): (() 
     gl.uniform3f(uColA, colA[0], colA[1], colA[2]);
     gl.uniform3f(uColB, colB[0], colB[1], colB[2]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    raf = requestAnimationFrame(render);
+    if (playing) raf = requestAnimationFrame(render);
   };
-  raf = requestAnimationFrame(render);
 
-  const onVis = () => {
-    if (document.hidden) {
-      running = false;
-      cancelAnimationFrame(raf);
-    } else if (!running) {
-      running = true;
-      raf = requestAnimationFrame(render);
-    }
+  // 暂停后保留静态帧，只有尺寸、主题、播放或窗口可见性变化才唤醒。
+  const invalidate = () => {
+    if (raf) cancelAnimationFrame(raf);
+    lastDraw = -Infinity;
+    raf = document.hidden ? 0 : requestAnimationFrame(render);
   };
-  document.addEventListener("visibilitychange", onVis);
-
+  const resize = new ResizeObserver(invalidate);
+  resize.observe(canvas);
+  const unsubscribe = usePlayerStore.subscribe((state, prev) => {
+    if (state.isPlaying !== prev.isPlaying) invalidate();
+  });
+  document.addEventListener("visibilitychange", invalidate);
+  canvas.addEventListener("accentchange", invalidate);
+  invalidate();
   return () => {
-    running = false;
+    unsubscribe();
+    resize.disconnect();
     cancelAnimationFrame(raf);
-    document.removeEventListener("visibilitychange", onVis);
+    document.removeEventListener("visibilitychange", invalidate);
+    canvas.removeEventListener("accentchange", invalidate);
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   };
 }
@@ -216,6 +220,7 @@ function AnimatedCanvas({ accent, className }: CanvasProps) {
   // ref 写入移到 effect：React 19 purity 规则禁止 render 期写 ref
   useEffect(() => {
     accentRef.current = accent;
+    canvasRef.current?.dispatchEvent(new Event("accentchange"));
   }, [accent]);
 
   useEffect(() => {

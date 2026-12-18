@@ -112,7 +112,7 @@ function SongRow({
       className={cn(
         gridColumns(showAlbum),
         "py-2 rounded-lg song-row group items-center",
-        (selection ? selection.keys.has(songKey(song)) : isCurrent) && "bg-primary/10",
+        (selection ? selection.keys.has(songKey(song)) : isCurrent) && "track-selected bg-primary/10",
         isPaid ? "cursor-not-allowed" : "cursor-pointer"
       )}
       style={{ height: ROW_HEIGHT }}
@@ -163,7 +163,7 @@ function SongRow({
       )}
 
       <img src={coverImage(song, 80)} alt="" onError={fallbackCover}
-        className="size-10 rounded-lg object-cover bg-primary/10" loading="lazy" decoding="async" />
+        className="size-10 rounded-[10px] object-cover bg-primary/10" loading="lazy" decoding="async" />
 
       {/* 歌名（宽屏独立成列，小屏叠歌手副行） */}
       <div className="min-w-0">
@@ -399,12 +399,12 @@ export function SongList({ songs, selection, counts, showIndex = true, showAlbum
         {/* 列表玻璃卡片：与页面头部区分隔、提升识别度——仅边框，不压暗页面 */}
         <div
           className={cn(
-            "rounded-2xl border border-border/40 overflow-hidden",
+            "track-surface rounded-2xl border border-border/40 overflow-hidden",
             fill && "flex-1 min-h-0 flex flex-col"
           )}
         >
           {/* 表头（卡片内固定 + 底分隔线） */}
-          <div className={cn(gridColumns(showAlbum), "shrink-0 py-1.5 text-xs text-muted-foreground/80 uppercase tracking-wider border-b border-border/30")}>
+          <div className={cn(gridColumns(showAlbum), "track-heading shrink-0 py-2 text-xs text-muted-foreground uppercase tracking-wider border-b border-border/30")}>
             <div className="text-center">#</div>
             <div />
             <div>歌曲</div>

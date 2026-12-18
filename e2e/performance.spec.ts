@@ -32,3 +32,28 @@ test("五千首收藏保持虚拟滚动，搜索后可定位末曲", async ({ pa
   await page.setViewportSize({ width: 375, height: 740 });
   await page.screenshot({ path: info.outputPath("phone.png") });
 });
+
+test("侧栏宽度记忆、深色和窄窗口布局", async ({ page }, info) => {
+  await page.route("**/api/music?**", (route) => route.fulfill({ json: { playlist: {
+    tracks: Array.from({ length: 30 }, (_, i) => ({ id: i + 1, name: "一路向北 " + i,
+      artists: [{ id: 3, name: "白云" }], album: { id: 1, name: "日落", picUrl: "" }, duration: 180000 })),
+  } } }));
+  await page.goto("/");
+  const sidebar = page.locator(".fs-sidebar");
+  await expect(page.locator(".song-row").first()).toBeVisible();
+  await sidebar.getByRole("button", { name: "收起侧栏" }).click();
+  await page.reload();
+  await expect(sidebar.getByRole("button", { name: "展开侧栏" })).toBeVisible();
+  await expect(sidebar).toHaveCSS("width", "72px");
+  await sidebar.getByRole("button", { name: "深色模式" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.locator(".song-row").first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath("compact.png"), animations: "disabled" });
+  await sidebar.getByRole("button", { name: "展开侧栏" }).click();
+  for (const width of [1024, 768, 360]) {
+    await page.setViewportSize({ width, height: 680 });
+    await expect(page.getByRole("button", { name: "播放全部" })).toBeInViewport();
+    expect(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.screenshot({ path: info.outputPath("night.png"), animations: "disabled" });
+});

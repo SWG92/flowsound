@@ -31,15 +31,10 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
       <Sidebar />
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden">
         <TopNav />
-        {/* 内容磨砂面板：铺满 main 全区（含播放栏背后）——渐变不再从面板与播放栏之间的缝隙漏出。
-            底部留白 92px（=播放栏顶边）挂在内层 padding 上：无论有没有播放都预留空间，
-            长页滚到头停在栏顶上方，填充页列表正好流到栏顶；
-            填充页 h-full 确定高度链（纯 CSS 无法两用，故按路由分流；
-            calc 的 + 必须带空格，Tailwind 用下划线） */}
-        <div className="flex-1 overflow-y-auto bg-card/45 backdrop-blur-md">
+        <div className="fs-workspace flex-1 overflow-y-auto">
           <div
             className={cn(
-              "flex flex-col max-w-[1500px] mx-auto px-3 md:px-6 pt-4 md:pt-6 pb-[calc(92px_+_var(--safe-bottom))]",
+              "flex flex-col max-w-[1500px] mx-auto px-3 md:px-6 xl:px-8 pt-2 md:pt-3 pb-[calc(104px_+_var(--safe-bottom))]",
               fill ? "h-full min-h-[480px]" : "min-h-full"
             )}
           >

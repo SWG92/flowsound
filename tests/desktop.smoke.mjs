@@ -19,7 +19,11 @@ test("桌面版启动、窗口控制、版本号、批量创建歌单和播放�
     const page = main();
     await expect(page.getByRole("heading", { name: "发现音乐" })).toBeVisible();
     await expect(page.getByTitle("最小化", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "收起侧栏" }).click();
+    await expect(page.locator(".fs-sidebar")).toHaveCSS("width", "72px");
     await page.getByRole("link", { name: "设置" }).click();
+    await page.getByRole("button", { name: "展开侧栏" }).click();
+    await expect(page.locator(".fs-sidebar")).toHaveCSS("width", "218px");
     await expect(page.getByText("桌面版", { exact: true })).toBeVisible();
     const { version } = JSON.parse(readFileSync(resolve("desktop/package.json"), "utf8"));
     await expect(page.getByText("当前版本 v" + version)).toBeVisible();
