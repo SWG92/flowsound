@@ -184,3 +184,19 @@ test("目标音频链接失效时换源不会打断原曲", async ({ page }) => 
   const time = await position();
   await expect.poll(position).toBeGreaterThan(time + 0.5);
 });
+
+test("播放所选只播放勾选的歌曲，音频解码后队列仅有一首", async ({ page }) => {
+  await page.addInitScript((songs) => localStorage.setItem("flowsound_favorite_songs", JSON.stringify(songs)), tracks);
+  const { player, position } = await openPlayer(page);
+  await expect(player.getByText("声轨 101")).toBeVisible();
+  await page.getByRole("link", { name: "我喜欢的" }).click();
+  await page.getByRole("button", { name: "批量选择" }).click();
+  await page.getByRole("checkbox", { name: "选择 声轨 102" }).check();
+  await page.getByRole("button", { name: "播放所选" }).click();
+  await expect(player.getByText("声轨 102")).toBeVisible();
+  await expect.poll(position).toBeGreaterThan(0.5);
+  await player.getByTitle("播放队列").click();
+  const queue = page.getByRole("region", { name: "播放队列" });
+  await expect(queue.getByRole("button", { name: /^播放队列歌曲/ })).toHaveCount(1);
+  await expect(queue.getByRole("button", { name: "播放队列歌曲 声轨 102" })).toBeVisible();
+});

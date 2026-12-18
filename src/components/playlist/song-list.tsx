@@ -3,7 +3,7 @@
 import { useState, useMemo, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Play, Heart, Clock, Loader2, Lock, Plus, MoreHorizontal,
+  Play, Heart, Clock, Loader2, Lock, MoreHorizontal,
   ListPlus, ListEnd, ListMinus, Info, Share2, UserRound, Disc3, Ban, Download, MessageCircle
 } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -19,9 +19,9 @@ import { downloadSong } from "@/lib/download";
 import { useToast } from "@/components/ui/toast";
 import type { Song } from "@/lib/types";
 import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
-import { playableSongs, readBlacklist } from "@/lib/song-list";
+import { playableSongs, readBlacklist, songKey } from "@/lib/song-list";
 import { PLATFORMS } from "@/lib/platforms/types";
-import { STORAGE_KEYS } from "@/lib/constants";
+import { AddToPlaylist } from "./add-to-playlist";
 import { useDominantColor } from "@/hooks/use-dominant-color";
 
 const ROW_HEIGHT = 56; // 每行固定高度
@@ -43,13 +43,9 @@ function formatDuration(ms: number | undefined): string {
   return `${m}:${sec.toString().padStart(2, "0")}`;
 }
 
-interface Playlist {
-  id: string;
-  name: string;
-  songs: Song[];
-}
-
 interface SongListProps {
+  selection?: { keys: Set<string>; toggle: (song: Song) => void };
+  counts?: Record<number, number>;
   songs: Song[];
   showIndex?: boolean;
   showAlbum?: boolean;
@@ -73,6 +69,8 @@ interface SongListProps {
 }
 
 function SongRow({
+  selection,
+  count,
   song,
   index,
   isCurrent,
@@ -88,6 +86,8 @@ function SongRow({
   onToggleFav,
   onMenu,
 }: {
+  selection?: SongListProps["selection"];
+  count?: number;
   song: Song;
   index: number;
   isCurrent: boolean;
@@ -110,17 +110,18 @@ function SongRow({
       className={cn(
         gridColumns(showAlbum),
         "py-2 rounded-lg song-row group items-center",
-        isCurrent && "bg-primary/10",
+        (selection ? selection.keys.has(songKey(song)) : isCurrent) && "bg-primary/10",
         isPaid ? "cursor-not-allowed" : "cursor-pointer"
       )}
       style={{ height: ROW_HEIGHT }}
       // 桌面双击播放（防误触）；触屏设备单击播放（移动端没有 hover，
       // 行内 Play 按钮依赖 hover 显示，双击在手机上也不顺手 —— 主流 App 均为单击）
       onDoubleClick={(e) => {
-        if (!(e.target as Element).closest("button") && !window.matchMedia("(pointer: coarse)").matches) onPlay();
+        if (!selection && !(e.target as Element).closest("button") && !window.matchMedia("(pointer: coarse)").matches) onPlay();
       }}
       onClick={() => {
-        if (window.matchMedia("(pointer: coarse)").matches) onPlay();
+        if (selection) selection.toggle(song);
+        else if (window.matchMedia("(pointer: coarse)").matches) onPlay();
       }}
       // 右键打开"更多"菜单（网易云/QQ 音乐标准交互；黑名单页文案即指此路径）
       onContextMenu={(e) => {
@@ -128,31 +129,36 @@ function SongRow({
         onMenu();
       }}
     >
-      {/* 序号 */}
-      <button type="button" disabled={isPaid} aria-label={`播放 ${song.name}`}
-        className="flex items-center justify-center h-9 rounded-lg cursor-pointer"
-        onClick={(e) => { e.stopPropagation(); onPlay(); }}>
-        {isCurrent && isLoading ? (
-          <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        ) : isCurrent && isPlaying ? (
-          <div className="flex items-end h-4 gap-[2px]" style={{ "--eq-bar-color": accent ?? undefined } as React.CSSProperties}>
-            <span className="eq-bar" style={{ height: "60%" }} />
-            <span className="eq-bar" style={{ height: "80%" }} />
-            <span className="eq-bar" style={{ height: "40%" }} />
-          </div>
-        ) : isPaid ? (
-          <Lock className="h-3.5 w-3.5 text-muted-foreground" />
-        ) : (
-          <>
-            <span className="text-sm text-muted-foreground group-hover:hidden group-focus-within:hidden">
-              {showIndex ? index + 1 : ""}
-            </span>
-            <Play
-              className="h-4 w-4 text-primary hidden group-hover:block group-focus-within:block cursor-pointer"
-            />
-          </>
-        )}
-      </button>
+      {selection ? (
+        <input type="checkbox" aria-label={`选择 ${song.name}`} checked={selection.keys.has(songKey(song))}
+          className="size-4 justify-self-center accent-primary cursor-pointer"
+          onClick={(e) => e.stopPropagation()} onChange={() => selection.toggle(song)} />
+      ) : (
+        <button type="button" disabled={isPaid} aria-label={`播放 ${song.name}`}
+          className="flex items-center justify-center h-9 rounded-lg cursor-pointer"
+          onClick={(e) => { e.stopPropagation(); onPlay(); }}>
+          {isCurrent && isLoading ? (
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          ) : isCurrent && isPlaying ? (
+            <div className="flex items-end h-4 gap-[2px]" style={{ "--eq-bar-color": accent ?? undefined } as React.CSSProperties}>
+              <span className="eq-bar" style={{ height: "60%" }} />
+              <span className="eq-bar" style={{ height: "80%" }} />
+              <span className="eq-bar" style={{ height: "40%" }} />
+            </div>
+          ) : isPaid ? (
+            <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+          ) : (
+            <>
+              <span className="text-sm text-muted-foreground group-hover:hidden group-focus-within:hidden">
+                {showIndex ? index + 1 : ""}
+              </span>
+              <Play
+                className="h-4 w-4 text-primary hidden group-hover:block group-focus-within:block cursor-pointer"
+              />
+            </>
+          )}
+        </button>
+      )}
 
       <img src={coverImage(song, 80)} alt="" onError={fallbackCover}
         className="size-10 rounded-lg object-cover bg-primary/10" loading="lazy" decoding="async" />
@@ -161,7 +167,8 @@ function SongRow({
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <p className={cn("text-sm truncate", isCurrent && "text-primary font-medium", isPaid && "text-muted-foreground")}>{song.name}</p>
-          {showPlatform && platform && (
+          {count !== undefined && <span className="text-xs text-muted-foreground shrink-0 tabular-nums">{count} 次</span>}
+          {count === undefined && showPlatform && platform && (
             <span className="text-[10px] leading-4 rounded px-1 shrink-0 bg-foreground/5 text-muted-foreground">
               {platform.name}
             </span>
@@ -209,7 +216,7 @@ function SongRow({
   );
 }
 
-export function SongList({ songs, showIndex = true, showAlbum = true, showPlatform = false, virtual = false, fill = false, maxHeight, onEndReached, endReachedThreshold = 240, playlistId, onRemoveFromPlaylist, onReorder }: SongListProps) {
+export function SongList({ songs, selection, counts, showIndex = true, showAlbum = true, showPlatform = false, virtual = false, fill = false, maxHeight, onEndReached, endReachedThreshold = 240, playlistId, onRemoveFromPlaylist, onReorder }: SongListProps) {
   "use no memo"; // TanStack Virtual 的可见行基于可变实例，必须在每次滚动后重新读取。
   const router = useRouter();
   // 字段级订阅：currentTime 等高频切片变化不再引发整个列表重渲染
@@ -228,8 +235,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
   const { showToast } = useToast();
 
   const [menuSong, setMenuSong] = useState<Song | null>(null);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
+  const [adding, setAdding] = useState<Song | null>(null);
   const [infoSong, setInfoSong] = useState<Song | null>(null);
   const [shareSong, setShareSong] = useState<Song | null>(null);
   const [commentsSong, setCommentsSong] = useState<Song | null>(null);
@@ -290,38 +296,6 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
     playSong(song, [song], filteredSongs);
   };
 
-  const loadPlaylists = (): Playlist[] => {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]");
-    if (!Array.isArray(saved)) throw new Error("歌单格式无效");
-    return saved;
-  };
-
-  const addToPlaylist = (playlistId: string) => {
-    if (!menuSong) return;
-    try {
-      const latest = loadPlaylists();
-      if (!latest.some((p) => p.id === playlistId)) {
-        setPlaylists(latest);
-        showToast("该歌单已被移除", "warning");
-        return;
-      }
-      const updated = latest.map((p) => {
-        if (p.id === playlistId && !p.songs.some((s) => s.id === menuSong.id)) {
-          return { ...p, songs: [...p.songs, menuSong] };
-        }
-        return p;
-      });
-      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(updated));
-      setPlaylists(updated);
-      showToast("已添加到歌单", "success");
-    } catch {
-      showToast("歌单保存失败，请检查浏览器存储空间", "error");
-      return;
-    }
-    setShowAddToPlaylist(false);
-    setMenuSong(null);
-  };
-
   const addToBlacklist = (song: Song) => {
     try {
       const saved: Song[] = JSON.parse(localStorage.getItem("flowsound_blacklist_songs") || "[]");
@@ -342,12 +316,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
       icon: ListEnd, label: "下一首播放",
       onClick: () => { if (menuSong) { playNext(menuSong); showToast("已加入下一首播放"); } setMenuSong(null); },
     },
-    { icon: ListPlus, label: "添加到歌单", onClick: () => {
-      try {
-        setPlaylists(loadPlaylists());
-        setShowAddToPlaylist(true);
-      } catch { showToast("无法读取歌单", "error"); }
-    } },
+    { icon: ListPlus, label: "添加到歌单", onClick: () => { setAdding(menuSong); setMenuSong(null); } },
     ...(playlistId && onRemoveFromPlaylist
       ? [{
           icon: ListMinus as typeof ListPlus,
@@ -400,10 +369,12 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
 
   const renderRow = (song: Song, index: number) => (
     <SongRow
-      key={song.id}
+      key={songKey(song)}
       song={song}
       index={index}
-      isCurrent={currentSong?.id === song.id}
+      selection={selection}
+      count={counts ? counts[song.id] || 0 : undefined}
+      isCurrent={!!currentSong && songKey(currentSong) === songKey(song)}
       isPlaying={isPlaying}
       isLoading={isLoading}
       isPaid={song.fee === 1}
@@ -475,7 +446,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
                   const drag = dragHandlers(vItem.index);
                   return (
                     <div
-                      key={song.id}
+                      key={songKey(song)}
                       style={{
                         position: "absolute",
                         top: 0,
@@ -504,7 +475,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
       </div>
 
       {/* 操作菜单 */}
-      <Dialog open={!!menuSong && !showAddToPlaylist} onOpenChange={() => setMenuSong(null)}>
+      <Dialog open={!!menuSong} onOpenChange={() => setMenuSong(null)}>
         <DialogContent className="glass">
           <DialogHeader>
             <DialogTitle className="pr-8 break-words">{menuSong?.name}</DialogTitle>
@@ -535,42 +506,7 @@ export function SongList({ songs, showIndex = true, showAlbum = true, showPlatfo
         </DialogContent>
       </Dialog>
 
-      {/* 添加到歌单 */}
-      <Dialog open={showAddToPlaylist} onOpenChange={() => { setShowAddToPlaylist(false); setMenuSong(null); }}>
-        <DialogContent className="glass">
-          <DialogHeader>
-            <DialogTitle>添加到歌单</DialogTitle>
-          </DialogHeader>
-          {playlists.length > 0 ? (
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {playlists.map((p) => {
-                const alreadyIn = p.songs.some((s) => s.id === menuSong?.id);
-                return (
-                  <div
-                    key={p.id}
-                    className={cn("flex items-center justify-between p-3 rounded-lg cursor-pointer transition-colors", alreadyIn ? "bg-muted/50 opacity-50" : "hover:bg-muted/50")}
-                    onClick={() => !alreadyIn && addToPlaylist(p.id)}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded bg-primary/10 flex items-center justify-center">
-                        <ListPlus className="h-4 w-4 text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium">{p.name}</p>
-                        <p className="text-xs text-muted-foreground">{p.songs.length} 首</p>
-                      </div>
-                    </div>
-                    {alreadyIn ? <span className="text-xs text-muted-foreground">已添加</span> : <Plus className="h-4 w-4 text-muted-foreground" />}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground text-center py-4">还没有歌单，请先创建歌单</p>
-          )}
-        </DialogContent>
-      </Dialog>
-
+      {adding && <AddToPlaylist songs={[adding]} onClose={() => setAdding(null)} />}
       <SongInfoDialog song={infoSong} open={!!infoSong} onOpenChange={() => setInfoSong(null)} />
       <ShareDialog song={shareSong} open={!!shareSong} onOpenChange={() => setShareSong(null)} />
       <CommentsDialog song={commentsSong} open={!!commentsSong} onOpenChange={() => setCommentsSong(null)} />

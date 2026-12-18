@@ -326,3 +326,14 @@ test("清空队列后结束播放不会继续原歌单", async () => {
   assert.equal(state().isPlaying, false);
   assert.deepEqual(state().sourceList, []);
 });
+
+test("批量追加不打断当前播放，跳过重复、屏蔽和付费曲目", () => {
+  usePlayerStore.setState({ blacklist: [4], currentTime: 52, isPlaying: true });
+  assert.equal(state().appendQueue([song(1), song(3), song(3), song(4), { ...song(5), fee: 1 }]), 1);
+  assert.deepEqual(state().queue.map((s) => s.id), [2, 1, 3]);
+  assert.equal(state().queueIndex, 1);
+  assert.equal(state().currentSong.id, 1);
+  assert.equal(state().currentTime, 52);
+  assert.equal(state().isPlaying, true);
+  assert.equal(state().appendQueue([song(3)]), 0);
+});

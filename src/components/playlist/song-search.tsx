@@ -3,8 +3,6 @@
 import { Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
-/** 歌曲列表搜索框：受控组件，带清空按钮。
- * 建议列表 ≥10 首时才显示，避免小列表界面杂乱。 */
 export function SongSearchInput({
   value,
   onChange,
@@ -18,6 +16,7 @@ export function SongSearchInput({
     <div className="relative">
       <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
       <Input
+        aria-label="搜索音乐库"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -27,26 +26,11 @@ export function SongSearchInput({
         <button
           onClick={() => onChange("")}
           className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-          title="清空"
+          aria-label="清除搜索"
         >
           <X className="h-4 w-4" />
         </button>
       )}
     </div>
-  );
-}
-
-/** 歌曲列表搜索过滤：歌名/歌手/专辑任一命中即保留（不区分大小写） */
-export function filterSongs<T extends { name: string; artists?: { name: string }[]; album?: { name?: string } }>(
-  songs: T[],
-  query: string
-): T[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return songs;
-  return songs.filter(
-    (s) =>
-      s.name.toLowerCase().includes(q) ||
-      (s.artists ?? []).some((a) => a.name.toLowerCase().includes(q)) ||
-      (s.album?.name ?? "").toLowerCase().includes(q)
   );
 }

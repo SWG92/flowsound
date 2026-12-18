@@ -82,6 +82,8 @@ export function useAudioPlayer() {
       if (document.visibilityState === "hidden") flush();
     };
     window.addEventListener("storage", syncLibrary);
+    // 播放栏异步加载期间，其他窗口可能已经修改过音乐库。
+    syncLibrary();
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {

@@ -1,9 +1,10 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { _electron as electron, expect } from "@playwright/test";
 
 // 单独运行，避免普通单元测试启动桌面窗口或注册全局媒体键。
-test("桌面端内嵌服务启动、窗口控制桥与设置页", { timeout: 45000 }, async () => {
+test("桌面版启动、窗口控制、版本号和批量创建歌单", { timeout: 45000 }, async () => {
   const home = resolve("test-results", "desktop-" + Date.now());
   const executablePath = process.env.FLOWSOUND_TEST_EXE;
   const app = await electron.launch({
@@ -20,9 +21,23 @@ test("桌面端内嵌服务启动、窗口控制桥与设置页", { timeout: 450
     await expect(page.getByTitle("最小化", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "设置" }).click();
     await expect(page.getByText("桌面版", { exact: true })).toBeVisible();
-    await expect(page.getByText(/当前版本 v\d+\.\d+\.\d+/)).toBeVisible();
+    const { version } = JSON.parse(readFileSync(resolve("desktop/package.json"), "utf8"));
+    await expect(page.getByText("当前版本 v" + version)).toBeVisible();
     await expect(page.getByRole("button", { name: "检查更新" })).toBeVisible();
     await page.screenshot({ path: resolve(home, "settings.png") });
+    const song = { id: 73, name: "桌面测试曲", artists: [{ id: 1, name: "歌手" }],
+      album: { id: 1, name: "专辑", picUrl: "" }, duration: 180000 };
+    await page.evaluate((track) => localStorage.setItem("flowsound_favorite_songs", JSON.stringify([track])), song);
+    await page.goto(new URL("/favorites", page.url()).href);
+    await page.getByRole("button", { name: "批量选择" }).click();
+    await page.getByRole("checkbox", { name: "选择 桌面测试曲" }).check();
+    await page.getByRole("button", { name: "添加到歌单" }).click();
+    await page.getByLabel("新歌单名称").fill("桌面测试歌单");
+    await page.getByRole("button", { name: "创建并添加" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.goto(new URL("/playlist", page.url()).href);
+    await page.getByRole("button", { name: "桌面测试歌单", exact: true }).click();
+    await expect(page.getByRole("button", { name: "播放 桌面测试曲" })).toBeVisible();
   } finally {
     await app.close();
   }

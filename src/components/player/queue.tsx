@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { usePlayerStore } from "@/lib/store";
 import { useToast } from "@/components/ui/toast";
 import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
-import { STORAGE_KEYS } from "@/lib/constants";
+import { loadPlaylists, writePlaylists } from "@/lib/playlists";
 import { useDominantColor } from "@/hooks/use-dominant-color";
 
 /** hex → rgba（带透明度） */
@@ -114,11 +114,11 @@ function QueuePanel() {
     setDropIdx(null);
   }, []);
 
-  // 队列一键保存为歌单：写入 localStorage，歌单页下次打开即可看到
+  // 队列一键保存为歌单：通知当前页和其他窗口立即刷新
   const handleSaveAsPlaylist = useCallback(() => {
     if (queue.length === 0) return;
     try {
-      const stored = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]");
+      const stored = loadPlaylists();
       const baseName = `播放队列 ${new Date().toLocaleDateString("zh-CN")}`;
       let name = baseName;
       let n = 2;
@@ -131,7 +131,7 @@ function QueuePanel() {
         songs: queue.map((s) => ({ ...s, url: undefined })),
         createdAt: Date.now(),
       });
-      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(stored));
+      writePlaylists(stored);
       showToast(`已保存为歌单「${name}」（${queue.length} 首）`, "success");
     } catch {
       showToast("保存失败，请重试", "error");

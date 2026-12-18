@@ -1,9 +1,8 @@
+import type { Playlist } from "./playlists";
 import type { Song } from "./types";
 
 const MAGIC = "flowsound-backup";
 const VERSION = 2;
-
-type Playlist = { id: string; name: string; createdAt: number; songs: Song[] };
 
 // 保留旧文件的字段名。只允许这六个字段写入存储，不接受文件指定的其他键。
 type Library = {

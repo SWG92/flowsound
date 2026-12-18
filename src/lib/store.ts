@@ -8,7 +8,7 @@ import { useToastStore } from "./toast-store";
 import type { AudioQuality } from "./constants";
 import { logError } from "./logger";
 import { PLATFORMS } from "./platforms/types";
-import { readBlacklist } from "./song-list";
+import { readBlacklist, songKey, playableSongs } from "./song-list";
 
 interface PlayerState {
   // 当前播放
@@ -71,6 +71,7 @@ interface PlayerState {
   reorderQueue: (from: number, to: number) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
+  appendQueue: (songs: Song[]) => number;
   playNext: (song: Song) => void;
   setCurrentLyricIndex: (index: number) => void;
   toggleFavorite: (song: Song) => void;
@@ -187,10 +188,6 @@ function checkSource(url: string, signal: AbortSignal): Promise<boolean> {
     };
     audio.src = url;
   });
-}
-
-function songKey(song: Song) {
-  return `${song.platform || "netease"}:${song.platformId || song.id}`;
 }
 
 function sameSong(a: Song, b: Song) {
@@ -576,7 +573,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     get().addToHistory(song);
 
     // 累计播放次数（听歌排行），只保留次数最高的 300 首控制存储体积
-    const counts = { ...get().playCounts };
+    const counts = { ...loadFromStorage(STORAGE_KEYS.playCounts, get().playCounts) };
     counts[song.id] = (counts[song.id] || 0) + 1;
     const trimmed = Object.fromEntries(
       Object.entries(counts)
@@ -657,6 +654,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       sourceList: [], sourceIndex: -1, isLoading: false });
   },
 
+  // 批量追加不改变当前曲目、进度和暂停状态。
+  appendQueue: (songs) => {
+    const { currentSong, queue, blacklist } = get();
+    if (!currentSong) return 0;
+    const seen = new Set(queue.map(songKey));
+    const added = playableSongs(songs, blacklist).filter((song) => {
+      const key = songKey(song);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (added.length) set({ queue: [...queue, ...added] });
+    return added.length;
+  },
+
   // 下一首播放：把歌曲插到当前播放歌曲之后（若已在队列其他位置则先移除，避免重复）
   playNext: (song) => {
     const { queue, queueIndex, currentSong } = get();
@@ -706,16 +718,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isFavorite: (songId) => get().favorites.includes(songId),
 
   addToHistory: (song) => {
-    const { playHistory } = get();
-    const filtered = playHistory.filter((s) => s.id !== song.id);
+    const history = validSongs(loadFromStorage(STORAGE_KEYS.history, get().playHistory));
+    const filtered = history.filter((s) => !sameSong(s, song));
     const newHistory = [song, ...filtered].slice(0, MAX_HISTORY);
     saveToStorage(STORAGE_KEYS.history, newHistory);
     set({ playHistory: newHistory });
   },
 
   clearHistory: () => {
-    saveToStorage(STORAGE_KEYS.history, []);
-    set({ playHistory: [] });
+    try {
+      localStorage.removeItem(STORAGE_KEYS.history);
+      set({ playHistory: [] });
+    } catch {
+      useToastStore.getState().showToast("未能清空最近播放，请检查存储权限", "error");
+    }
   },
 
   setShowQueue: (show) => set({ showQueue: show }),
@@ -815,13 +831,20 @@ usePlayerStore.subscribe((state, prev) => {
 });
 
 /** 其他标签页和窗口对音乐库的变更，不必监听每秒写入的播放进度。 */
-export function syncLibrary(event: StorageEvent) {
-  if (event.storageArea !== localStorage) return;
-  if (event.key === STORAGE_KEYS.favorites || event.key === null) {
+export function syncLibrary(event?: StorageEvent) {
+  if (event && event.storageArea !== localStorage) return;
+  const key = event?.key ?? null;
+  if (key === STORAGE_KEYS.history || key === null) {
+    usePlayerStore.setState({ playHistory: validSongs(loadFromStorage(STORAGE_KEYS.history, [])) });
+  }
+  if (key === STORAGE_KEYS.playCounts || key === null) {
+    usePlayerStore.setState({ playCounts: loadFromStorage(STORAGE_KEYS.playCounts, {}) ?? {} });
+  }
+  if (key === STORAGE_KEYS.favorites || key === null) {
     const songs = validSongs(loadFromStorage(STORAGE_KEYS.favorites, []));
     usePlayerStore.setState({ favoriteSongs: songs, favorites: songs.map((s) => s.id) });
   }
-  if (event.key === "flowsound_blacklist" || event.key === null) {
+  if (key === "flowsound_blacklist" || key === null) {
     usePlayerStore.setState({ blacklist: readBlacklist() });
   }
 }

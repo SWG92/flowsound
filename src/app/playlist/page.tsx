@@ -1,37 +1,19 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { ListMusic, Plus, Music2, X, Pencil, Play, Search } from "lucide-react";
+import { useState, useEffect } from "react";
+import { ListMusic, Plus, Music2, X, Pencil, Play } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { SongList } from "@/components/playlist/song-list";
+import { LibraryTracks } from "@/components/playlist/library-tracks";
 import { playAll } from "@/lib/play-all";
 import { useToast } from "@/components/ui/toast";
-import { STORAGE_KEYS } from "@/lib/constants";
-import { logWarn } from "@/lib/logger";
-import { getCoverUrl } from "@/lib/utils";
+import { loadPlaylists, subscribePlaylists, writePlaylists, type Playlist } from "@/lib/playlists";
+import { songKey, playableSongs } from "@/lib/song-list";
+import { usePlayerStore } from "@/lib/store";
+import { coverImage, fallbackCover, getCoverUrl } from "@/lib/utils";
 import type { Song } from "@/lib/types";
-
-interface Playlist {
-  id: string;
-  name: string;
-  songs: Song[];
-  createdAt: number;
-}
-
-// 从 localStorage 加载歌单
-function loadPlaylists(): Playlist[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const items = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]");
-    return Array.isArray(items) ? items.filter((p) => typeof p?.name === "string" && Array.isArray(p.songs)) : [];
-  } catch (error) {
-    logWarn("Failed to load playlists:", error);
-    return [];
-  }
-}
 
 export default function PlaylistPage() {
   // 挂载后再读取 localStorage，避免 SSR/CSR 首帧不一致导致 hydration 报错
@@ -40,27 +22,29 @@ export default function PlaylistPage() {
   const [newName, setNewName] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  // 歌单内搜索：歌单歌曲多时快速定位（按歌名/歌手/专辑匹配）
-  const [search, setSearch] = useState("");
+  const blacklist = usePlayerStore((s) => s.blacklist);
   const { showToast } = useToast();
 
   useEffect(() => {
-    // 异步读取，避免同步 setState 触发级联渲染（react-hooks/set-state-in-effect）
-    const t = setTimeout(() => setPlaylists(loadPlaylists()), 0);
-    return () => clearTimeout(t);
-  }, []);
+    const refresh = () => {
+      try { setPlaylists(loadPlaylists()); }
+      catch { showToast("无法读取歌单，已保留原数据", "error"); }
+    };
+    const unsubscribe = subscribePlaylists(refresh);
+    const t = setTimeout(refresh, 0);
+    return () => { clearTimeout(t); unsubscribe(); };
+  }, [showToast]);
 
   const savePlaylists = (updated: Playlist[]) => {
     try {
       // 同一页也可能通过队列面板新建歌单，避免用旧快照覆盖更新。
-      const latest = JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) ?? "[]");
+      const latest = loadPlaylists();
       if (JSON.stringify(latest) !== JSON.stringify(playlists)) {
-        setPlaylists(loadPlaylists());
+        setPlaylists(latest);
         showToast("歌单已变化，请核对后重试", "warning");
         return false;
       }
-      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(updated));
-      setPlaylists(updated);
+      writePlaylists(updated);
       return true;
     } catch {
       showToast("无法保存歌单，请检查浏览器存储权限和空间", "error");
@@ -69,20 +53,6 @@ export default function PlaylistPage() {
   };
 
   const activePlaylist = playlists.find((p) => p.id === activeId);
-
-  // 搜索过滤：歌名/歌手/专辑任一命中即显示。
-  // 搜索词在打开歌单卡片与返回列表时清空（不用 effect，规避级联渲染规则）
-  const displaySongs = useMemo(() => {
-    const base = activePlaylist?.songs ?? [];
-    const q = search.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        (s.artists ?? []).some((a) => a.name.toLowerCase().includes(q)) ||
-        (s.album?.name ?? "").toLowerCase().includes(q)
-    );
-  }, [activePlaylist, search]);
 
   const handleCreate = () => {
     const name = newName.trim();
@@ -128,7 +98,7 @@ export default function PlaylistPage() {
     if (!activePlaylist) return;
     const updated = playlists.map((p) =>
       p.id === activePlaylist.id
-        ? { ...p, songs: p.songs.filter((s) => s.id !== song.id) }
+        ? { ...p, songs: p.songs.filter((s) => songKey(s) !== songKey(song)) }
         : p
     );
     if (!savePlaylists(updated)) return;
@@ -199,27 +169,8 @@ export default function PlaylistPage() {
           <div className="flex flex-wrap gap-2 items-center justify-between">
             <div>
               <h2 className="text-lg break-all font-semibold">{activePlaylist.name}</h2>
-              <p className="text-sm text-muted-foreground">
-                {search.trim()
-                  ? `${displaySongs.length} / ${activePlaylist.songs.length} 首歌曲`
-                  : `${activePlaylist.songs.length} 首歌曲`}
-              </p>
             </div>
             <div className="flex gap-2">
-              {activePlaylist.songs.length > 0 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    playAll(search.trim() ? displaySongs : activePlaylist.songs)
-                  }
-                  disabled={displaySongs.length === 0}
-                  className="cursor-pointer"
-                >
-                  <Play className="h-4 w-4 mr-1.5" />
-                  播放全部
-                </Button>
-              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -237,7 +188,6 @@ export default function PlaylistPage() {
                 size="sm"
                 onClick={() => {
                   setActiveId(null);
-                  setSearch("");
                 }}
                 className="cursor-pointer"
               >
@@ -245,54 +195,20 @@ export default function PlaylistPage() {
               </Button>
             </div>
           </div>
-          {/* 歌单内搜索：歌曲较多时快速定位 */}
-          {activePlaylist.songs.length >= 10 && (
-            <div className="relative">
-              <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="在歌单中搜索歌名、歌手、专辑..."
-                className="pl-9 pr-9"
-              />
-              {search && (
-                <button
-                  onClick={() => setSearch("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="清空"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          )}
-          {displaySongs.length > 0 ? (
-            <SongList
-              songs={displaySongs}
-              virtual
+          {activePlaylist.songs.length ? (
+            <LibraryTracks
+              key={activePlaylist.id}
+              songs={activePlaylist.songs}
               playlistId={activePlaylist.id}
               onRemoveFromPlaylist={handleRemoveFromPlaylist}
-              // 搜索过滤视图下禁用拖拽排序：过滤后的索引与原数组错位
-              onReorder={
-                search.trim()
-                  ? undefined
-                  : (from, to) => {
-                      const updated = playlists.map((p) => {
-                        if (p.id !== activePlaylist.id) return p;
-                        const reordered = [...p.songs];
-                        const [moved] = reordered.splice(from, 1);
-                        if (!moved) return p;
-                        reordered.splice(to, 0, moved);
-                        return { ...p, songs: reordered };
-                      });
-                      savePlaylists(updated);
-                    }
-              }
+              onReorder={(from, to) => {
+                if (from < 0 || to < 0 || from === to) return;
+                const songs = [...activePlaylist.songs];
+                const [moved] = songs.splice(from, 1);
+                songs.splice(to, 0, moved);
+                savePlaylists(playlists.map((p) => p.id === activePlaylist.id ? { ...p, songs } : p));
+              }}
             />
-          ) : activePlaylist.songs.length > 0 ? (
-            <div className="text-center py-16 text-muted-foreground">
-              <p className="text-sm">没有匹配「{search.trim()}」的歌曲</p>
-            </div>
           ) : (
             <div className="text-center py-20 text-muted-foreground">
               <Music2 className="h-12 w-12 mx-auto mb-4 opacity-30" />
@@ -307,7 +223,7 @@ export default function PlaylistPage() {
             <Card
               key={playlist.id}
               className="glass cursor-pointer hover:scale-[1.02] transition-transform relative group"
-              onClick={() => { setActiveId(playlist.id); setSearch(""); }}
+              onClick={() => { setActiveId(playlist.id); }}
             >
               <CardContent className="p-5">
                 <Button
@@ -341,7 +257,8 @@ export default function PlaylistPage() {
                   {/* 歌单封面：用第一首歌的专辑封面，没有则回退图标 */}
                   {getCoverUrl(playlist.songs[0]) ? (
                     <img
-                      src={getCoverUrl(playlist.songs[0]) + "?param=120y120"}
+                      src={coverImage(playlist.songs[0], 120)}
+                      onError={fallbackCover}
                       alt={playlist.name}
                       loading="lazy"
                       decoding="async"
@@ -352,10 +269,12 @@ export default function PlaylistPage() {
                       <Music2 className="h-6 w-6 text-primary" />
                     </div>
                   )}
-                  <div>
-                    <h3 className="font-semibold">{playlist.name}</h3>
+                  <div className="min-w-0 pr-6">
+                    <h3 className="font-semibold">
+                      <button className="max-w-full truncate cursor-pointer" onClick={() => setActiveId(playlist.id)}>{playlist.name}</button>
+                    </h3>
                     <p className="text-xs text-muted-foreground">
-                      {playlist.songs.length} 首歌曲
+                      {playableSongs(playlist.songs, blacklist).length} 首可播放
                     </p>
                   </div>
                 </div>
