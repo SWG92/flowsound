@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { GripHorizontal, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { GripHorizontal, Minus, Pause, Play, Plus, SkipBack, SkipForward, X } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 
 /**
@@ -16,6 +16,7 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
   const nextSong = usePlayerStore((s) => s.nextSong);
 
   const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [fontSize, setFontSize] = useState(18);
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
 
   if (!open) return null;
@@ -42,13 +43,32 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
       onPointerUp={() => { dragRef.current = null; }}
       onPointerCancel={() => { dragRef.current = null; }}
       style={{ transform: `translate(calc(-50% + ${pos.x}px), ${pos.y}px)` }}
-      className="group fixed left-1/2 bottom-[92px] z-[85] w-[min(620px,calc(100vw-32px))] rounded-2xl border border-white/15 bg-[#10121b]/82 text-white backdrop-blur-2xl shadow-[0_16px_48px_rgba(0,0,0,0.45)] px-5 py-2.5 select-none cursor-grab active:cursor-grabbing"
+      className="group fixed left-1/2 bottom-[92px] z-[95] w-[min(640px,calc(100vw-32px))] rounded-2xl border border-white/15 bg-[#10121b]/84 text-white backdrop-blur-2xl shadow-[0_16px_48px_rgba(0,0,0,0.48)] px-5 py-2.5 select-none cursor-grab active:cursor-grabbing"
     >
       <div className="flex items-center justify-between gap-2 mb-1 text-white/60">
         <span className="inline-flex items-center gap-1 text-[10px]">
           <GripHorizontal className="size-3" />悬浮歌词（可拖动）
         </span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="缩小字号"
+            title="缩小字号"
+            onClick={() => setFontSize((s) => Math.max(14, s - 2))}
+            className="size-5 rounded-full grid place-items-center hover:bg-white/15 hover:text-white cursor-pointer"
+          >
+            <Minus className="size-3" />
+          </button>
+          <button
+            type="button"
+            aria-label="放大字号"
+            title="放大字号"
+            onClick={() => setFontSize((s) => Math.min(26, s + 2))}
+            className="size-5 rounded-full grid place-items-center hover:bg-white/15 hover:text-white cursor-pointer"
+          >
+            <Plus className="size-3" />
+          </button>
+          <span className="w-px h-3 bg-white/15 mx-0.5" />
           <button
             type="button"
             aria-label="上一首"
@@ -84,7 +104,9 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
         </div>
       </div>
 
-      <p className="text-center text-[17px] font-bold tracking-wide truncate">{primary}</p>
+      <p className="text-center font-bold tracking-wide truncate leading-snug" style={{ fontSize }}>
+        {primary}
+      </p>
       {secondary && (
         <p className="text-center text-xs text-white/65 truncate mt-0.5">{secondary}</p>
       )}

@@ -422,7 +422,7 @@ export function PlayerBar({
           onClick={onToggleFloatingLyrics}
           className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-all ${
             floatingLyricsOn
-              ? "border-[var(--accent)]/40 text-[var(--accent)] bg-[var(--accent-soft)] shadow-sm"
+              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
               : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
           }`}
         >

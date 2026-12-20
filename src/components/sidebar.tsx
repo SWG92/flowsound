@@ -71,7 +71,7 @@ export function Sidebar() {
       compact ? "justify-center px-0" : ""
     } ${
       active
-        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold shadow-[inset_0_0_0_1px_rgba(255,255,255,0.04)]"
+        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold ring-1 ring-[var(--accent)]/25"
         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium"
     }`;
 

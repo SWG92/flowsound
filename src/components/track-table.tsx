@@ -48,6 +48,7 @@ export function TrackTable({
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoading = usePlayerStore((s) => s.isLoading);
   const playSong = usePlayerStore((s) => s.playSong);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
   const playNext = usePlayerStore((s) => s.playNext);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
   const addToBlacklist = usePlayerStore((s) => s.addToBlacklist);
@@ -136,7 +137,10 @@ export function TrackTable({
                   height: ROW_H,
                   transform: `translateY(${vRow.start}px)`,
                 }}
-                onDoubleClick={() => void playSong(song, [song], visible)}
+                onDoubleClick={() => {
+                  if (active) togglePlay();
+                  else void playSong(song, visible, visible);
+                }}
                 onContextMenu={(e) => openMenu(song, e)}
                 className={`group grid grid-cols-[2.5rem_minmax(0,1.6fr)_minmax(0,1fr)_4.5rem_5.5rem] gap-3 px-2 items-center rounded-lg transition-colors cursor-pointer ${
                   active ? "bg-[var(--bg-active)]" : "hover:bg-[var(--bg-hover)]"
@@ -145,8 +149,11 @@ export function TrackTable({
                 {/* 序号 / 播放态 */}
                 <button
                   type="button"
-                  aria-label={`播放 ${song.name}`}
-                  onClick={() => void playSong(song, [song], visible)}
+                  aria-label={active && isPlaying ? `暂停 ${song.name}` : `播放 ${song.name}`}
+                  onClick={() => {
+                    if (active) togglePlay();
+                    else void playSong(song, visible, visible);
+                  }}
                   className="h-9 grid place-items-center cursor-pointer"
                 >
                   {active && isLoading ? (

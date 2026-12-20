@@ -502,6 +502,7 @@ async fn filter_and_warm_netease(
     let has_cookie = !cfg.netease_cookie.trim().is_empty();
     let br = if has_cookie { "320000" } else { "128000" };
     let mut verified_map: HashMap<i64, String> = HashMap::new();
+    let mut kept: Vec<Song> = Vec::with_capacity(tracks.len());
 
     for chunk in tracks.chunks(200) {
         let ids: Vec<String> = chunk.iter().map(|s| s.id.to_string()).collect();
@@ -515,26 +516,50 @@ async fn filter_and_warm_netease(
         )
         .await;
         let Ok(Ok(data)) = resp else {
-            // 批量验活接口若偶发超时，降级保留非 VIP 曲目，避免整页空白
-            return tracks
-                .into_iter()
-                .filter(|s| has_cookie || s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4)
-                .collect();
+            // 当前分块批量验活若偶发超时，仅降级保留本分块非 VIP 曲目，不影响其他分块
+            for s in chunk {
+                if has_cookie || (s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4) {
+                    kept.push(s.clone());
+                }
+            }
+            continue;
         };
-        if let Some(arr) = data.get("data").and_then(|d| d.as_array()) {
-            for item in arr {
-                let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
-                    continue;
-                };
-                let is_trial = item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false);
-                if is_trial {
-                    continue;
+        let Some(arr) = data.get("data").and_then(|d| d.as_array()) else {
+            for s in chunk {
+                if has_cookie || (s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4) {
+                    kept.push(s.clone());
                 }
-                if let Some(u) = item.get("url").and_then(|u| u.as_str()) {
-                    if !u.is_empty() {
-                        verified_map.insert(id, clean_https(u));
-                    }
+            }
+            continue;
+        };
+        if arr.is_empty() {
+            // 极端风控空返回：保留非 VIP 曲目避免整页空白
+            for s in chunk {
+                if has_cookie || (s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4) {
+                    kept.push(s.clone());
                 }
+            }
+            continue;
+        }
+        let mut chunk_ok: HashMap<i64, String> = HashMap::new();
+        for item in arr {
+            let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+                continue;
+            };
+            let is_trial = item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false);
+            if is_trial {
+                continue;
+            }
+            if let Some(u) = item.get("url").and_then(|u| u.as_str()) {
+                if !u.is_empty() {
+                    chunk_ok.insert(id, clean_https(u));
+                }
+            }
+        }
+        for s in chunk {
+            if let Some(u) = chunk_ok.get(&s.id) {
+                verified_map.insert(s.id, u.clone());
+                kept.push(s.clone());
             }
         }
     }
@@ -550,10 +575,7 @@ async fn filter_and_warm_netease(
         }
     }
 
-    tracks
-        .into_iter()
-        .filter(|s| verified_map.contains_key(&s.id))
-        .collect()
+    kept
 }
 
 pub async fn netease_search(
@@ -1708,7 +1730,20 @@ pub async fn resolve_audio_fast(
         return Some(cache_and_wrap(raw_url, matched, source).await);
     }
 
-    // 3. 自动模式：原平台先跑 550ms，命中即瞬出；否则全平台 + B站 0ms 零延迟同步竞速
+    // 3. B站原生曲目直连（pagelist + playurl 需 2 次往返，直接给足 2400ms，避免 550ms 误超时重复请求）
+    if origin_platform == "bilibili" {
+        let hit = tokio::time::timeout(
+            Duration::from_millis(2400),
+            try_platform_direct(client, song, "bilibili", quality, cfg),
+        )
+        .await
+        .ok()
+        .flatten()?;
+        let (raw_url, matched, source) = hit;
+        return Some(cache_and_wrap(raw_url, matched, source).await);
+    }
+
+    // 4. 自动模式：原平台先跑 550ms，命中即瞬出；否则全平台 + B站 0ms 零延迟同步竞速
     let primary_hit = tokio::time::timeout(
         Duration::from_millis(550),
         try_platform_direct(client, song, origin_platform, quality, cfg),

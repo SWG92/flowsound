@@ -115,6 +115,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
     if (!q) return;
     setInput(q);
     setFocused(false);
+    searchInputRef.current?.blur();
     const nextHist = [q, ...history.filter((h) => h !== q)].slice(0, 10);
     setHistory(nextHist);
     saveSearchHistory(nextHist);
@@ -193,7 +194,10 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
-              if (e.key === "Escape") setFocused(false);
+              if (e.key === "Escape") {
+                setFocused(false);
+                searchInputRef.current?.blur();
+              }
             }}
             className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />

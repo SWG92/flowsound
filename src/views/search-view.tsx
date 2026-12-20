@@ -60,32 +60,30 @@ export function SearchView() {
     );
   }, [localSongs, query]);
 
+  const allMerged = useMemo(
+    () =>
+      mergeSongs(
+        localHits,
+        byPlatform.netease ?? [],
+        byPlatform.qq ?? [],
+        byPlatform.kugou ?? [],
+        byPlatform.bilibili ?? []
+      ),
+    [localHits, byPlatform]
+  );
+
+  useEffect(() => {
+    if (tab === "local" && localHits.length === 0) setTab("all");
+  }, [tab, localHits.length]);
+
   const displayed = useMemo(() => {
     if (tab === "local") return localHits;
-    if (tab === "all") {
-      return mergeSongs(
-        localHits,
-        byPlatform.netease ?? [],
-        byPlatform.qq ?? [],
-        byPlatform.kugou ?? [],
-        byPlatform.bilibili ?? []
-      );
-    }
+    if (tab === "all") return allMerged;
     return byPlatform[tab] ?? [];
-  }, [tab, byPlatform, localHits]);
+  }, [tab, byPlatform, localHits, allMerged]);
 
   const tabs: { id: Tab; label: string; count: number }[] = [
-    {
-      id: "all",
-      label: "全部",
-      count: mergeSongs(
-        localHits,
-        byPlatform.netease ?? [],
-        byPlatform.qq ?? [],
-        byPlatform.kugou ?? [],
-        byPlatform.bilibili ?? []
-      ).length,
-    },
+    { id: "all", label: "全部", count: allMerged.length },
     { id: "netease", label: "网易云", count: (byPlatform.netease ?? []).length },
     { id: "qq", label: "QQ音乐", count: (byPlatform.qq ?? []).length },
     { id: "kugou", label: "酷狗", count: (byPlatform.kugou ?? []).length },
@@ -119,15 +117,16 @@ export function SearchView() {
             <button
               key={t.id}
               type="button"
+              aria-pressed={tab === t.id}
               onClick={() => setTab(t.id)}
-              className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
                 tab === t.id
-                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               {t.label}
-              {t.count > 0 && <span className="ml-1 opacity-55 tabular-nums">{t.count}</span>}
+              {t.count > 0 && <span className={`ml-1 tabular-nums ${tab === t.id ? "opacity-85" : "opacity-55"}`}>{t.count}</span>}
             </button>
           ))}
         </div>

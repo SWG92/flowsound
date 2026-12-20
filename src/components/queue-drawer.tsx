@@ -11,6 +11,7 @@ export function QueueDrawer() {
   const currentSong = usePlayerStore((s) => s.currentSong);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playSong = usePlayerStore((s) => s.playSong);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const reorderQueue = usePlayerStore((s) => s.reorderQueue);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
@@ -106,7 +107,10 @@ export function QueueDrawer() {
               <div
                 key={`${songKey(song)}-${idx}`}
                 aria-current={active ? "true" : undefined}
-                onClick={() => void playSong(song, queue)}
+                onClick={() => {
+                  if (active) togglePlay();
+                  else void playSong(song, queue);
+                }}
                 className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
                   active ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
                 }`}

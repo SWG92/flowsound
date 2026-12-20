@@ -38,6 +38,8 @@ struct AppState {
     local_songs: RwLock<Vec<Song>>,
     mini_restore: Mutex<Option<SavedBounds>>,
     quitting: Mutex<bool>,
+    last_lyrics: Mutex<Option<DesktopLyricsPayload>>,
+    lyrics_locked: Mutex<bool>,
 }
 
 // ==================== Tauri Commands ====================
@@ -375,16 +377,38 @@ struct DesktopLyricsPayload {
     next_line: String,
 }
 
-#[tauri::command]
-fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopLyricsStateResp {
+    visible: bool,
+    locked: bool,
+    payload: Option<DesktopLyricsPayload>,
+}
+
+/// 必须在 async 上下文中创建/切换 WebView2 二级窗口，防止 Windows 主线程同步死锁。
+async fn open_or_toggle_desktop_lyrics(app: AppHandle, force_open: bool) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("desktop-lyrics") {
         let visible = win.is_visible().unwrap_or(false);
-        if visible {
+        if visible && !force_open {
             let _ = win.hide();
+            let _ = app.emit("desktop-lyrics-visible", false);
             return Ok(false);
         }
         let _ = win.set_ignore_cursor_events(false);
+        if let Some(st) = app.try_state::<AppState>() {
+            if let Ok(mut lk) = st.lyrics_locked.lock() {
+                *lk = false;
+            }
+            if let Ok(guard) = st.last_lyrics.lock() {
+                if let Some(payload) = guard.clone() {
+                    let _ = win.emit("desktop-lyrics-update", payload);
+                }
+            }
+        }
+        let _ = app.emit("desktop-lyrics-lock", false);
+        let _ = win.set_always_on_top(true);
         let _ = win.show();
+        let _ = app.emit("desktop-lyrics-visible", true);
         return Ok(true);
     }
 
@@ -394,31 +418,89 @@ fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
         WebviewUrl::App("index.html?window=lyrics".into()),
     )
     .title("FlowSound 桌面歌词")
-    .inner_size(760.0, 124.0)
+    .inner_size(780.0, 128.0)
     .resizable(false)
     .decorations(false)
     .transparent(true)
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
+    .focused(false)
+    .visible(true)
     .build()
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| format!("创建桌面歌词窗口失败: {e}"))?;
 
-    if let Ok(Some(monitor)) = win.current_monitor() {
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|m| m.current_monitor().ok().flatten())
+        .or_else(|| win.current_monitor().ok().flatten())
+        .or_else(|| win.primary_monitor().ok().flatten());
+
+    if let Some(monitor) = monitor {
         let work = monitor.work_area();
-        let scale = win.scale_factor().unwrap_or(1.0);
-        let w = (760.0 * scale).round() as i32;
-        let h = (124.0 * scale).round() as i32;
+        let scale = monitor.scale_factor();
+        let w = (780.0 * scale).round() as i32;
+        let h = (128.0 * scale).round() as i32;
         let x = work.position.x + (work.size.width as i32 - w) / 2;
-        let y = work.position.y + work.size.height as i32 - h - (36.0 * scale).round() as i32;
+        let y = work.position.y + work.size.height as i32 - h - (42.0 * scale).round() as i32;
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
+
+    let h_ev = app.clone();
+    let w_ev = win.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            let quitting = h_ev
+                .try_state::<AppState>()
+                .and_then(|st| st.quitting.lock().ok().map(|q| *q))
+                .unwrap_or(false);
+            if !quitting {
+                api.prevent_close();
+                let _ = w_ev.hide();
+                let _ = h_ev.emit("desktop-lyrics-visible", false);
+            }
+        }
+    });
+
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
+    let _ = app.emit("desktop-lyrics-visible", true);
 
     Ok(true)
 }
 
 #[tauri::command]
-fn set_desktop_lyrics_lock(app: AppHandle, locked: bool) -> Result<bool, String> {
+async fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
+    open_or_toggle_desktop_lyrics(app, false).await
+}
+
+#[tauri::command]
+fn get_desktop_lyrics_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> DesktopLyricsStateResp {
+    let visible = app
+        .get_webview_window("desktop-lyrics")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let locked = state.lyrics_locked.lock().map(|l| *l).unwrap_or(false);
+    let payload = state.last_lyrics.lock().ok().and_then(|p| p.clone());
+    DesktopLyricsStateResp {
+        visible,
+        locked,
+        payload,
+    }
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_lock(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    locked: bool,
+) -> Result<bool, String> {
+    if let Ok(mut lk) = state.lyrics_locked.lock() {
+        *lk = locked;
+    }
     if let Some(win) = app.get_webview_window("desktop-lyrics") {
         win.set_ignore_cursor_events(locked).map_err(|e| e.to_string())?;
         let _ = app.emit("desktop-lyrics-lock", locked);
@@ -428,7 +510,14 @@ fn set_desktop_lyrics_lock(app: AppHandle, locked: bool) -> Result<bool, String>
 }
 
 #[tauri::command]
-fn emit_desktop_lyrics(app: AppHandle, payload: DesktopLyricsPayload) {
+fn emit_desktop_lyrics(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: DesktopLyricsPayload,
+) {
+    if let Ok(mut last) = state.last_lyrics.lock() {
+        *last = Some(payload.clone());
+    }
     if let Some(win) = app.get_webview_window("desktop-lyrics") {
         if win.is_visible().unwrap_or(false) {
             let _ = win.emit("desktop-lyrics-update", payload);
@@ -437,13 +526,22 @@ fn emit_desktop_lyrics(app: AppHandle, payload: DesktopLyricsPayload) {
 }
 
 #[tauri::command]
-fn desktop_lyrics_command(app: AppHandle, cmd: String) {
+fn desktop_lyrics_command(app: AppHandle, state: State<'_, AppState>, cmd: String) {
     if cmd == "close" {
         if let Some(win) = app.get_webview_window("desktop-lyrics") {
             let _ = win.hide();
         }
         let _ = app.emit("desktop-lyrics-visible", false);
         return;
+    }
+    if cmd == "sync-lyrics" {
+        if let Some(win) = app.get_webview_window("desktop-lyrics") {
+            if let Ok(guard) = state.last_lyrics.lock() {
+                if let Some(payload) = guard.clone() {
+                    let _ = win.emit("desktop-lyrics-update", payload);
+                }
+            }
+        }
     }
     let _ = app.emit("media-command", cmd);
 }
@@ -470,6 +568,9 @@ fn window_close_action(app: AppHandle, state: State<'_, AppState>) {
     if close_action == "exit" {
         if let Ok(mut q) = state.quitting.lock() {
             *q = true;
+        }
+        if let Some(lw) = app.get_webview_window("desktop-lyrics") {
+            let _ = lw.close();
         }
         app.exit(0);
     } else if let Some(win) = app.get_webview_window("main") {
@@ -535,7 +636,17 @@ pub fn run() {
                 local_songs: RwLock::new(vec![]),
                 mini_restore: Mutex::new(None),
                 quitting: Mutex::new(false),
+                last_lyrics: Mutex::new(None),
+                lyrics_locked: Mutex::new(false),
             });
+
+            if std::env::args().any(|a| a == "--lyrics") {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    let _ = open_or_toggle_desktop_lyrics(h, true).await;
+                });
+            }
 
             {
                 let h = handle.clone();
@@ -582,18 +693,30 @@ pub fn run() {
                         let _ = app.emit("media-command", "next");
                     }
                     "lyrics" => {
-                        if let Ok(vis) = toggle_desktop_lyrics(app.clone()) {
-                            let _ = app.emit("desktop-lyrics-visible", vis);
-                        }
+                        let h = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = open_or_toggle_desktop_lyrics(h, false).await;
+                        });
                     }
                     "unlock-lyrics" => {
-                        let _ = set_desktop_lyrics_lock(app.clone(), false);
+                        if let Some(st) = app.try_state::<AppState>() {
+                            if let Ok(mut lk) = st.lyrics_locked.lock() {
+                                *lk = false;
+                            }
+                        }
+                        if let Some(win) = app.get_webview_window("desktop-lyrics") {
+                            let _ = win.set_ignore_cursor_events(false);
+                        }
+                        let _ = app.emit("desktop-lyrics-lock", false);
                     }
                     "quit" => {
                         if let Some(st) = app.try_state::<AppState>() {
                             if let Ok(mut q) = st.quitting.lock() {
                                 *q = true;
                             }
+                        }
+                        if let Some(lw) = app.get_webview_window("desktop-lyrics") {
+                            let _ = lw.close();
                         }
                         app.exit(0);
                     }
@@ -696,6 +819,7 @@ pub fn run() {
             set_tray_state,
             window_close_action,
             toggle_desktop_lyrics,
+            get_desktop_lyrics_state,
             set_desktop_lyrics_lock,
             emit_desktop_lyrics,
             desktop_lyrics_command,

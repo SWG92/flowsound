@@ -190,6 +190,7 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
       const s = usePlayerStore.getState();
       if (e.code === "Space") {
         e.preventDefault();
+        if (el?.tagName === "BUTTON") el.blur();
         s.togglePlay();
       } else if ((e.ctrlKey || e.metaKey) && e.key === "ArrowRight") {
         e.preventDefault();

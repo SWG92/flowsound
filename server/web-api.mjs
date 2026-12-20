@@ -89,8 +89,10 @@ async function filterPlayableNetease(tracks) {
       `https://music.163.com/api/song/enhance/player/url?ids=[${ids}]&br=128000`,
       { Referer: "https://music.163.com/" }
     );
+    const arr = u?.data || [];
+    if (!arr.length) return tracks;
     const okSet = new Set();
-    for (const item of u?.data || []) {
+    for (const item of arr) {
       if (item?.url && !item.freeTrialInfo) okSet.add(item.id);
     }
     return tracks.filter((s) => okSet.has(s.id));
@@ -99,84 +101,81 @@ async function filterPlayableNetease(tracks) {
   }
 }
 
-export function flowsoundWebApiPlugin() {
-  const handler = async (req, res, next) => {
-    const rawUrl = req.url || "";
-    if (!rawUrl.startsWith("/api/music")) return next();
+export async function handleWebApiRequest(req, res) {
+  const rawUrl = req.url || "";
+  const parsed = new URL(rawUrl, "http://127.0.0.1");
+  try {
+    const fn = parsed.searchParams.get("fn") || "";
+    if (parsed.pathname === "/api/music/comments" || fn === "comments") {
+      const id = parsed.searchParams.get("id") || "";
+      if (!/^\d+$/.test(id)) return sendJson(res, 200, { hotComments: [], comments: [] });
+      const data = await fetchJson(
+        `https://music.163.com/api/v1/resource/comments/R_SO_4_${id}?limit=30&offset=0`,
+        { Referer: "https://music.163.com/" }
+      );
+      return sendJson(res, 200, {
+        hotComments: data?.hotComments || [],
+        comments: data?.comments || [],
+      });
+    }
 
-    const parsed = new URL(rawUrl, "http://127.0.0.1");
-    try {
-      if (parsed.pathname === "/api/music/comments") {
-        const id = parsed.searchParams.get("id") || "";
-        if (!/^\d+$/.test(id)) return sendJson(res, 200, { hotComments: [], comments: [] });
+    if (fn === "playlist/detail") {
+      const id = parsed.searchParams.get("id") || "";
+      const data = await fetchJson(
+        `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=200`,
+        { Referer: "https://music.163.com/" }
+      );
+      const raw = (data?.playlist?.tracks || [])
+        .filter((v) => v && v.fee !== 1 && v.fee !== 4)
+        .map(mapNeteaseTrack)
+        .filter(Boolean);
+      const tracks = await filterPlayableNetease(raw);
+      return sendJson(res, 200, { playlist: { name: data?.playlist?.name || "", tracks } });
+    }
+
+    if (fn === "suggest") {
+      const kw = parsed.searchParams.get("keywords") || "";
+      const data = await fetchJson(
+        `https://music.163.com/api/search/suggest/web?s=${encodeURIComponent(kw)}`,
+        { Referer: "https://music.163.com/" }
+      );
+      const r = data?.result || {};
+      return sendJson(res, 200, {
+        artists: (r.artists || []).slice(0, 4).map((a) => ({ id: a.id, name: a.name })),
+        songs: (r.songs || []).slice(0, 6).map((s) => ({
+          name: s.name,
+          artist: (s.artists || []).map((a) => a.name).join(" / "),
+        })),
+      });
+    }
+
+    if (fn === "search") {
+      const platform = parsed.searchParams.get("platform") || "netease";
+      const kw = parsed.searchParams.get("keywords") || "";
+      const limit = Math.min(30, Number(parsed.searchParams.get("limit") || 25));
+      const offset = Math.max(0, Number(parsed.searchParams.get("offset") || 0));
+      if (platform === "netease") {
         const data = await fetchJson(
-          `https://music.163.com/api/v1/resource/comments/R_SO_4_${id}?limit=30&offset=0`,
+          `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(kw)}&type=1&offset=${offset}&limit=${limit}`,
           { Referer: "https://music.163.com/" }
         );
-        return sendJson(res, 200, {
-          hotComments: data?.hotComments || [],
-          comments: data?.comments || [],
-        });
-      }
-
-      const fn = parsed.searchParams.get("fn") || "";
-      if (fn === "playlist/detail") {
-        const id = parsed.searchParams.get("id") || "";
-        const data = await fetchJson(
-          `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=200`,
-          { Referer: "https://music.163.com/" }
-        );
-        const raw = (data?.playlist?.tracks || [])
+        const raw = (data?.result?.songs || [])
           .filter((v) => v && v.fee !== 1 && v.fee !== 4)
           .map(mapNeteaseTrack)
           .filter(Boolean);
-        const tracks = await filterPlayableNetease(raw);
-        return sendJson(res, 200, { playlist: { name: data?.playlist?.name || "", tracks } });
+        const songs = await filterPlayableNetease(raw);
+        const total = data?.result?.songCount || songs.length;
+        return sendJson(res, 200, { songs, total, hasMore: offset + limit < total });
       }
-
-      if (fn === "suggest") {
-        const kw = parsed.searchParams.get("keywords") || "";
+      if (platform === "kugou") {
+        const page = Math.floor(offset / limit) + 1;
         const data = await fetchJson(
-          `https://music.163.com/api/search/suggest/web?s=${encodeURIComponent(kw)}`,
-          { Referer: "https://music.163.com/" }
+          `https://mobiles.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(kw)}&page=${page}&pagesize=${limit}&showtype=1`,
+          { Referer: "https://m.kugou.com/" }
         );
-        const r = data?.result || {};
-        return sendJson(res, 200, {
-          artists: (r.artists || []).slice(0, 4).map((a) => ({ id: a.id, name: a.name })),
-          songs: (r.songs || []).slice(0, 6).map((s) => ({
-            name: s.name,
-            artist: (s.artists || []).map((a) => a.name).join(" / "),
-          })),
-        });
-      }
-
-      if (fn === "search") {
-        const platform = parsed.searchParams.get("platform") || "netease";
-        const kw = parsed.searchParams.get("keywords") || "";
-        const limit = Math.min(30, Number(parsed.searchParams.get("limit") || 25));
-        const offset = Math.max(0, Number(parsed.searchParams.get("offset") || 0));
-        if (platform === "netease") {
-          const data = await fetchJson(
-            `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(kw)}&type=1&offset=${offset}&limit=${limit}`,
-            { Referer: "https://music.163.com/" }
-          );
-          const raw = (data?.result?.songs || [])
-            .filter((v) => v && v.fee !== 1 && v.fee !== 4)
-            .map(mapNeteaseTrack)
-            .filter(Boolean);
-          const songs = await filterPlayableNetease(raw);
-          const total = data?.result?.songCount || songs.length;
-          return sendJson(res, 200, { songs, total, hasMore: offset + limit < total });
-        }
-        if (platform === "kugou") {
-          const page = Math.floor(offset / limit) + 1;
-          const data = await fetchJson(
-            `https://mobiles.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(kw)}&page=${page}&pagesize=${limit}&showtype=1`,
-            { Referer: "https://m.kugou.com/" }
-          );
-          const songs = (data?.data?.info || [])
-            .filter((item) => item && item.pay_type !== 3 && (item.privilege || 0) < 8)
-            .map((item) => ({
+        const songs = (data?.data?.info || [])
+          .filter((item) => item && item.pay_type !== 3 && (item.privilege || 0) < 8)
+          .map((item) => ({
             id: parseInt(String(item.hash || "0").slice(0, 8), 16) || 0,
             name: item.songname || "",
             artists: String(item.singername || "").split(/[、,，/／&]/).map((s) => s.trim()).filter(Boolean).map((name) => ({ id: 0, name })),
@@ -190,55 +189,62 @@ export function flowsoundWebApiPlugin() {
             platform: "kugou",
             platformId: item.hash,
           }));
-          return sendJson(res, 200, { songs, total: data?.data?.total || songs.length, hasMore: false });
-        }
-        return sendJson(res, 200, { songs: [], total: 0, hasMore: false });
+        return sendJson(res, 200, { songs, total: data?.data?.total || songs.length, hasMore: false });
       }
-
-      if (fn === "song/url") {
-        const platform = parsed.searchParams.get("platform") || "netease";
-        const id = parsed.searchParams.get("id") || "";
-        const br = parsed.searchParams.get("br") || "320000";
-        if (platform === "kugou") {
-          const data = await fetchJson(
-            `https://m.kugou.com/app/i/getSongInfo.php?hash=${encodeURIComponent(id)}&cmd=playInfo`,
-            { Referer: "https://m.kugou.com/" }
-          );
-          return sendJson(res, 200, { data: [{ url: cleanHttps(data?.url || "") }] });
-        }
-        const fetchNe = async (rate) => {
-          const d = await fetchJson(
-            `https://music.163.com/api/song/enhance/player/url?ids=[${encodeURIComponent(id)}]&br=${rate}`,
-            { Referer: "https://music.163.com/" }
-          );
-          const it = d?.data?.[0];
-          if (!it || it.freeTrialInfo) return { url: "", fee: it?.fee };
-          return { url: cleanHttps(it.url || ""), fee: it?.fee };
-        };
-        let hit = await fetchNe(br);
-        if (!hit.url && br !== "128000" && (hit.fee === 8 || hit.fee === 0)) {
-          hit = await fetchNe("128000");
-        }
-        return sendJson(res, 200, { data: [{ url: hit.url }] });
-      }
-
-      if (fn === "lyric") {
-        const platform = parsed.searchParams.get("platform") || "netease";
-        const id = parsed.searchParams.get("id") || "";
-        if (platform === "netease") {
-          const data = await fetchJson(
-            `https://music.163.com/api/song/lyric?lv=1&tv=-1&id=${encodeURIComponent(id)}`,
-            { Referer: "https://music.163.com/" }
-          );
-          return sendJson(res, 200, parseLrcServer(data?.lrc?.lyric || "", data?.tlyric?.lyric || ""));
-        }
-        return sendJson(res, 200, []);
-      }
-
-      return sendJson(res, 404, { error: "Unknown endpoint" });
-    } catch (e) {
-      return sendJson(res, 502, { error: String(e) });
+      return sendJson(res, 200, { songs: [], total: 0, hasMore: false });
     }
+
+    if (fn === "song/url") {
+      const platform = parsed.searchParams.get("platform") || "netease";
+      const id = parsed.searchParams.get("id") || "";
+      const br = parsed.searchParams.get("br") || "320000";
+      if (platform === "kugou") {
+        const data = await fetchJson(
+          `https://m.kugou.com/app/i/getSongInfo.php?hash=${encodeURIComponent(id)}&cmd=playInfo`,
+          { Referer: "https://m.kugou.com/" }
+        );
+        return sendJson(res, 200, { data: [{ url: cleanHttps(data?.url || "") }] });
+      }
+      const fetchNe = async (rate) => {
+        const d = await fetchJson(
+          `https://music.163.com/api/song/enhance/player/url?ids=[${encodeURIComponent(id)}]&br=${rate}`,
+          { Referer: "https://music.163.com/" }
+        );
+        const it = d?.data?.[0];
+        if (!it || it.freeTrialInfo) return { url: "", fee: it?.fee };
+        return { url: cleanHttps(it.url || ""), fee: it?.fee };
+      };
+      let hit = await fetchNe(br);
+      if (!hit.url && br !== "128000" && (hit.fee === 8 || hit.fee === 0)) {
+        hit = await fetchNe("128000");
+      }
+      return sendJson(res, 200, { data: [{ url: hit.url }] });
+    }
+
+    if (fn === "lyric") {
+      const platform = parsed.searchParams.get("platform") || "netease";
+      const id = parsed.searchParams.get("id") || "";
+      if (platform === "netease") {
+        const data = await fetchJson(
+          `https://music.163.com/api/song/lyric?lv=1&tv=-1&id=${encodeURIComponent(id)}`,
+          { Referer: "https://music.163.com/" }
+        );
+        return sendJson(res, 200, parseLrcServer(data?.lrc?.lyric || "", data?.tlyric?.lyric || ""));
+      }
+      return sendJson(res, 200, []);
+    }
+
+    return sendJson(res, 404, { error: "Unknown endpoint" });
+  } catch (e) {
+    return sendJson(res, 502, { error: String(e) });
+  }
+}
+
+export function flowsoundWebApiPlugin() {
+  const handler = async (req, res, next) => {
+    const rawUrl = req.url || "";
+    if (!rawUrl.startsWith("/api/music")) return next();
+    return handleWebApiRequest(req, res);
   };
 
   return {

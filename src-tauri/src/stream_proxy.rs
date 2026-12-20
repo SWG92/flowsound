@@ -246,6 +246,9 @@ async fn serve_remote_audio(
     );
     if let Some(ref r) = target.referer {
         req = req.header(header::REFERER, r);
+        if r.contains("bilibili.com") {
+            req = req.header(header::ORIGIN, "https://www.bilibili.com");
+        }
     }
     if let Some(ref c) = target.cookie {
         if !c.trim().is_empty() {

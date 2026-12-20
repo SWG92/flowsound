@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayerStore } from "@/lib/store";
+import { useToastStore } from "@/lib/toast-store";
 import { usePlayerRuntime } from "@/hooks/use-player-runtime";
 import { getProductProfile } from "@/lib/product-line";
-import { subscribeDesktopLyricsVisible, toggleDesktopLyrics } from "@/lib/backend";
+import {
+  getDesktopLyricsState,
+  pushDesktopLyrics,
+  subscribeDesktopLyricsVisible,
+  toggleDesktopLyrics,
+} from "@/lib/backend";
 import { Sidebar } from "@/components/sidebar";
 import { TitleBar } from "@/components/title-bar";
 import { PlayerBar } from "@/components/player-bar";
@@ -35,6 +41,7 @@ export function App() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [floatingLyricsOn, setFloatingLyricsOn] = useState(false);
+  const [webLyricsFallback, setWebLyricsFallback] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const profile = getProductProfile();
@@ -50,18 +57,56 @@ export function App() {
 
   useEffect(() => {
     if (!profile.capabilities.nativeFloatingLyrics) return;
+    let active = true;
     let unsub: (() => void) | undefined;
-    void subscribeDesktopLyricsVisible(setFloatingLyricsOn).then((fn) => { unsub = fn; });
-    return () => { unsub?.(); };
+    void getDesktopLyricsState()
+      .then((st) => {
+        if (active) setFloatingLyricsOn(st.visible);
+      })
+      .catch(() => {});
+    void subscribeDesktopLyricsVisible((vis) => {
+      if (active) setFloatingLyricsOn(vis);
+    }).then((fn) => {
+      if (active) unsub = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
   }, [profile.capabilities.nativeFloatingLyrics]);
 
   const handleToggleFloatingLyrics = useCallback(() => {
-    if (profile.capabilities.nativeFloatingLyrics) {
-      void toggleDesktopLyrics().then(setFloatingLyricsOn);
+    if (profile.capabilities.nativeFloatingLyrics && !webLyricsFallback) {
+      void toggleDesktopLyrics()
+        .then((visible) => {
+          setFloatingLyricsOn(visible);
+          if (visible) {
+            const s = usePlayerStore.getState();
+            const cur = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex] : undefined;
+            const nxt = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex + 1] : s.lyrics[0];
+            pushDesktopLyrics({
+              songName: s.currentSong?.name ?? "",
+              artist: s.currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
+              playing: s.isPlaying,
+              line: cur?.text ?? "",
+              trans: s.lyricTrans ? (cur?.transText ?? "") : "",
+              nextLine: nxt?.text ?? "",
+            });
+          }
+        })
+        .catch((err) => {
+          useToastStore.getState().showToast(
+            err instanceof Error ? err.message : "桌面独立歌词窗打开失败，已切换窗口内悬浮歌词",
+            "warning"
+          );
+          setWebLyricsFallback(true);
+          setFloatingLyricsOn(true);
+        });
     } else {
       setFloatingLyricsOn((v) => !v);
     }
-  }, [profile.capabilities.nativeFloatingLyrics]);
+  }, [profile.capabilities.nativeFloatingLyrics, webLyricsFallback]);
 
   usePlayerRuntime(focusSearch, toggleShortcuts);
 
@@ -91,7 +136,13 @@ export function App() {
             {route === "history" && <HistoryView />}
             {route === "playlist" && <PlaylistView />}
             {route === "blacklist" && <BlacklistView />}
-            {route === "settings" && <SettingsView />}
+            {route === "settings" && (
+              <SettingsView
+                floatingLyricsOn={floatingLyricsOn}
+                onToggleFloatingLyrics={handleToggleFloatingLyrics}
+                onOpenShortcuts={() => setShortcutsOpen(true)}
+              />
+            )}
           </main>
         </div>
       </div>
@@ -107,10 +158,11 @@ export function App() {
       {/* 沉浸全屏播放器 / 网页端悬浮歌词 / 播放队列抽屉 / 均衡器 / 乐评 / 快捷键 / 极简提示 */}
       <FullPlayer
         onOpenEQ={() => setEqOpen(true)}
+        onOpenComments={() => currentSong && setCommentsOpen(true)}
         floatingLyricsOn={floatingLyricsOn}
         onToggleFloatingLyrics={handleToggleFloatingLyrics}
       />
-      {profile.capabilities.inAppFloatingLyrics && (
+      {(profile.capabilities.inAppFloatingLyrics || webLyricsFallback) && (
         <WebFloatingLyrics open={floatingLyricsOn} onClose={() => setFloatingLyricsOn(false)} />
       )}
       <QueueDrawer />

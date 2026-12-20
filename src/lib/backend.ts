@@ -77,9 +77,20 @@ export interface DesktopLyricsPayload {
   nextLine: string;
 }
 
+export interface DesktopLyricsState {
+  visible: boolean;
+  locked: boolean;
+  payload: DesktopLyricsPayload | null;
+}
+
 export async function toggleDesktopLyrics(): Promise<boolean> {
   if (!isTauri()) return false;
   return tauriInvoke<boolean>("toggle_desktop_lyrics");
+}
+
+export async function getDesktopLyricsState(): Promise<DesktopLyricsState> {
+  if (!isTauri()) return { visible: false, locked: false, payload: null };
+  return tauriInvoke<DesktopLyricsState>("get_desktop_lyrics_state");
 }
 
 export async function setDesktopLyricsLock(locked: boolean): Promise<boolean> {

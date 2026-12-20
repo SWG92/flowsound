@@ -12,11 +12,20 @@ import {
   Check,
   Loader2,
   Trash2,
+  FolderOpen,
+  Keyboard,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
 import { APP_INFO, MAX_HISTORY, PERFORMANCE_KEY } from "@/lib/constants";
-import { clearMemoryCaches, getAppVersion, isTauri, testCustomSource } from "@/lib/backend";
+import {
+  clearMemoryCaches,
+  getAppVersion,
+  isTauri,
+  openDownloadsFolder,
+  pickLocalFolder,
+  testCustomSource,
+} from "@/lib/backend";
 import { applyMerge, BackupError, exportBackup, parseBackup, previewMerge, readLibrary } from "@/lib/library-backup";
 import { scheduleDesktopLibrarySave } from "@/lib/desktop-library";
 import type { AccentPreset } from "@/lib/types";
@@ -28,7 +37,17 @@ const ACCENTS: { id: AccentPreset; label: string; color: string }[] = [
   { id: "violet", label: "鸢尾", color: "#8b5cf6" },
 ];
 
-export function SettingsView() {
+interface SettingsViewProps {
+  floatingLyricsOn?: boolean;
+  onToggleFloatingLyrics?: () => void;
+  onOpenShortcuts?: () => void;
+}
+
+export function SettingsView({
+  floatingLyricsOn = false,
+  onToggleFloatingLyrics,
+  onOpenShortcuts,
+}: SettingsViewProps) {
   const sources = usePlayerStore((s) => s.sourcesConfig);
   const updateSourcesConfig = usePlayerStore((s) => s.updateSourcesConfig);
   const navigate = usePlayerStore((s) => s.navigate);
@@ -260,23 +279,58 @@ export function SettingsView() {
           </div>
         </section>
 
-        {/* 3. 本地音乐快捷入口 */}
-        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-medium flex items-center gap-2">
-              <HardDrive className="size-4 text-[var(--accent)]" />本地音乐文件夹
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              已添加 {sources.localFolders.length} 个扫描目录，支持 MP3 / FLAC / WAV / M4A
-            </p>
+        {/* 3. 本地音乐与离线下载目录 */}
+        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-medium flex items-center gap-2">
+                <HardDrive className="size-4 text-[var(--accent)]" />本地音乐与离线缓存
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                已添加 {sources.localFolders.length} 个本地目录，支持 MP3 / FLAC / WAV / M4A 与断网离线收听
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("local")}
+              className="h-8 px-3.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+            >
+              管理本地与下载
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate("local")}
-            className="h-8 px-3.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
-          >
-            管理本地曲库
-          </button>
+          {isTauri() && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium">离线下载目录</p>
+                <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                  {sources.downloadDir || "默认保存于系统音乐目录 / FlowSound/Downloads"}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void pickLocalFolder().then((dir) => {
+                      if (!dir) return;
+                      void updateSourcesConfig({ downloadDir: dir }).then(() =>
+                        showToast("已更改离线下载保存目录", "success")
+                      );
+                    });
+                  }}
+                  className="h-7.5 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  更改目录
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openDownloadsFolder().catch(() => {})}
+                  className="inline-flex items-center gap-1 h-7.5 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <FolderOpen className="size-3.5" />打开目录
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* 4. 外观与沉浸 */}
@@ -327,6 +381,31 @@ export function SettingsView() {
             </div>
           </div>
 
+          {onToggleFloatingLyrics && (
+            <div className="flex items-center justify-between gap-4 pt-3 border-t border-[var(--border-subtle)]">
+              <div>
+                <p className="text-sm font-medium">悬浮歌词窗</p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isTauri()
+                    ? "独立置顶透明桌面歌词，支持悬停拖动、字号配色切换与鼠标穿透锁定"
+                    : "在窗口内显示可拖动磨砂悬浮歌词条"}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="悬浮歌词窗"
+                aria-checked={floatingLyricsOn}
+                onClick={onToggleFloatingLyrics}
+                className={`h-6 w-10 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                  floatingLyricsOn ? "bg-[var(--accent)]" : "bg-[var(--bg-active)]"
+                }`}
+              >
+                <span className={`block size-5 rounded-full bg-white shadow transition-transform ${floatingLyricsOn ? "translate-x-4" : ""}`} />
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-4 pt-3 border-t border-[var(--border-subtle)]">
             <div>
               <p className="text-sm font-medium">性能模式</p>
@@ -335,15 +414,32 @@ export function SettingsView() {
             <button
               type="button"
               role="switch"
+              aria-label="性能模式"
               aria-checked={perfOn}
               onClick={togglePerf}
-              className={`h-6 w-10 rounded-full p-0.5 transition-colors cursor-pointer ${
+              className={`h-6 w-10 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
                 perfOn ? "bg-[var(--accent)]" : "bg-[var(--bg-active)]"
               }`}
             >
               <span className={`block size-5 rounded-full bg-white shadow transition-transform ${perfOn ? "translate-x-4" : ""}`} />
             </button>
           </div>
+
+          {onOpenShortcuts && (
+            <div className="flex items-center justify-between gap-4 pt-3 border-t border-[var(--border-subtle)]">
+              <div>
+                <p className="text-sm font-medium">键盘快捷键</p>
+                <p className="text-xs text-[var(--text-secondary)]">支持全局媒体键、空格播控、F 全屏歌词、V 黑胶、Z 纯净模式</p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenShortcuts}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+              >
+                <Keyboard className="size-3.5" />查看快捷键
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 5. 备份与桌面壳 */}

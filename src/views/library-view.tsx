@@ -112,15 +112,21 @@ export function HistoryView() {
           <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
             <button
               type="button"
+              aria-pressed={mode === "recent"}
               onClick={() => setMode("recent")}
-              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer ${mode === "recent" ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}
+              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                mode === "recent" ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
             >
               最近播放
             </button>
             <button
               type="button"
+              aria-pressed={mode === "top"}
               onClick={() => setMode("top")}
-              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer ${mode === "top" ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}
+              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                mode === "top" ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
             >
               最常播放
             </button>
@@ -192,7 +198,7 @@ export function DailyView() {
       }
     }
     setRefreshing(true);
-    if (!songs) setSongs(null);
+    setSongs((prev) => prev ?? null);
 
     try {
       const batch = ++batchRef.current;
@@ -232,7 +238,7 @@ export function DailyView() {
     } finally {
       setRefreshing(false);
     }
-  }, [blacklist, favorites, showToast, songs]);
+  }, [blacklist, favorites, showToast]);
 
   useEffect(() => {
     if (!songs) void load(false);
@@ -440,10 +446,11 @@ export function RoamingView() {
             <button
               key={g.id}
               type="button"
+              aria-pressed={genreId === g.id}
               onClick={() => selectGenre(g.id)}
               className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
                 genreId === g.id
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40 shadow-sm"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
                   : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
               }`}
             >
@@ -453,10 +460,11 @@ export function RoamingView() {
           {(favorites.length > 0 || localSongs.length > 0) && (
             <button
               type="button"
+              aria-pressed={genreId === "library"}
               onClick={() => selectGenre("library")}
               className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
                 genreId === "library"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40 shadow-sm"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm"
                   : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
               }`}
             >

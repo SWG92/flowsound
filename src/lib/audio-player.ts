@@ -256,7 +256,7 @@ class AudioPlayer {
     speed: number,
     opts?: { startAt?: number }
   ) {
-    const promoted = this.standby?.url === url && this.standby.ready ? this.standby : null;
+    const promoted = this.standby?.url === url && this.standby.ready && this.standby.el.readyState >= 2 ? this.standby : null;
     if (promoted) {
       promoted.cleanup();
       this.standby = undefined;

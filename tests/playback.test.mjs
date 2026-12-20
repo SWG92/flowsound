@@ -206,3 +206,44 @@ test("网易云歌单链接解析、B站组合键、推荐歌单、LRC自动偏�
   assert.equal(profile.variant, "web-browser");
   assert.equal(profile.capabilities.inAppFloatingLyrics, true);
 });
+
+test("离线已下载曲目绕过在线死链熔断缓存，仍可立即播放", async () => {
+  const s = song(301);
+  // 先在线失败一次进入死链缓存
+  respond = ({ fn }) => (fn === "song/url" ? { data: [{ url: "" }] } : []);
+  await state().playSong(s, [s], [s]);
+  assert.equal(isTrackDead(s), true);
+
+  // 标记为已离线下载后恢复可用 URL，再次播放应直接成功而不被死链缓存误拦
+  usePlayerStore.setState({ downloadedKeys: ["netease:301"] });
+  respond = ({ fn }) => (fn === "song/url" ? { data: [{ url: "https://example.test/offline-301.mp3" }] } : []);
+  await state().playSong(s, [s], [s]);
+  assert.equal(state().currentSong?.id, 301);
+  assert.equal(state().isPlaying, true);
+});
+
+test("Vercel Serverless API 入口 (api/music & api/music/comments) 路由契约正常", async () => {
+  const { default: musicHandler } = await import("../api/music.js");
+  const { default: commentsHandler } = await import("../api/music/comments.js");
+
+  const runHandler = async (fn, url) => {
+    let statusCode = 200;
+    let body = "";
+    const headers = {};
+    const res = {
+      set statusCode(v) { statusCode = v; },
+      get statusCode() { return statusCode; },
+      setHeader(k, v) { headers[k.toLowerCase()] = v; },
+      end(str) { body = str; },
+    };
+    await fn({ url }, res);
+    return { statusCode, headers, json: body ? JSON.parse(body) : null };
+  };
+
+  const invalidComment = await runHandler(commentsHandler, "/?id=not-a-number");
+  assert.equal(invalidComment.statusCode, 200);
+  assert.deepEqual(invalidComment.json, { hotComments: [], comments: [] });
+
+  const unknownFn = await runHandler(musicHandler, "/api/music?fn=unknown-action");
+  assert.equal(unknownFn.statusCode, 404);
+});

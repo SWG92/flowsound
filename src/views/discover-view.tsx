@@ -16,7 +16,6 @@ const CHARTS = [
     sub: "全网热门单曲实时更新",
     pid: DEFAULT_PLAYLIST_IDS.hot,
     icon: Flame,
-    tint: "from-rose-500/20 via-fuchsia-500/10 to-transparent",
   },
   {
     id: "rising",
@@ -24,7 +23,6 @@ const CHARTS = [
     sub: "近期热度攀升最快",
     pid: DEFAULT_PLAYLIST_IDS.rising,
     icon: TrendingUp,
-    tint: "from-violet-500/20 via-indigo-500/10 to-transparent",
   },
   {
     id: "new",
@@ -32,7 +30,6 @@ const CHARTS = [
     sub: "近期发行精选新曲",
     pid: DEFAULT_PLAYLIST_IDS.new,
     icon: Sparkles,
-    tint: "from-sky-500/20 via-cyan-500/10 to-transparent",
   },
 ] as const;
 
@@ -62,7 +59,11 @@ export function DiscoverView() {
   };
 
   useEffect(() => {
-    for (const c of CHARTS) load(c.id);
+    for (const c of CHARTS) {
+      if (!getCachedPlaylistSongs(c.pid)) {
+        load(c.id);
+      }
+    }
   }, []);
 
   const currentMeta = CHARTS.find((c) => c.id === active)!;
@@ -82,14 +83,14 @@ export function DiscoverView() {
     <div className="relative h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4 overflow-hidden">
       {/* 柔和封面顶部氛围光晕 */}
       {hero?.album?.picUrl && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden opacity-25 dark:opacity-20">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden opacity-22 dark:opacity-18">
           <img
             src={coverImage(hero, 240)}
             alt=""
             aria-hidden="true"
             className="w-full h-full object-cover blur-[80px] scale-125 saturate-150"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--bg-base)]/65 to-[var(--bg-base)]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--bg-base)]/70 to-[var(--bg-base)]" />
         </div>
       )}
 
@@ -98,10 +99,20 @@ export function DiscoverView() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">发现音乐</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            全平台实时热榜与精选好歌
+            全平台实时热榜与精选可播好歌 · 当前：{currentMeta.label}
+            {songs && songs.length > 0 ? `（${songs.length} 首）` : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            title={`刷新${currentMeta.label}`}
+            aria-label={`刷新${currentMeta.label}`}
+            onClick={() => load(active, true)}
+            className="size-8.5 rounded-xl grid place-items-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <RotateCw className={`size-3.5 ${songs === undefined ? "animate-spin" : ""}`} />
+          </button>
           <button
             type="button"
             disabled={!songs?.length}
@@ -121,8 +132,12 @@ export function DiscoverView() {
         </div>
       </div>
 
-      {/* 三张专辑质感视觉榜单卡片 */}
-      <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
+      {/* 三张专辑质感视觉榜单卡片：未选中保持纯净中性面，选中态提供明确强调色边框、柔光底与底部指示条 */}
+      <div
+        role="tablist"
+        aria-label="发现音乐榜单"
+        className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0"
+      >
         {CHARTS.map((c) => {
           const chartRaw = lists[c.id];
           const chartSongs = chartRaw ? playableSongs(chartRaw, blacklist) : [];
@@ -133,8 +148,11 @@ export function DiscoverView() {
           return (
             <div
               key={c.id}
-              role="button"
+              role="tab"
               tabIndex={0}
+              aria-selected={selected}
+              data-chart={c.id}
+              data-active={selected ? "true" : "false"}
               onClick={() => setActive(c.id)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -142,13 +160,25 @@ export function DiscoverView() {
                   setActive(c.id);
                 }
               }}
-              className={`group relative rounded-2xl p-3 flex items-center gap-3.5 border transition-all cursor-pointer overflow-hidden bg-gradient-to-br ${c.tint} ${
+              className={`group relative rounded-2xl p-3 flex items-center gap-3.5 transition-colors duration-100 cursor-pointer overflow-hidden ${
                 selected
-                  ? "border-[var(--accent)]/45 bg-[var(--bg-elevated)] shadow-md ring-1 ring-[var(--accent)]/20"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                  ? "border-2 border-[var(--accent)] bg-[var(--accent-soft)] shadow-[0_10px_24px_-12px_var(--accent)]"
+                  : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
               }`}
             >
-              <div className="relative size-14 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-sm">
+              {/* 选中底部高辨识度指示条 */}
+              {selected && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-4 bottom-0 h-[3px] rounded-t-full bg-[var(--accent)]"
+                />
+              )}
+
+              <div
+                className={`relative size-14 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm transition-all ${
+                  selected ? "ring-2 ring-[var(--accent)]/45" : "border border-[var(--border-subtle)]"
+                }`}
+              >
                 {top?.album?.picUrl ? (
                   <img
                     src={coverImage(top, 160)}
@@ -180,15 +210,32 @@ export function DiscoverView() {
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-bold tracking-tight">
-                    <Icon className={`size-3.5 ${selected ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`} />
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-sm font-bold tracking-tight ${
+                      selected ? "text-[var(--accent)]" : "text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Icon className={`size-3.5 shrink-0 ${selected ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`} />
                     {c.label}
+                    {selected && (
+                      <span className="text-[10px] leading-none px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] font-semibold">
+                        当前
+                      </span>
+                    )}
                   </span>
-                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <span
+                    className={`text-[11px] tabular-nums shrink-0 ${
+                      selected ? "text-[var(--accent)] font-semibold" : "text-[var(--text-muted)]"
+                    }`}
+                  >
                     {chartSongs.length > 0 ? `${chartSongs.length} 首` : chartRaw === undefined ? "…" : "0"}
                   </span>
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] truncate mt-1">
+                <p
+                  className={`text-xs truncate mt-1 ${
+                    selected ? "text-[var(--text-primary)]/80" : "text-[var(--text-secondary)]"
+                  }`}
+                >
                   {top ? `${top.name} · ${top.artists.map((a) => a.name).join("/")}` : c.sub}
                 </p>
               </div>

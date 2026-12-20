@@ -17,6 +17,7 @@ import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
 import { isTauri, openDownloadsFolder, pickLocalFolder } from "@/lib/backend";
 import { shuffle } from "@/lib/roaming";
+import { songKey } from "@/lib/song-list";
 import { coverImage, fallbackCover } from "@/lib/utils";
 import { TrackTable } from "@/components/track-table";
 
@@ -36,7 +37,9 @@ export function LocalView() {
   const rescanLocalMusic = usePlayerStore((s) => s.rescanLocalMusic);
   const refreshDownloads = usePlayerStore((s) => s.refreshDownloads);
   const deleteDownloaded = usePlayerStore((s) => s.deleteDownloaded);
+  const currentSong = usePlayerStore((s) => s.currentSong);
   const playSong = usePlayerStore((s) => s.playSong);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
   const showToast = useToastStore((s) => s.showToast);
 
   const [tab, setTab] = useState<"downloads" | "folders">("downloads");
@@ -128,27 +131,29 @@ export function LocalView() {
         <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
           <button
             type="button"
+            aria-pressed={tab === "downloads"}
             onClick={() => setTab("downloads")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
               tab === "downloads"
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             <Download className="size-3.5" />离线下载
-            {downloads.length > 0 && <span className="opacity-60 tabular-nums">{downloads.length}</span>}
+            {downloads.length > 0 && <span className={`tabular-nums ${tab === "downloads" ? "opacity-85" : "opacity-60"}`}>{downloads.length}</span>}
           </button>
           <button
             type="button"
+            aria-pressed={tab === "folders"}
             onClick={() => setTab("folders")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
               tab === "folders"
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             <HardDrive className="size-3.5" />本地文件夹
-            {localSongs.length > 0 && <span className="opacity-60 tabular-nums">{localSongs.length}</span>}
+            {localSongs.length > 0 && <span className={`tabular-nums ${tab === "folders" ? "opacity-85" : "opacity-60"}`}>{localSongs.length}</span>}
           </button>
         </div>
       </div>
@@ -285,15 +290,23 @@ export function LocalView() {
           </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-1">
-            {filteredDownloads.map((rec) => (
+            {filteredDownloads.map((rec) => {
+              const active = !!currentSong && songKey(currentSong) === songKey(rec.song);
+              const handleActivate = () => {
+                if (active) togglePlay();
+                else void playSong(rec.song, downloadedSongs, downloadedSongs);
+              };
+              return (
               <div
                 key={rec.songKey}
-                onDoubleClick={() => void playSong(rec.song, downloadedSongs, downloadedSongs)}
-                className="group flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                onDoubleClick={handleActivate}
+                className={`group flex items-center gap-3 px-3 py-2 rounded-xl transition-colors cursor-pointer ${
+                  active ? "bg-[var(--bg-active)]" : "hover:bg-[var(--bg-hover)]"
+                }`}
               >
                 <button
                   type="button"
-                  onClick={() => void playSong(rec.song, downloadedSongs, downloadedSongs)}
+                  onClick={handleActivate}
                   className="size-10 rounded-lg overflow-hidden bg-[var(--bg-elevated)] shrink-0 relative cursor-pointer"
                 >
                   {rec.song.album?.picUrl ? (
@@ -311,7 +324,7 @@ export function LocalView() {
                 </button>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <p className="text-[13px] font-medium truncate">{rec.song.name}</p>
+                    <p className={`text-[13px] font-medium truncate ${active ? "text-[var(--accent)]" : ""}`}>{rec.song.name}</p>
                     <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-400 shrink-0">
                       <CheckCircle2 className="size-2.5" />{rec.format}
                     </span>
@@ -340,7 +353,8 @@ export function LocalView() {
                   <Trash2 className="size-3.5" />
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         )
       ) : folders.length === 0 ? (

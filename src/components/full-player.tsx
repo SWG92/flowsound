@@ -41,7 +41,6 @@ import {
   windowToggleMax,
 } from "@/lib/backend";
 import type { LyricLine, MusicPlatform, PlayMode } from "@/lib/types";
-import { CommentsModal } from "./comments-modal";
 import { FluidWave } from "./fluid-wave";
 
 function fmt(sec: number): string {
@@ -144,11 +143,17 @@ const LyricRow = memo(function LyricRow({
 
 interface FullPlayerProps {
   onOpenEQ: () => void;
+  onOpenComments?: () => void;
   floatingLyricsOn?: boolean;
   onToggleFloatingLyrics?: () => void;
 }
 
-export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatingLyrics }: FullPlayerProps) {
+export function FullPlayer({
+  onOpenEQ,
+  onOpenComments,
+  floatingLyricsOn = false,
+  onToggleFloatingLyrics,
+}: FullPlayerProps) {
   const open = usePlayerStore((s) => s.showFullPlayer);
   const setOpen = usePlayerStore((s) => s.setShowFullPlayer);
   const currentSong = usePlayerStore((s) => s.currentSong);
@@ -185,7 +190,6 @@ export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatin
   const [draggingTime, setDraggingTime] = useState<number | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [mobileTab, setMobileTab] = useState<"cover" | "lyrics">("lyrics");
-  const [showComments, setShowComments] = useState(false);
   const [sourceMenu, setSourceMenu] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [vinylMode, setVinylMode] = useState(() => {
@@ -223,8 +227,7 @@ export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatin
       const el = e.target as HTMLElement | null;
       const inInput = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
       if (e.key === "Escape") {
-        if (showComments) setShowComments(false);
-        else if (zenMode) setZenMode(false);
+        if (zenMode) setZenMode(false);
         else if (usePlayerStore.getState().showQueue) setShowQueue(false);
         else setOpen(false);
         return;
@@ -241,7 +244,7 @@ export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatin
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, showComments, zenMode, setOpen, setShowQueue]);
+  }, [open, zenMode, setOpen, setShowQueue]);
 
   useEffect(() => {
     const box = viewportRef.current;
@@ -622,11 +625,11 @@ export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatin
                     )}
                   </button>
                 )}
-                {currentSong.platform !== "local" && (
+                {currentSong.platform !== "local" && onOpenComments && (
                   <button
                     type="button"
                     title="评论"
-                    onClick={() => setShowComments(true)}
+                    onClick={onOpenComments}
                     className="size-9 rounded-full grid place-items-center text-white/65 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
                   >
                     <MessageCircle className="size-[18px]" />
@@ -832,10 +835,6 @@ export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatin
             {currentSong.name} · {currentSong.artists?.map((a) => a.name).join(" / ")} · 按 Z 或 Esc 退出纯净模式
           </p>
         </div>
-      )}
-
-      {showComments && (
-        <CommentsModal song={currentSong} onClose={() => setShowComments(false)} />
       )}
     </div>
   );

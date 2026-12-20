@@ -49,6 +49,6 @@ export const MAX_SEARCH_HISTORY = 20;
 
 export const APP_INFO = {
   name: "FlowSound",
-  version: "2.4.0",
+  version: "2.5.0",
   tech: "Tauri v2 (Rust) + Vite + React 19",
 } as const;

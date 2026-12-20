@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Lock, Pause, Play, SkipBack, SkipForward, X, GripHorizontal, Palette, Minus, Plus, Square } from "lucide-react";
 import {
+  getDesktopLyricsState,
   sendDesktopLyricsCommand,
   setDesktopLyricsLock,
   windowStartDragging,
@@ -73,20 +74,37 @@ export function DesktopLyricsWindow() {
 
   useEffect(() => {
     document.documentElement.classList.add("fs-lyrics-win");
+    let active = true;
     let unsubUpdate: (() => void) | undefined;
     let unsubLock: (() => void) | undefined;
 
+    void getDesktopLyricsState()
+      .then((st) => {
+        if (!active) return;
+        setLocked(st.locked);
+        if (st.payload) setData(st.payload);
+      })
+      .catch(() => {});
+
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      unsubUpdate = await listen<DesktopLyricsPayload>("desktop-lyrics-update", (ev) => {
-        setData(ev.payload);
+      const u1 = await listen<DesktopLyricsPayload>("desktop-lyrics-update", (ev) => {
+        if (active) setData(ev.payload);
       });
-      unsubLock = await listen<boolean>("desktop-lyrics-lock", (ev) => {
-        setLocked(ev.payload);
+      const u2 = await listen<boolean>("desktop-lyrics-lock", (ev) => {
+        if (active) setLocked(ev.payload);
       });
+      if (!active) {
+        u1();
+        u2();
+        return;
+      }
+      unsubUpdate = u1;
+      unsubLock = u2;
       sendDesktopLyricsCommand("sync-lyrics");
     });
 
     return () => {
+      active = false;
       unsubUpdate?.();
       unsubLock?.();
     };

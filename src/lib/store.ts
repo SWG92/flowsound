@@ -493,7 +493,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     let chosen: Song = song;
-    let resolved = (!opts?.skipDeadCheck && isTrackDead(song))
+    const isOfflineDownloaded = get().downloadedKeys.includes(songKey(song));
+    let resolved = (!opts?.skipDeadCheck && !isOfflineDownloaded && isTrackDead(song))
       ? null
       : await resolveSongAudio(song, quality, undefined, { bypassCache: opts?.freshUrl }).catch(() => null);
 

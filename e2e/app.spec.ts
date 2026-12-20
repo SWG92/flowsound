@@ -122,11 +122,40 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(page.getByRole("heading", { name: "发现音乐" })).toBeVisible();
   await expect(page.getByText("落单恋人").first()).toBeVisible();
 
-  // 播放第一首并核对真实音频进度前进
-  await page.getByRole("button", { name: "播放全部" }).click();
+  // 验证发现页榜单强选中高亮与切换（热歌榜 -> 飙升榜 -> 热歌榜）
+  const hotTab = page.locator('[role="tab"][data-chart="hot"]');
+  const risingTab = page.locator('[role="tab"][data-chart="rising"]');
+  await expect(hotTab).toHaveAttribute("aria-selected", "true");
+  await expect(hotTab.getByText("当前")).toBeVisible();
+  await expect(risingTab).toHaveAttribute("aria-selected", "false");
+  await risingTab.click();
+  await expect(risingTab).toHaveAttribute("aria-selected", "true");
+  await expect(risingTab.getByText("当前")).toBeVisible();
+  await expect(hotTab).toHaveAttribute("aria-selected", "false");
+  await hotTab.click();
+  await expect(hotTab).toHaveAttribute("aria-selected", "true");
+
+  // 单击第一首播放并验证整张榜单入队（不是只入队 1 首）
+  await page.getByRole("button", { name: "播放 落单恋人" }).click();
   const bar = page.getByRole("region", { name: "播放控制" });
   const slider = bar.getByRole("slider", { name: "播放进度" });
   await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(0.5);
+
+  // 打开队列抽屉确认包含整张榜单 3 首
+  await bar.getByTitle("播放队列").click();
+  const queueDrawer = page.getByRole("region", { name: "播放队列" });
+  await expect(queueDrawer).toBeVisible();
+  await expect(queueDrawer.getByText("共 3 首")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(queueDrawer).toHaveCount(0);
+
+  // 验证焦点在按钮上按 Space 不会双触发（单次暂停 + 单次恢复）
+  const pauseBtn = bar.getByRole("button", { name: "暂停", exact: true });
+  await pauseBtn.focus();
+  await page.keyboard.press("Space");
+  await expect(bar.getByRole("button", { name: "播放", exact: true })).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(bar.getByRole("button", { name: "暂停", exact: true })).toBeVisible();
 
   await page.screenshot({ path: info.outputPath("home-dark.png") });
 
@@ -159,6 +188,7 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   // 验证悬浮歌词窗（词 按钮）与磨砂玻璃评论抽屉
   await bar.getByRole("button", { name: "词", exact: true }).click();
   await expect(page.getByRole("region", { name: "悬浮歌词" })).toBeVisible();
+  await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("floating-lyrics.png") });
   await bar.getByRole("button", { name: "词", exact: true }).click();
 
@@ -222,7 +252,18 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
 
   await page.getByRole("button", { name: "浅色", exact: true }).click();
   await page.getByRole("button", { name: "漫游电台" }).click();
+  await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("roaming-light.png") });
   await page.getByRole("button", { name: "发现", exact: true }).click();
-  await page.screenshot({ path: info.outputPath("home-light.png") });
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: info.outputPath("home-light-hot.png") });
+  await page.locator('[role="tab"][data-chart="rising"]').click();
+  await expect(page.locator('[role="tab"][data-chart="rising"]')).toHaveAttribute("aria-selected", "true");
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: info.outputPath("home-light-rising.png") });
+
+  // 验证独立桌面歌词窗页面路由 (?window=lyrics) 正常渲染与交互
+  await page.goto("/?window=lyrics");
+  await expect(page.getByText("FlowSound · 流动之声")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("desktop-lyrics-route.png") });
 });
