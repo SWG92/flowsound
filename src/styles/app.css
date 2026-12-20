@@ -257,6 +257,17 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   text-shadow: 0 0 18px rgba(255, 255, 255, 0.28);
 }
 
+.fs-zen-lyrics .fs-lyric-line {
+  text-align: center;
+  transform-origin: center center;
+  font-size: clamp(24px, 2.5vw, 36px);
+  padding-block: 18px;
+}
+.fs-zen-lyrics .fs-lyric-line[data-credit="true"] {
+  font-size: 14px;
+  padding-block: 6px;
+}
+
 @media (max-width: 859px) {
   .fs-lyric-line {
     text-align: center;

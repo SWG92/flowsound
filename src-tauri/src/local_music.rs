@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, ItemKey};
 use walkdir::WalkDir;
 
-use crate::models::{Album, Artist, Song};
+use crate::models::{Album, Artist, LyricLine, Song};
+use crate::providers::parse_lrc;
 use crate::stream_proxy::StreamProxy;
 
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus"];
@@ -185,4 +186,42 @@ pub async fn scan_folders(folders: &[String], proxy: &StreamProxy) -> Vec<Song> 
     }
 
     songs
+}
+
+/// 读取本地音频同名 `.lrc` 文件或内嵌歌词标签（USLT / LYRICS），让本地无损曲目同样享受沉浸同步歌词。
+pub async fn read_local_lyrics(id: &str, proxy: &StreamProxy) -> Vec<LyricLine> {
+    let path = {
+        let map = proxy.local_files.read().await;
+        match map.get(id) {
+            Some(p) => p.clone(),
+            None => return vec![],
+        }
+    };
+
+    tokio::task::spawn_blocking(move || {
+        for ext in ["lrc", "LRC"] {
+            let lrc_path = path.with_extension(ext);
+            if let Ok(bytes) = std::fs::read(&lrc_path) {
+                let text = String::from_utf8_lossy(&bytes);
+                let clean = text.trim_start_matches('\u{feff}');
+                let parsed = parse_lrc(clean, None);
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+        }
+        if let Ok(tagged) = Probe::open(&path).and_then(|p| p.read()) {
+            if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+                if let Some(val) = tag.get_string(&ItemKey::Lyrics) {
+                    let parsed = parse_lrc(val, None);
+                    if !parsed.is_empty() {
+                        return parsed;
+                    }
+                }
+            }
+        }
+        vec![]
+    })
+    .await
+    .unwrap_or_default()
 }

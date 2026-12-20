@@ -21,6 +21,8 @@ import {
   Minus,
   Square,
   X,
+  Sparkles,
+  Clock,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
@@ -37,6 +39,7 @@ import {
 } from "@/lib/backend";
 import type { LyricLine, MusicPlatform, PlayMode } from "@/lib/types";
 import { CommentsModal } from "./comments-modal";
+import { FluidWave } from "./fluid-wave";
 
 function fmt(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -75,7 +78,8 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
 
     const draw = () => {
       const st = usePlayerStore.getState();
-      const time = st.isPlaying && audioPlayer.isPlaying() ? audioPlayer.getCurrentTime() : st.currentTime;
+      const rawTime = st.isPlaying && audioPlayer.isPlaying() ? audioPlayer.getCurrentTime() : st.currentTime;
+      const time = rawTime + st.lyricOffset;
       const words = line.syllables;
       let idx = words ? 0 : Math.max(0, Math.min(nodes.length, 1 + Math.floor((time - line.time) / step)));
       if (words) while (idx < words.length && words[idx].time <= time) idx++;
@@ -87,7 +91,11 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
     };
     draw();
     const unsub = usePlayerStore.subscribe((s, p) => {
-      if (s.isPlaying !== p.isPlaying || (!s.isPlaying && s.currentTime !== p.currentTime)) {
+      if (
+        s.isPlaying !== p.isPlaying ||
+        s.lyricOffset !== p.lyricOffset ||
+        (!s.isPlaying && s.currentTime !== p.currentTime)
+      ) {
         cancelAnimationFrame(frame);
         draw();
       }
@@ -128,7 +136,10 @@ const LyricRow = memo(function LyricRow({
       data-past={past ? "true" : undefined}
       data-credit={credit ? "true" : undefined}
       data-depth={depth}
-      onClick={() => audioPlayer.seek(line.time)}
+      onClick={() => {
+        const offset = usePlayerStore.getState().lyricOffset;
+        audioPlayer.seek(Math.max(0, line.time - offset));
+      }}
     >
       {active ? <KaraokeLine line={line} end={end} /> : line.text}
       {showTrans && line.transText && <span className="fs-lyric-trans">{line.transText}</span>}
@@ -155,6 +166,7 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const lyricIdx = usePlayerStore((s) => s.currentLyricIndex);
   const lyricTrans = usePlayerStore((s) => s.lyricTrans);
+  const lyricOffset = usePlayerStore((s) => s.lyricOffset);
   const showQueue = usePlayerStore((s) => s.showQueue);
   const hasCustom = usePlayerStore((s) => !!s.sourcesConfig.customSourceUrl.trim());
   const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
@@ -167,6 +179,7 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const toggleMute = usePlayerStore((s) => s.toggleMute);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
   const setLyricTrans = usePlayerStore((s) => s.setLyricTrans);
+  const setLyricOffset = usePlayerStore((s) => s.setLyricOffset);
   const setShowQueue = usePlayerStore((s) => s.setShowQueue);
   const switchSource = usePlayerStore((s) => s.switchSource);
   const setMiniStore = usePlayerStore((s) => s.setMiniMode);
@@ -176,6 +189,8 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const [mobileTab, setMobileTab] = useState<"cover" | "lyrics">("lyrics");
   const [showComments, setShowComments] = useState(false);
   const [sourceMenu, setSourceMenu] = useState(false);
+  const [offsetMenu, setOffsetMenu] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const browseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -184,17 +199,39 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
     ? (currentSong.platform === "local" ? currentSong.album?.picUrl : coverImage(currentSong, 640))
     : null;
 
+  const currentKey = currentSong ? songKey(currentSong) : "";
   useEffect(() => {
-    if (!open) return;
+    setBrowsing(false);
+    setSourceMenu(false);
+    setOffsetMenu(false);
+  }, [currentKey]);
+
+  useEffect(() => {
+    if (!open) {
+      setZenMode(false);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (showComments) setShowComments(false);
-      else if (usePlayerStore.getState().showQueue) setShowQueue(false);
-      else setOpen(false);
+      const el = e.target as HTMLElement | null;
+      const inInput = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+      if (e.key === "Escape") {
+        if (showComments) setShowComments(false);
+        else if (offsetMenu) setOffsetMenu(false);
+        else if (zenMode) setZenMode(false);
+        else if (usePlayerStore.getState().showQueue) setShowQueue(false);
+        else setOpen(false);
+        return;
+      }
+      if (!inInput && e.key.toLowerCase() === "z" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (usePlayerStore.getState().lyrics.length > 0) {
+          e.preventDefault();
+          setZenMode((v) => !v);
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, showComments, setOpen, setShowQueue]);
+  }, [open, showComments, offsetMenu, zenMode, setOpen, setShowQueue]);
 
   useEffect(() => {
     const box = viewportRef.current;
@@ -203,7 +240,7 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
     if (!target) return;
     const desiredTop = Math.max(0, target.offsetTop - box.clientHeight * 0.36);
     box.scrollTo({ top: desiredTop, behavior: lyricIdx >= 0 ? "smooth" : "instant" });
-  }, [open, lyricIdx, lyrics, lyricTrans, browsing]);
+  }, [open, lyricIdx, lyrics, lyricTrans, browsing, zenMode]);
 
   useEffect(() => () => { if (browseTimer.current) clearTimeout(browseTimer.current); }, []);
 
@@ -226,8 +263,11 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const hasLyrics = lyrics.length > 0;
   const hasTrans = lyrics.some((l) => l.transText);
   const activePlat = (audioSource?.platform || currentSong.platform || "netease") as MusicPlatform;
-  const sourceChoices: MusicPlatform[] = hasCustom ? ["netease", "qq", "kugou", "custom"] : ["netease", "qq", "kugou"];
+  const sourceChoices: MusicPlatform[] = hasCustom
+    ? ["netease", "qq", "kugou", "bilibili", "custom"]
+    : ["netease", "qq", "kugou", "bilibili"];
   const desktop = isTauri();
+  const inZen = zenMode && hasLyrics;
 
   return (
     <div className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[#0c0d12] text-white select-none">
@@ -253,7 +293,9 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
 
       {/* 顶部通透控制栏 */}
       <header
-        className="relative z-20 h-14 shrink-0 flex items-center justify-between px-6"
+        className={`relative z-20 h-14 shrink-0 flex items-center justify-between px-6 transition-opacity duration-500 ${
+          inZen ? "opacity-0 hover:opacity-100" : "opacity-100"
+        }`}
         onMouseDown={(e) => {
           if (!desktop) return;
           if ((e.target as HTMLElement).closest("button")) return;
@@ -296,7 +338,76 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 relative">
+          {hasLyrics && (
+            <button
+              type="button"
+              onClick={() => setZenMode((v) => !v)}
+              title={inZen ? "退出纯净模式 (Z)" : "纯净歌词模式 (Z)"}
+              aria-pressed={inZen}
+              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
+                inZen ? "bg-white/24 text-white" : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.14]"
+              }`}
+            >
+              <Sparkles className="size-3.5" />
+              <span className="hidden sm:inline">{inZen ? "退出纯净" : "纯净"}</span>
+            </button>
+          )}
+          {hasLyrics && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOffsetMenu((v) => !v)}
+                title="校准歌词时间偏移"
+                className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-md tabular-nums ${
+                  lyricOffset !== 0
+                    ? "bg-white/22 text-white"
+                    : "bg-white/[0.06] text-white/65 hover:text-white hover:bg-white/[0.14]"
+                }`}
+              >
+                <Clock className="size-3.5" />
+                {lyricOffset !== 0 && (
+                  <span>{lyricOffset > 0 ? `+${lyricOffset.toFixed(1)}s` : `${lyricOffset.toFixed(1)}s`}</span>
+                )}
+              </button>
+              {offsetMenu && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setOffsetMenu(false)} />
+                  <div className="absolute right-0 top-full mt-2 w-48 rounded-xl border border-white/15 bg-[#151620]/94 backdrop-blur-2xl shadow-2xl p-2.5 z-40 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-white/70">
+                      <span>歌词时间校准</span>
+                      <span className="tabular-nums font-medium text-white">
+                        {lyricOffset === 0 ? "0.0s" : lyricOffset > 0 ? `+${lyricOffset.toFixed(1)}s` : `${lyricOffset.toFixed(1)}s`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setLyricOffset(lyricOffset - 0.5)}
+                        className="h-7 rounded-lg bg-white/10 hover:bg-white/18 text-xs text-white cursor-pointer"
+                      >
+                        -0.5s
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLyricOffset(0)}
+                        className="h-7 rounded-lg bg-white/10 hover:bg-white/18 text-xs text-white/80 cursor-pointer"
+                      >
+                        归零
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLyricOffset(lyricOffset + 0.5)}
+                        className="h-7 rounded-lg bg-white/10 hover:bg-white/18 text-xs text-white cursor-pointer"
+                      >
+                        +0.5s
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           {hasLyrics && hasTrans && (
             <button
               type="button"
@@ -363,13 +474,16 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
       {/* 主舞台 */}
       <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-6 md:px-14 pb-8">
         <div
-          className={`w-full max-w-[1160px] h-full grid items-center ${
-            hasLyrics
-              ? "grid-cols-1 md:grid-cols-[minmax(280px,368px)_minmax(360px,1fr)] gap-10 lg:gap-20"
-              : "grid-cols-1 place-items-center"
+          className={`w-full h-full grid items-center ${
+            inZen
+              ? "max-w-[820px] grid-cols-1"
+              : hasLyrics
+                ? "max-w-[1160px] grid-cols-1 md:grid-cols-[minmax(280px,368px)_minmax(360px,1fr)] gap-10 lg:gap-20"
+                : "max-w-[1160px] grid-cols-1 place-items-center"
           }`}
         >
-          {/* 左栏：呼吸封面 + 玻璃感细腻播控 */}
+          {/* 左栏：呼吸封面 + 实时流光声波 + 玻璃感细腻播控 */}
+          {!inZen && (
           <div
             className={`w-full max-w-[368px] mx-auto flex flex-col ${
               hasLyrics && mobileTab === "lyrics" ? "hidden md:flex" : "flex"
@@ -469,8 +583,13 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
               </div>
             </div>
 
+            {/* 实时流光声波可视化 */}
+            <div className="mt-4">
+              <FluidWave playing={isPlaying} height={28} />
+            </div>
+
             {/* 细腻进度条 */}
-            <div className="mt-5">
+            <div className="mt-2">
               <div className="fs-range-wrap flex items-center h-4">
                 <input
                   type="range"
@@ -486,6 +605,24 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
                     audioPlayer.seek(v);
                     audioPlayer.setSeeking(false);
                     setDraggingTime(null);
+                  }}
+                  onPointerCancel={() => {
+                    audioPlayer.setSeeking(false);
+                    setDraggingTime(null);
+                  }}
+                  onBlur={() => {
+                    if (draggingTime !== null) {
+                      audioPlayer.seek(draggingTime);
+                      audioPlayer.setSeeking(false);
+                      setDraggingTime(null);
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key.startsWith("Arrow")) {
+                      audioPlayer.seek(Number((e.target as HTMLInputElement).value));
+                      audioPlayer.setSeeking(false);
+                      setDraggingTime(null);
+                    }
                   }}
                   style={{
                     background: `linear-gradient(to right, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.18) ${pct}%)`,
@@ -582,12 +719,15 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
               </div>
             </div>
           </div>
+          )}
 
           {/* 右栏：带渐进景深模糊与元信息弱化的沉浸歌词舞台 */}
           {hasLyrics && (
             <div
-              className={`relative h-[76vh] max-h-[700px] min-h-0 ${
-                mobileTab === "cover" ? "hidden md:block" : "block"
+              className={`relative min-h-0 ${
+                inZen
+                  ? "h-[82vh] max-h-[780px] fs-zen-lyrics"
+                  : `h-[76vh] max-h-[700px] ${mobileTab === "cover" ? "hidden md:block" : "block"}`
               }`}
             >
               <div
@@ -629,6 +769,18 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
           {!hasLyrics && lyricsLoading && <p className="sr-only">正在加载歌词</p>}
         </div>
       </div>
+
+      {/* 纯净模式底部柔和声波与曲名微印 */}
+      {inZen && (
+        <div className="relative z-10 pb-5 px-8 flex flex-col items-center gap-1.5">
+          <div className="w-full max-w-md opacity-75">
+            <FluidWave playing={isPlaying} height={24} />
+          </div>
+          <p className="text-[11px] tracking-wide text-white/45">
+            {currentSong.name} · {currentSong.artists?.map((a) => a.name).join(" / ")} · 按 Z 或 Esc 退出纯净模式
+          </p>
+        </div>
+      )}
 
       {showComments && (
         <CommentsModal song={currentSong} onClose={() => setShowComments(false)} />

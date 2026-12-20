@@ -22,13 +22,25 @@ export function MiniPlayer() {
   return (
     <section
       aria-label="迷你播放"
-      className="fixed inset-0 z-[999] flex items-center gap-3 px-3.5 bg-[#111116] text-white select-none"
+      className="fixed inset-0 z-[999] flex items-center gap-3 px-3.5 bg-[#0e0f15] text-white select-none overflow-hidden"
       onMouseDown={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
         if (e.buttons === 1) void windowStartDragging();
       }}
     >
-      <div className="size-12 rounded-lg overflow-hidden bg-white/5 shrink-0 shadow-md">
+      {/* 柔和封面氛围光影 */}
+      {song?.album?.picUrl && (
+        <img
+          src={song.platform === "local" ? song.album.picUrl : coverImage(song, 128)}
+          onError={fallbackCover}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-6 w-[calc(100%+48px)] h-[calc(100%+48px)] object-cover blur-2xl saturate-150 opacity-30"
+        />
+      )}
+      <div className="pointer-events-none absolute inset-0 bg-[#0d0e14]/65 backdrop-blur-md" />
+
+      <div className="relative z-10 size-12 rounded-lg overflow-hidden bg-white/5 shrink-0 shadow-md ring-1 ring-white/10">
         {song?.album?.picUrl ? (
           <img
             src={song.platform === "local" ? song.album.picUrl : coverImage(song, 128)}
@@ -44,14 +56,14 @@ export function MiniPlayer() {
         )}
       </div>
 
-      <div className="min-w-0 flex-1">
+      <div className="relative z-10 min-w-0 flex-1">
         <p className="truncate text-[13px] font-semibold">{song?.name || "FlowSound"}</p>
-        <p className="truncate text-[11px] text-white/60 mt-0.5">
+        <p className="truncate text-[11px] text-white/65 mt-0.5">
           {lyric || song?.artists.map((a) => a.name).join(" / ") || "请先选择歌曲"}
         </p>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="relative z-10 flex items-center gap-1 shrink-0">
         <button
           type="button"
           disabled={!song}

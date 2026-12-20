@@ -348,6 +348,20 @@ class AudioPlayer {
     }
   }
 
+  ensureVisualizerAnalyser(): AnalyserNode | null {
+    const existing = getAnalyser();
+    if (existing) return existing;
+    if (!this.active || !this.loaded) return null;
+    // 仅对本机 Rust StreamProxy（自带完整 CORS 头）自动挂载旁路分析节点，避免跨域静音风险
+    if (this.lastUrl.startsWith("http://127.0.0.1:") && this.active.el.crossOrigin === "anonymous") {
+      const { enabled, bands } = useEQStore.getState();
+      if (setupEQForElement(this.active.el, bands, enabled)) {
+        return getAnalyser();
+      }
+    }
+    return null;
+  }
+
   private setupEQ(): boolean {
     if (!this.active) return false;
     const { enabled, bands } = useEQStore.getState();
@@ -543,7 +557,7 @@ class AudioPlayer {
             this.handingOff = true;
             state.nextSong();
           }
-          const index = lyricIndex(state.lyrics, time, state.currentLyricIndex);
+          const index = lyricIndex(state.lyrics, time + state.lyricOffset, state.currentLyricIndex);
           if (index !== state.currentLyricIndex) state.setCurrentLyricIndex(index);
         }
       } catch { /* ignore */ }

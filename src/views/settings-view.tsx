@@ -151,13 +151,13 @@ export function SettingsView() {
             )}
           </div>
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            主音源无版权或限流时自动并行请求此接口。支持模板变量
+            已内置网易云 / QQ / 酷狗跨平台并发兜底 + B 站公开音频流自动补位。如需优先使用自建解灰源，可填入接口模板（支持变量
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{name}"}</code>
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{artist}"}</code>
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{id}"}</code>
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{platform}"}</code>
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{br}"}</code>
-            ，返回纯 URL 或 JSON <code className="px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{ url }"}</code>。
+            ，返回纯 URL 或 JSON <code className="px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{ url }"}</code>）。
           </p>
           <input
             type="url"

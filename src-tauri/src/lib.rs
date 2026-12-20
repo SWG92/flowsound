@@ -156,6 +156,7 @@ async fn music_search(
         "netease" => providers::netease_search(&state.client, &keywords, page, limit, &cfg).await,
         "qq" => providers::qq_search(&state.client, &keywords, page, limit, &cfg).await,
         "kugou" => providers::kugou_search(&state.client, &keywords, page, limit, &cfg).await,
+        "bilibili" => providers::bilibili_search(&state.client, &keywords, page, limit).await,
         _ => Err("Unsupported platform".to_string()),
     }
 }
@@ -177,6 +178,7 @@ async fn music_lyric(
         "netease" => providers::netease_lyrics(&state.client, &id, &cfg).await,
         "qq" => providers::qq_lyrics(&state.client, &id, &cfg).await,
         "kugou" => providers::kugou_lyrics(&state.client, &id).await,
+        "local" => Ok(local_music::read_local_lyrics(&id, &state.proxy).await),
         _ => Ok(vec![]),
     }
 }
@@ -316,10 +318,9 @@ fn show_main(app: &AppHandle) {
 }
 
 pub fn run() {
-    let rt = tokio::runtime::Runtime::new().expect("Failed to create tokio runtime");
     let client = providers::build_client();
-    let proxy = rt
-        .block_on(StreamProxy::start(client.clone()))
+    let stream_client = providers::build_stream_client();
+    let proxy = tauri::async_runtime::block_on(StreamProxy::start(stream_client))
         .expect("Failed to start local stream proxy");
 
     tauri::Builder::default()

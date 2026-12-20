@@ -50,7 +50,20 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
 
   useEffect(() => {
     if (!desktop) return;
-    void windowIsMaximized().then(setMaximized).catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sync = () => {
+      void windowIsMaximized().then(setMaximized).catch(() => {});
+    };
+    sync();
+    const onResize = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(sync, 120);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (timer) clearTimeout(timer);
+    };
   }, [desktop]);
 
   useEffect(() => {

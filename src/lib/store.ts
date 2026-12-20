@@ -198,6 +198,7 @@ export interface PlayerState {
   lyricsLoading: boolean;
   currentLyricIndex: number;
   lyricTrans: boolean;
+  lyricOffset: number;
 
   // 音乐库
   favorites: number[];
@@ -250,6 +251,7 @@ export interface PlayerState {
   setLyrics: (lines: LyricLine[]) => void;
   setCurrentLyricIndex: (idx: number) => void;
   setLyricTrans: (v: boolean) => void;
+  setLyricOffset: (offset: number) => void;
 
   // 音乐库动作
   toggleFavorite: (song: Song) => void;
@@ -370,6 +372,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsLoading: false,
   currentLyricIndex: -1,
   lyricTrans: typeof initLyricTrans === "boolean" ? initLyricTrans : true,
+  lyricOffset: 0,
 
   favorites: initFavorites.map((s) => s.id),
   favoriteKeys: initFavorites.map(songKey),
@@ -469,9 +472,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       trialClip: false,
       queue: newQueue,
       queueIndex: index,
-      lyricsLoading: chosen.platform !== "local",
+      lyricsLoading: chosen.platform !== "bilibili",
       lyrics: [],
       currentLyricIndex: -1,
+      lyricOffset: 0,
       isLoading: false,
       sourceList: src,
       sourceIndex: srcIdx,
@@ -480,11 +484,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     setTrayState(true, chosen.name);
 
-    // 异步拉取歌词，不阻塞出声
+    // 异步拉取歌词，不阻塞出声（若音频由 B 站或自定义源兜底，优先保留原曲平台的官方同步歌词）
     void (async () => {
-      const target = resolved.matched.platform && resolved.matched.platform !== "custom"
-        ? resolved.matched
-        : chosen;
+      const target =
+        resolved.matched.platform &&
+        resolved.matched.platform !== "custom" &&
+        resolved.matched.platform !== "bilibili"
+          ? resolved.matched
+          : chosen;
       let lines = await fetchLyrics(target);
       if (!lines.length && songKey(target) !== songKey(chosen)) {
         lines = await fetchLyrics(chosen);
@@ -558,7 +565,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setCurrentTime: (t) => set((s) => ({
     currentTime: t,
-    currentLyricIndex: lyricIndex(s.lyrics, t, s.currentLyricIndex),
+    currentLyricIndex: lyricIndex(s.lyrics, t + s.lyricOffset, s.currentLyricIndex),
   })),
   setDuration: (d) => set({ duration: d }),
   toggleMute: () => get().setVolume(get().volume > 0 ? 0 : lastAudibleVolume),
@@ -583,8 +590,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ speed: s });
   },
   setAudioQuality: (q) => {
+    const prev = get().audioQuality;
     saveStorage(STORAGE_KEYS.audioQuality, q);
     set({ audioQuality: q });
+    if (prev !== q) {
+      clearDeadTracks();
+      const { currentSong, isLoading, currentTime, queue, sourceList } = get();
+      if (currentSong && currentSong.platform !== "local" && !isLoading) {
+        useToastStore.getState().showToast(`音质已切至${AUDIO_QUALITY[q].label}（${AUDIO_QUALITY[q].short}）`, "info");
+        void get().playSong(currentSong, queue, sourceList, {
+          freshUrl: true,
+          startAt: currentTime,
+          skipDeadCheck: true,
+        });
+      }
+    }
   },
   setTrialClip: (v) => set({ trialClip: v }),
   setSleepAtEndOfTrack: (v) => set({ sleepAtEndOfTrack: v }),
@@ -664,12 +684,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setLyrics: (lyrics) => set((s) => ({
     lyrics,
     lyricsLoading: false,
-    currentLyricIndex: lyricIndex(lyrics, s.currentTime),
+    currentLyricIndex: lyricIndex(lyrics, s.currentTime + s.lyricOffset),
   })),
   setCurrentLyricIndex: (idx) => set({ currentLyricIndex: idx }),
   setLyricTrans: (v) => {
     saveStorage(STORAGE_KEYS.lyricTrans, v);
     set({ lyricTrans: v });
+  },
+  setLyricOffset: (offset) => {
+    const clamped = Math.max(-10, Math.min(10, Math.round(offset * 10) / 10));
+    set((s) => ({
+      lyricOffset: clamped,
+      currentLyricIndex: lyricIndex(s.lyrics, s.currentTime + clamped),
+    }));
   },
 
   toggleFavorite: (song) => {

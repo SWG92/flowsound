@@ -110,8 +110,8 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
   const activePlat = (audioSource?.platform || currentSong?.platform || "netease") as MusicPlatform;
 
   const sourceChoices: MusicPlatform[] = hasCustom
-    ? ["netease", "qq", "kugou", "custom"]
-    : ["netease", "qq", "kugou"];
+    ? ["netease", "qq", "kugou", "bilibili", "custom"]
+    : ["netease", "qq", "kugou", "bilibili"];
 
   return (
     <footer
@@ -304,6 +304,24 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
                 audioPlayer.seek(v);
                 audioPlayer.setSeeking(false);
                 setDraggingTime(null);
+              }}
+              onPointerCancel={() => {
+                audioPlayer.setSeeking(false);
+                setDraggingTime(null);
+              }}
+              onBlur={() => {
+                if (draggingTime !== null) {
+                  audioPlayer.seek(draggingTime);
+                  audioPlayer.setSeeking(false);
+                  setDraggingTime(null);
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key.startsWith("Arrow")) {
+                  audioPlayer.seek(Number((e.target as HTMLInputElement).value));
+                  audioPlayer.setSeeking(false);
+                  setDraggingTime(null);
+                }
               }}
               style={{
                 background: `linear-gradient(to right, var(--accent) ${pct}%, var(--border-strong) ${pct}%)`,

@@ -3,7 +3,7 @@ import type { Song } from "./types";
 export type BlacklistEntry = number | string;
 export type PlayCounts = Record<string, number>;
 
-const SONG_KEY_RE = /^(?:netease|qq|kugou|local|custom):[a-zA-Z0-9_-]{1,128}$/;
+const SONG_KEY_RE = /^(?:netease|qq|kugou|bilibili|local|custom):[a-zA-Z0-9_-]{1,128}$/;
 
 export function songKey(song: Song) {
   return `${song.platform || "netease"}:${song.platformId || song.id}`;

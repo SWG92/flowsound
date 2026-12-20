@@ -99,12 +99,24 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
 
   await page.screenshot({ path: info.outputPath("home-dark.png") });
 
-  // 展开全屏沉浸页，验证对称播控与高对比歌词
+  // 展开全屏沉浸页，验证对称播控、实时声波与高对比歌词
   await bar.getByRole("button", { name: "展开全屏播放器" }).click();
   const lyrics = page.getByRole("region", { name: "同步歌词" });
   await expect(lyrics).toBeVisible();
   await expect(lyrics.locator('[aria-current="true"]')).toBeVisible();
   await page.screenshot({ path: info.outputPath("full-player.png") });
+
+  // 验证纯净禅意歌词模式（Z 键）与歌词偏移校准
+  await page.keyboard.press("z");
+  await expect(page.getByText(/退出纯净模式/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("full-player-zen.png") });
+  await page.keyboard.press("z");
+
+  await page.getByTitle("校准歌词时间偏移").click();
+  await page.getByRole("button", { name: "+0.5s" }).click();
+  await expect(page.getByTitle("校准歌词时间偏移")).toContainText("+0.5s");
+  await page.getByRole("button", { name: "归零" }).click();
+  await page.keyboard.press("Escape");
 
   // 点击歌词跳转并按 Esc 收起
   await lyrics.getByRole("button", { name: /落单的恋人最害怕圣诞节/ }).click();

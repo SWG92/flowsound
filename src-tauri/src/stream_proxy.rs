@@ -50,9 +50,9 @@ impl StreamProxy {
         };
 
         let app = Router::new()
-            .route("/local/audio/{id}", get(serve_local_audio))
-            .route("/local/cover/{id}", get(serve_local_cover))
-            .route("/proxy/audio/{token}", get(serve_remote_audio))
+            .route("/local/audio/{id}", get(serve_local_audio).options(cors_preflight))
+            .route("/local/cover/{id}", get(serve_local_cover).options(cors_preflight))
+            .route("/proxy/audio/{token}", get(serve_remote_audio).options(cors_preflight))
             .with_state(proxy.clone());
 
         tokio::spawn(async move {
@@ -128,6 +128,10 @@ fn parse_range(header_val: &str, total: u64) -> Option<(u64, u64)> {
 fn cors_headers(headers: &mut HeaderMap) {
     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static("Range, Content-Type"),
     );
@@ -135,6 +139,12 @@ fn cors_headers(headers: &mut HeaderMap) {
         header::ACCESS_CONTROL_EXPOSE_HEADERS,
         HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges"),
     );
+}
+
+async fn cors_preflight() -> Response {
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    cors_headers(resp.headers_mut());
+    resp
 }
 
 async fn serve_local_audio(

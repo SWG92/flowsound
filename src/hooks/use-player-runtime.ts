@@ -183,6 +183,14 @@ export function usePlayerRuntime(onFocusSearch: () => void) {
       } else if (e.key.toLowerCase() === "m") {
         e.preventDefault();
         s.toggleMute();
+      } else if ((e.key.toLowerCase() === "f" || e.key.toLowerCase() === "l") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (s.currentSong) {
+          e.preventDefault();
+          s.setShowFullPlayer(!s.showFullPlayer);
+        }
+      } else if (e.key.toLowerCase() === "q" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        s.setShowQueue(!s.showQueue);
       }
     };
     window.addEventListener("keydown", onKeyDown);

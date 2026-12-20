@@ -6,8 +6,8 @@ import { mergeSongs } from "@/lib/song-list";
 import { TrackTable } from "@/components/track-table";
 import type { MusicPlatform, Song } from "@/lib/types";
 
-type Tab = "all" | "netease" | "qq" | "kugou" | "local";
-const ONLINE: MusicPlatform[] = ["netease", "qq", "kugou"];
+type Tab = "all" | "netease" | "qq" | "kugou" | "bilibili" | "local";
+const ONLINE: MusicPlatform[] = ["netease", "qq", "kugou", "bilibili"];
 
 export function SearchView() {
   const query = usePlayerStore((s) => s.searchQuery);
@@ -63,16 +63,33 @@ export function SearchView() {
   const displayed = useMemo(() => {
     if (tab === "local") return localHits;
     if (tab === "all") {
-      return mergeSongs(localHits, byPlatform.netease ?? [], byPlatform.qq ?? [], byPlatform.kugou ?? []);
+      return mergeSongs(
+        localHits,
+        byPlatform.netease ?? [],
+        byPlatform.qq ?? [],
+        byPlatform.kugou ?? [],
+        byPlatform.bilibili ?? []
+      );
     }
     return byPlatform[tab] ?? [];
   }, [tab, byPlatform, localHits]);
 
   const tabs: { id: Tab; label: string; count: number }[] = [
-    { id: "all", label: "全部", count: mergeSongs(localHits, byPlatform.netease ?? [], byPlatform.qq ?? [], byPlatform.kugou ?? []).length },
+    {
+      id: "all",
+      label: "全部",
+      count: mergeSongs(
+        localHits,
+        byPlatform.netease ?? [],
+        byPlatform.qq ?? [],
+        byPlatform.kugou ?? [],
+        byPlatform.bilibili ?? []
+      ).length,
+    },
     { id: "netease", label: "网易云", count: (byPlatform.netease ?? []).length },
     { id: "qq", label: "QQ音乐", count: (byPlatform.qq ?? []).length },
     { id: "kugou", label: "酷狗", count: (byPlatform.kugou ?? []).length },
+    { id: "bilibili", label: "B站音频", count: (byPlatform.bilibili ?? []).length },
     ...(localHits.length > 0 ? [{ id: "local" as const, label: "本地", count: localHits.length }] : []),
   ];
 

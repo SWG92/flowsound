@@ -7,7 +7,7 @@ import type {
   SourcesConfig,
   SuggestResult,
 } from "./types";
-import type { AudioQuality } from "./constants";
+import { APP_INFO, type AudioQuality } from "./constants";
 
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -21,7 +21,7 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 // ==================== 窗口与桌面壳能力 ====================
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauri()) return "2.0.0";
+  if (!isTauri()) return APP_INFO.version;
   return tauriInvoke<string>("app_version");
 }
 
@@ -211,7 +211,8 @@ export async function fetchPlaylistSongs(id: string, force = false): Promise<Son
 
 export async function fetchLyrics(song: Song): Promise<LyricLine[]> {
   const platform = song.platform || "netease";
-  if (platform === "local" || platform === "custom") return [];
+  if (platform === "custom" || platform === "bilibili") return [];
+  if (platform === "local" && !isTauri()) return [];
   const id = song.platformId || String(song.id);
   const key = `${platform}:${id}`;
   const cached = lyricCache.get(key);
