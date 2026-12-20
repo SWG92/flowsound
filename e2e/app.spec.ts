@@ -132,8 +132,43 @@ async function setupRoutes(page: Page) {
         ],
       });
     }
+    if (fn === "suggest") {
+      return route.fulfill({
+        json: {
+          artists: [{ id: 2843, name: "孙燕姿" }],
+          songs: [{ name: "遇见", artist: "孙燕姿" }],
+        },
+      });
+    }
     if (fn === "search") {
-      return route.fulfill({ json: { songs: mockTracks, total: mockTracks.length, hasMore: false } });
+      const offset = Number(searchParams.get("offset") || 0);
+      const platform = searchParams.get("platform") || "netease";
+      if (offset === 0) {
+        return route.fulfill({
+          json: {
+            songs: mockTracks.map((t) => ({ ...t, platform })),
+            total: mockTracks.length + 1,
+            hasMore: true,
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          songs: [
+            {
+              id: 204,
+              name: "遇见",
+              artists: [{ id: 2843, name: "孙燕姿" }],
+              album: { id: 4, name: "The Moment", picUrl: "/icon-512.png" },
+              duration: seconds * 1000,
+              platform,
+              platformId: `${platform}-204`,
+            },
+          ],
+          total: mockTracks.length + 1,
+          hasMore: false,
+        },
+      });
     }
     return route.fulfill({ json: {} });
   });
@@ -166,13 +201,30 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   const slider = bar.getByRole("slider", { name: "播放进度" });
   await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(0.5);
 
-  // 打开队列抽屉确认包含整张榜单 3 首
+  // 打开队列抽屉确认包含整张榜单 3 首，验证下移排序与另存为歌单
   await bar.getByTitle("播放队列").click();
   const queueDrawer = page.getByRole("region", { name: "播放队列" });
   await expect(queueDrawer).toBeVisible();
   await expect(queueDrawer.getByText("共 3 首")).toBeVisible();
+  await queueDrawer.getByText("晴天").hover();
+  await queueDrawer.getByRole("button", { name: "下移 晴天" }).click();
+  const queueItemsText = await queueDrawer.locator('[draggable="true"]').allInnerTexts();
+  expect(queueItemsText[2]).toContain("晴天");
+  await queueDrawer.getByRole("button", { name: "另存为歌单" }).click();
+  await queueDrawer.getByRole("textbox", { name: "新歌单名称" }).fill("临时队列歌单");
+  await queueDrawer.getByRole("button", { name: "确认另存为歌单" }).click();
+  await expect(page.getByText("已将 3 首歌曲另存为歌单「临时队列歌单」")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(queueDrawer).toHaveCount(0);
+
+  // 验证睡眠定时倒计时徽章与关闭
+  await bar.getByRole("button", { name: "倍速与定时" }).click();
+  await bar.getByRole("button", { name: "15 分钟" }).click();
+  await expect(bar.getByRole("button", { name: "倍速与定时" })).toContainText("15m");
+  await bar.getByRole("button", { name: "倍速与定时" }).click();
+  await expect(bar.getByText(/剩余 \d+:\d{2}/)).toBeVisible();
+  await bar.getByRole("button", { name: "关闭定时" }).click();
+  await expect(bar.getByRole("button", { name: "倍速与定时" })).not.toContainText("15m");
 
   // 验证焦点在按钮上按 Space 不会双触发（单次暂停 + 单次恢复）
   const pauseBtn = bar.getByRole("button", { name: "暂停", exact: true });
@@ -239,7 +291,9 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "歌曲评论" })).toHaveCount(0);
 
-  // 验证点下一首正常切歌
+  // 验证点下一首正常切歌（因上方已将「晴天」下移至队尾，下一首应为「海屿你」，再下一首才是「晴天」）
+  await bar.getByRole("button", { name: "下一首" }).click();
+  await expect(bar.getByText("海屿你")).toBeVisible();
   await bar.getByRole("button", { name: "下一首" }).click();
   await expect(bar.getByText("晴天")).toBeVisible();
 
@@ -302,14 +356,34 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("home-light-rising.png") });
 
-  // 验证搜索热门歌手能展示结果（含多平台标签）
+  // 验证搜索框建议键盘导航（ArrowDown + Enter）、一键播放与分页「加载更多」
   const searchInput = page.getByPlaceholder(/搜索歌曲/);
+  await searchInput.click();
   await searchInput.fill("孙燕姿");
+  const suggestList = page.getByRole("listbox", { name: "搜索建议" });
+  await expect(suggestList).toBeVisible();
+  await searchInput.press("ArrowDown");
+  await expect(suggestList.getByRole("option", { name: "孙燕姿", exact: true })).toHaveAttribute("aria-selected", "true");
   await searchInput.press("Enter");
   await expect(page.getByRole("heading", { name: "「孙燕姿」" })).toBeVisible();
   await expect(page.getByText("落单恋人").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "播放全部" })).toBeVisible();
+  const loadMoreBtn = page.getByRole("button", { name: "加载更多" });
+  await expect(loadMoreBtn).toBeVisible();
+  await loadMoreBtn.click();
+  await expect(page.getByText("遇见").first()).toBeVisible();
+  await expect(loadMoreBtn).toHaveCount(0);
   await page.waitForTimeout(200);
   await page.screenshot({ path: info.outputPath("search-sunyanzi.png") });
+
+  // 验证窄视口下底部栏音量按钮与弹层可见可用
+  await page.setViewportSize({ width: 820, height: 720 });
+  const narrowVolBtn = bar.getByRole("button", { name: "调节音量" });
+  await expect(narrowVolBtn).toBeVisible();
+  await narrowVolBtn.click();
+  await expect(bar.getByRole("slider", { name: "音量" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("narrow-player-bar.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // 验证独立桌面歌词窗页面路由 (?window=lyrics) 配色选择器、字号选择器与锁定/解锁闭环（无毛玻璃底框开关、无拖动字样）
   await page.setViewportSize({ width: 800, height: 184 });

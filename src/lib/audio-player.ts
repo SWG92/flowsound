@@ -1,4 +1,4 @@
-import { lyricIndex } from "./lyric-time";
+import { LYRIC_LEAD_SEC, lyricIndex } from "./lyric-time";
 import { songKey, isBlocked } from "./song-list";
 import { playbackStep } from "./playback-order";
 import { resolveSongAudio } from "./backend";
@@ -629,8 +629,8 @@ class AudioPlayer {
             this.handingOff = true;
             state.nextSong();
           }
-          // 80ms 视觉提前量，让歌词高亮与人声节拍精准同步不拖拍
-          const index = lyricIndex(state.lyrics, time + 0.08, state.currentLyricIndex);
+          // 视觉提前量，让歌词高亮与人声节拍精准同步不拖拍
+          const index = lyricIndex(state.lyrics, time + LYRIC_LEAD_SEC, state.currentLyricIndex);
           if (index !== state.currentLyricIndex) state.setCurrentLyricIndex(index);
         }
       } catch { /* ignore */ }

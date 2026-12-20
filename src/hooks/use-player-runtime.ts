@@ -10,6 +10,8 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const volume = usePlayerStore((s) => s.volume);
   const speed = usePlayerStore((s) => s.speed);
+  const currentTime = usePlayerStore((s) => s.currentTime);
+  const duration = usePlayerStore((s) => s.duration);
   const replayNonce = usePlayerStore((s) => s.replayNonce);
   const lyrics = usePlayerStore((s) => s.lyrics);
   const currentLyricIndex = usePlayerStore((s) => s.currentLyricIndex);
@@ -167,12 +169,49 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
         artwork: currentSong.album?.picUrl ? [{ src: currentSong.album.picUrl, sizes: "512x512" }] : [],
       });
       navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
-      navigator.mediaSession.setActionHandler("play", () => usePlayerStore.getState().setPlaying(true));
-      navigator.mediaSession.setActionHandler("pause", () => usePlayerStore.getState().setPlaying(false));
-      navigator.mediaSession.setActionHandler("previoustrack", () => usePlayerStore.getState().prevSong());
-      navigator.mediaSession.setActionHandler("nexttrack", () => usePlayerStore.getState().nextSong());
+      const safeSet = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
+        try {
+          navigator.mediaSession.setActionHandler(action, handler);
+        } catch { /* ignore unsupported action */ }
+      };
+      safeSet("play", () => usePlayerStore.getState().setPlaying(true));
+      safeSet("pause", () => usePlayerStore.getState().setPlaying(false));
+      safeSet("previoustrack", () => usePlayerStore.getState().prevSong());
+      safeSet("nexttrack", () => usePlayerStore.getState().nextSong());
+      safeSet("seekto", (d) => {
+        if (typeof d.seekTime === "number") audioPlayer.seek(d.seekTime);
+      });
+      safeSet("seekbackward", (d) => {
+        audioPlayer.seek(Math.max(0, audioPlayer.getCurrentTime() - (d.seekOffset ?? 10)));
+      });
+      safeSet("seekforward", (d) => {
+        audioPlayer.seek(audioPlayer.getCurrentTime() + (d.seekOffset ?? 10));
+      });
     }
   }, [currentSong, isPlaying]);
+
+  // 同步系统 SMTC / MediaSession 播放进度
+  const posSecond = Math.floor(currentTime);
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== "function" ||
+      !currentSong ||
+      !Number.isFinite(duration) ||
+      duration <= 0
+    ) {
+      return;
+    }
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: speed || 1,
+        position: Math.max(0, Math.min(duration, currentTime)),
+      });
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSong, isPlaying, duration, speed, posSecond]);
 
   // 全局快捷键
   useEffect(() => {

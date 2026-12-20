@@ -20,6 +20,7 @@ import {
   PictureInPicture2,
   Minus,
   Square,
+  Copy,
   X,
   Sparkles,
   Disc3,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
+import { LYRIC_LEAD_SEC } from "@/lib/lyric-time";
 import { songKey } from "@/lib/song-list";
 import { PLATFORMS } from "@/lib/platforms/types";
 import { coverImage, fallbackCover } from "@/lib/utils";
@@ -39,6 +41,7 @@ import {
   setMiniMode,
   toggleDesktopLyrics,
   windowClose,
+  windowIsMaximized,
   windowMinimize,
   windowStartDragging,
   windowToggleMax,
@@ -100,8 +103,8 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
         const st = usePlayerStore.getState();
         const time =
           st.isPlaying && audioPlayer.isPlaying()
-            ? audioPlayer.getCurrentTime() + 0.08
-            : st.currentTime + 0.08;
+            ? audioPlayer.getCurrentTime() + LYRIC_LEAD_SEC
+            : st.currentTime + LYRIC_LEAD_SEC;
         for (let i = 0; i < syllables.length && i < nodes.length; i++) {
           const sy = syllables[i];
           const nextTime = syllables[i + 1]?.time ?? line.endTime ?? end ?? sy.time + 0.45;
@@ -144,8 +147,8 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
       const st = usePlayerStore.getState();
       const time =
         st.isPlaying && audioPlayer.isPlaying()
-          ? audioPlayer.getCurrentTime() + 0.08
-          : st.currentTime + 0.08;
+          ? audioPlayer.getCurrentTime() + LYRIC_LEAD_SEC
+          : st.currentTime + LYRIC_LEAD_SEC;
       const p = Math.max(0, Math.min(1, (time - line.time) / lineDur));
       sweepEl.style.setProperty("--line-p", `${(p * 100).toFixed(1)}%`);
       sweepEl.style.setProperty("--feather", p > 0 && p < 1 ? "8%" : "0%");
@@ -327,6 +330,7 @@ export function FullPlayer({
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [headerIdle, setHeaderIdle] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const [vinylMode, setVinylMode] = useState(() => {
     try { return localStorage.getItem("flowsound_vinyl_mode") === "1"; } catch { return false; }
   });
@@ -471,6 +475,26 @@ export function FullPlayer({
     };
   }, [open, isPlaying]);
 
+  const desktop = isTauri();
+
+  useEffect(() => {
+    if (!open || !desktop) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sync = () => {
+      void windowIsMaximized().then(setMaximized).catch(() => {});
+    };
+    sync();
+    const onResize = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(sync, 120);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (timer) clearTimeout(timer);
+    };
+  }, [open, desktop]);
+
   useEffect(
     () => () => {
       if (browseTimer.current) clearTimeout(browseTimer.current);
@@ -507,7 +531,6 @@ export function FullPlayer({
   const sourceChoices: MusicPlatform[] = hasCustom
     ? ["netease", "qq", "kugou", "bilibili", "custom"]
     : ["netease", "qq", "kugou", "bilibili"];
-  const desktop = isTauri();
   const inZen = zenMode && hasLyrics;
   const introGap =
     hasLyrics && lyricIdx < 0 && lyrics[0].time >= 4.5 && currentTime < lyrics[0].time - 0.1
@@ -675,11 +698,11 @@ export function FullPlayer({
               </button>
               <button
                 type="button"
-                title="最大化"
-                onClick={() => void windowToggleMax()}
+                title={maximized ? "还原" : "最大化"}
+                onClick={() => void windowToggleMax().then(setMaximized)}
                 className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
               >
-                <Square className="size-3" />
+                {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
               </button>
               <button
                 type="button"

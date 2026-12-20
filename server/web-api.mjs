@@ -598,7 +598,8 @@ export async function handleWebApiRequest(req, res) {
           else catalog.push(song);
         }
         const songs = [...free, ...catalog];
-        return sendJson(res, 200, { songs, total: data?.data?.total || songs.length, hasMore: false });
+        const total = data?.data?.total || songs.length;
+        return sendJson(res, 200, { songs, total, hasMore: page * limit < total });
       }
       if (platform === "qq") {
         return sendJson(res, 200, await searchQQ(kw));

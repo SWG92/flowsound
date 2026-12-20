@@ -1,53 +1,137 @@
-import { useEffect, useMemo, useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Play, RotateCw, Search, Shuffle } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { searchPlatform } from "@/lib/backend";
-import { mergeSongs } from "@/lib/song-list";
+import { mergeSongs, playableSongs } from "@/lib/song-list";
+import { shuffle } from "@/lib/roaming";
+import { PLATFORMS } from "@/lib/platforms/types";
 import { TrackTable } from "@/components/track-table";
 import type { MusicPlatform, Song } from "@/lib/types";
 
 type Tab = "all" | "netease" | "qq" | "kugou" | "bilibili" | "local";
 const ONLINE: MusicPlatform[] = ["netease", "qq", "kugou", "bilibili"];
+const PAGE_LIMIT = 25;
 
 export function SearchView() {
   const query = usePlayerStore((s) => s.searchQuery);
   const localSongs = usePlayerStore((s) => s.localSongs);
+  const playSong = usePlayerStore((s) => s.playSong);
+  const blacklist = usePlayerStore((s) => s.blacklist);
 
   const [tab, setTab] = useState<Tab>("all");
   const [byPlatform, setByPlatform] = useState<Record<string, Song[]>>({});
+  const [pages, setPages] = useState<Partial<Record<MusicPlatform, number>>>({});
+  const [hasMore, setHasMore] = useState<Partial<Record<MusicPlatform, boolean>>>({});
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [failed, setFailed] = useState<MusicPlatform[]>([]);
+  const reqGenRef = useRef(0);
 
   useEffect(() => {
     const q = query.trim();
+    const gen = ++reqGenRef.current;
     if (!q) {
       setByPlatform({});
+      setPages({});
+      setHasMore({});
       setFailed([]);
+      setLoading(false);
+      setLoadingMore(false);
+      setRetrying(false);
       return;
     }
-    let cancelled = false;
     setLoading(true);
+    setLoadingMore(false);
+    setRetrying(false);
     setByPlatform({});
+    setPages({});
+    setHasMore({});
     setFailed([]);
 
     let remaining = ONLINE.length;
     for (const p of ONLINE) {
-      void searchPlatform(p, q, 1, 25)
+      void searchPlatform(p, q, 1, PAGE_LIMIT)
         .then((res) => {
-          if (cancelled) return;
+          if (reqGenRef.current !== gen) return;
           setByPlatform((prev) => ({ ...prev, [p]: res.songs || [] }));
+          setPages((prev) => ({ ...prev, [p]: 1 }));
+          setHasMore((prev) => ({ ...prev, [p]: !!res.hasMore }));
         })
         .catch(() => {
-          if (cancelled) return;
-          setFailed((prev) => [...prev, p]);
+          if (reqGenRef.current !== gen) return;
+          setFailed((prev) => (prev.includes(p) ? prev : [...prev, p]));
         })
         .finally(() => {
-          if (cancelled) return;
+          if (reqGenRef.current !== gen) return;
           if (--remaining <= 0) setLoading(false);
         });
     }
-    return () => { cancelled = true; };
   }, [query]);
+
+  const retryFailed = useCallback(async () => {
+    const q = query.trim();
+    if (!q || !failed.length || retrying) return;
+    const gen = reqGenRef.current;
+    const targets = [...failed];
+    setRetrying(true);
+    setFailed([]);
+
+    await Promise.all(
+      targets.map((p) =>
+        searchPlatform(p, q, 1, PAGE_LIMIT)
+          .then((res) => {
+            if (reqGenRef.current !== gen) return;
+            setByPlatform((prev) => ({
+              ...prev,
+              [p]: mergeSongs(prev[p] ?? [], res.songs || []),
+            }));
+            setPages((prev) => ({ ...prev, [p]: 1 }));
+            setHasMore((prev) => ({ ...prev, [p]: !!res.hasMore }));
+          })
+          .catch(() => {
+            if (reqGenRef.current !== gen) return;
+            setFailed((prev) => (prev.includes(p) ? prev : [...prev, p]));
+          })
+      )
+    );
+    if (reqGenRef.current === gen) setRetrying(false);
+  }, [query, failed, retrying]);
+
+  const loadMore = useCallback(async () => {
+    const q = query.trim();
+    if (!q || loading || loadingMore || tab === "local") return;
+    const targets =
+      tab === "all"
+        ? ONLINE.filter((p) => hasMore[p])
+        : hasMore[tab]
+          ? [tab]
+          : [];
+    if (!targets.length) return;
+    const gen = reqGenRef.current;
+    setLoadingMore(true);
+
+    await Promise.all(
+      targets.map((p) => {
+        const nextPage = (pages[p] ?? 1) + 1;
+        return searchPlatform(p, q, nextPage, PAGE_LIMIT)
+          .then((res) => {
+            if (reqGenRef.current !== gen) return;
+            setByPlatform((prev) => ({
+              ...prev,
+              [p]: mergeSongs(prev[p] ?? [], res.songs || []),
+            }));
+            setPages((prev) => ({ ...prev, [p]: nextPage }));
+            setHasMore((prev) => ({ ...prev, [p]: !!res.hasMore }));
+          })
+          .catch(() => {
+            if (reqGenRef.current !== gen) return;
+            setFailed((prev) => (prev.includes(p) ? prev : [...prev, p]));
+          });
+      })
+    );
+    if (reqGenRef.current === gen) setLoadingMore(false);
+  }, [query, loading, loadingMore, tab, hasMore, pages]);
 
   const localHits = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -82,6 +166,22 @@ export function SearchView() {
     return byPlatform[tab] ?? [];
   }, [tab, byPlatform, localHits, allMerged]);
 
+  const playableDisplayed = useMemo(
+    () => playableSongs(displayed, blacklist),
+    [displayed, blacklist]
+  );
+
+  const canLoadMore =
+    tab === "all"
+      ? ONLINE.some((p) => !!hasMore[p])
+      : tab !== "local" && !!hasMore[tab];
+
+  const handlePlayAll = (doShuffle: boolean) => {
+    if (!playableDisplayed.length) return;
+    const queue = doShuffle ? shuffle(playableDisplayed) : playableDisplayed;
+    void playSong(queue[0], queue, queue);
+  };
+
   const tabs: { id: Tab; label: string; count: number }[] = [
     { id: "all", label: "全部", count: allMerged.length },
     { id: "netease", label: "网易云", count: (byPlatform.netease ?? []).length },
@@ -104,31 +204,63 @@ export function SearchView() {
   return (
     <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-baseline gap-2.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <h1 className="text-xl font-bold truncate">「{query}」</h1>
           {loading && <Loader2 className="size-4 animate-spin text-[var(--accent)]" />}
           {failed.length > 0 && !loading && (
-            <span className="text-xs text-[var(--text-muted)]">部分平台响应超时，已展示其余结果</span>
+            <div className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+              <span>{failed.map((p) => PLATFORMS[p]?.short ?? p).join("、")} 响应超时</span>
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => void retryFailed()}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer"
+              >
+                <RotateCw className={`size-3 ${retrying ? "animate-spin" : ""}`} />
+                重试
+              </button>
+            </div>
           )}
         </div>
 
-        <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              aria-pressed={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-                tab === t.id
-                  ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {t.label}
-              {t.count > 0 && <span className={`ml-1 tabular-nums ${tab === t.id ? "opacity-85" : "opacity-55"}`}>{t.count}</span>}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {playableDisplayed.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => handlePlayAll(false)}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 cursor-pointer shadow-sm"
+              >
+                <Play className="size-3.5 fill-current" />播放全部
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePlayAll(true)}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Shuffle className="size-3.5" />随机
+              </button>
+            </>
+          )}
+
+          <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  tab === t.id
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {t.label}
+                {t.count > 0 && <span className={`ml-1 tabular-nums ${tab === t.id ? "opacity-85" : "opacity-55"}`}>{t.count}</span>}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -137,6 +269,20 @@ export function SearchView() {
         showSource
         emptyText={loading ? "正在聚合搜索…" : "未找到匹配歌曲"}
       />
+
+      {canLoadMore && !loading && (
+        <div className="shrink-0 flex justify-center py-1.5">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+            className="inline-flex items-center gap-1.5 h-8 px-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer transition-colors"
+          >
+            {loadingMore && <Loader2 className="size-3.5 animate-spin" />}
+            {loadingMore ? "加载中…" : "加载更多"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

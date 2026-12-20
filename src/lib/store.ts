@@ -12,7 +12,7 @@ import type {
 import { STORAGE_KEYS, MAX_HISTORY, AUDIO_QUALITY, type AudioQuality } from "./constants";
 import { useToastStore } from "./toast-store";
 import { PLATFORMS } from "./platforms/types";
-import { lyricIndex } from "./lyric-time";
+import { LYRIC_LEAD_SEC, lyricIndex } from "./lyric-time";
 import { playbackStep, resetShuffle, scheduleNext } from "./playback-order";
 import {
   getPlayCount,
@@ -90,11 +90,25 @@ function loadStorage<T>(key: string, fallback: T): T {
   }
 }
 
+let lastQuotaWarnAt = 0;
+
 function saveStorage(key: string, value: unknown) {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch { /* ignore */ }
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : (err as { name?: string } | null)?.name;
+    if (name === "QuotaExceededError") {
+      const now = Date.now();
+      if (now - lastQuotaWarnAt >= 10_000) {
+        lastQuotaWarnAt = now;
+        useToastStore.getState().showToast(
+          "本地存储空间不足，部分记录可能无法保存，建议导出备份或清理历史",
+          "warning"
+        );
+      }
+    }
+  }
 }
 
 function isSong(v: unknown): v is Song {
@@ -645,6 +659,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       trialClip: false,
       replayNonce: get().replayNonce + 1,
     });
+    if (
+      get().lyrics.length === 0 &&
+      resolved.matched.platform &&
+      resolved.matched.platform !== "custom" &&
+      resolved.matched.platform !== "bilibili"
+    ) {
+      void fetchLyrics(resolved.matched)
+        .then((lines) => {
+          if (lines.length && get().currentSong === updated) {
+            get().setLyrics(lines);
+          }
+        })
+        .catch(() => {});
+    }
     useToastStore.getState().showToast(`已切换至${PLATFORMS[target]?.name ?? target}`, "success");
   },
 
@@ -663,7 +691,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setCurrentTime: (t) => set((s) => ({
     currentTime: t,
-    currentLyricIndex: lyricIndex(s.lyrics, t, s.currentLyricIndex),
+    currentLyricIndex: lyricIndex(s.lyrics, t + LYRIC_LEAD_SEC, s.currentLyricIndex),
   })),
   setDuration: (d) => set({ duration: d }),
   toggleMute: () => get().setVolume(get().volume > 0 ? 0 : lastAudibleVolume),
@@ -693,14 +721,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ audioQuality: q });
     if (prev !== q) {
       clearDeadTracks();
-      const { currentSong, isLoading, currentTime, queue, sourceList } = get();
+      const { currentSong, isLoading, isPlaying, currentTime, queue, sourceList } = get();
       if (currentSong && currentSong.platform !== "local" && !isLoading) {
         useToastStore.getState().showToast(`音质已切至${AUDIO_QUALITY[q].label}（${AUDIO_QUALITY[q].short}）`, "info");
-        void get().playSong(currentSong, queue, sourceList, {
-          freshUrl: true,
-          startAt: currentTime,
-          skipDeadCheck: true,
-        });
+        if (isPlaying) {
+          void get().playSong(currentSong, queue, sourceList, {
+            freshUrl: true,
+            startAt: currentTime,
+            skipDeadCheck: true,
+          });
+        } else {
+          invalidateResolvedAudio(currentSong);
+          const cleared: Song = { ...currentSong, url: undefined };
+          set({ currentSong: cleared });
+        }
       }
     }
   },
@@ -782,7 +816,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setLyrics: (lyrics) => set((s) => ({
     lyrics,
     lyricsLoading: false,
-    currentLyricIndex: lyricIndex(lyrics, s.currentTime),
+    currentLyricIndex: lyricIndex(lyrics, s.currentTime + LYRIC_LEAD_SEC),
   })),
   setCurrentLyricIndex: (idx) => set({ currentLyricIndex: idx }),
   setLyricTrans: (v) => {

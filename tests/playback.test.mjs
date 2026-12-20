@@ -376,3 +376,91 @@ test("server/web-api.mjs 支持 B站/stream 安全校验且拦截非法 bvid", a
   assert.equal(urlStatus, 400);
   assert.match(urlBody, /Invalid bvid/);
 });
+
+test("歌词同步统一使用 LYRIC_LEAD_SEC 提前量，消除 80ms 回跳抖动", async () => {
+  const { LYRIC_LEAD_SEC } = await import("@/lib/lyric-time");
+  assert.equal(LYRIC_LEAD_SEC, 0.08);
+  state().setLyrics([
+    { time: 10, text: "第一句" },
+    { time: 15, text: "第二句" },
+  ]);
+  state().setCurrentTime(9.95);
+  assert.equal(state().currentLyricIndex, 0);
+  state().setCurrentTime(9.9);
+  assert.equal(state().currentLyricIndex, -1);
+  state().setCurrentTime(14.95);
+  assert.equal(state().currentLyricIndex, 1);
+});
+
+test("网页端 resolveSongAudio 按 audioQuality 传递对应比特率参数", async () => {
+  const { resolveSongAudio } = await import("@/lib/backend");
+  const seen = [];
+  respond = (p) => {
+    if (p.fn === "song/url") {
+      seen.push(p.br);
+      return { data: [{ url: `https://example.test/${p.id}-${p.br}.mp3` }] };
+    }
+    return [];
+  };
+  const s = song(401);
+  await resolveSongAudio(s, "smooth");
+  await resolveSongAudio(s, "standard");
+  await resolveSongAudio(s, "high");
+  await resolveSongAudio(s, "lossless");
+  assert.deepEqual(seen, ["96000", "128000", "320000", "999000"]);
+});
+
+test("暂停态切换音质不误起播且切源时自动补拉缺失歌词", async () => {
+  let urlCalls = 0;
+  let lyricCalls = 0;
+  respond = ({ fn, id }) => {
+    if (fn === "song/url") {
+      urlCalls++;
+      return { data: [{ url: `https://example.test/${id}.mp3` }] };
+    }
+    if (fn === "lyric") {
+      lyricCalls++;
+      return lyricCalls >= 2 ? [{ time: 1, text: "补拉的歌词" }] : [];
+    }
+    return [];
+  };
+
+  const s = song(501);
+  await state().playSong(s, [s], [s]);
+  await setImmediate();
+  assert.equal(state().lyrics.length, 0);
+  assert.equal(state().isPlaying, true);
+
+  // 暂停态切音质：保持暂停、清空旧 URL、不立即重新拉流起播
+  state().setPlaying(false);
+  const callsBeforeQuality = urlCalls;
+  state().setAudioQuality("lossless");
+  await setImmediate();
+  assert.equal(state().isPlaying, false);
+  assert.equal(state().currentSong?.url, undefined);
+  assert.equal(urlCalls, callsBeforeQuality);
+
+  // 切源：原歌词为空时应自动补拉新平台歌词
+  await state().switchSource("qq");
+  await setImmediate();
+  assert.equal(lyricCalls >= 2, true);
+  assert.equal(state().lyrics[0]?.text, "补拉的歌词");
+});
+
+test("队列上下移动 reorderQueue 与另存为歌单正常", () => {
+  const q = [song(601), song(602), song(603)];
+  usePlayerStore.setState({ queue: q, queueIndex: 0, currentSong: q[0] });
+
+  state().reorderQueue(1, 2);
+  assert.deepEqual(state().queue.map((s) => s.id), [601, 603, 602]);
+  state().reorderQueue(2, 0);
+  assert.deepEqual(state().queue.map((s) => s.id), [602, 601, 603]);
+  assert.equal(state().queueIndex, 1);
+
+  const created = state().createPlaylist("队列快照");
+  assert.ok(created);
+  const added = state().addSongsToPlaylist(created.id, state().queue);
+  assert.equal(added, 3);
+  const savedPl = state().playlists.find((p) => p.id === created.id);
+  assert.deepEqual(savedPl?.songs.map((s) => s.id), [602, 601, 603]);
+});

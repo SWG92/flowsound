@@ -63,6 +63,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
   const [focused, setFocused] = useState(false);
   const [history, setHistory] = useState<string[]>(() => loadSearchHistory());
   const [suggest, setSuggest] = useState<SuggestResult>({ artists: [], songs: [] });
+  const [activeIdx, setActiveIdx] = useState(-1);
   const [maximized, setMaximized] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const desktop = isTauri();
@@ -93,12 +94,28 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
     const q = input.trim();
     if (!q || !focused) {
       setSuggest({ artists: [], songs: [] });
+      setActiveIdx(-1);
       return;
     }
+    let cancelled = false;
     const t = setTimeout(() => {
-      void suggestMusic(q).then(setSuggest).catch(() => {});
+      void suggestMusic(q)
+        .then((res) => {
+          if (!cancelled) {
+            setSuggest(res);
+            setActiveIdx(-1);
+          }
+        })
+        .catch(() => {});
     }, 220);
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [input, focused]);
+
+  useEffect(() => {
+    setActiveIdx(-1);
   }, [input, focused]);
 
   useEffect(() => {
@@ -127,6 +144,12 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
     saveSearchHistory([]);
   };
 
+  const removeHistory = (item: string) => {
+    const next = history.filter((h) => h !== item);
+    setHistory(next);
+    saveSearchHistory(next);
+  };
+
   const handleToggleMax = async () => {
     const m = await windowToggleMax();
     setMaximized(m);
@@ -137,7 +160,11 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
     setMiniStore(enabled);
   };
 
-  const hasSuggest = focused && (suggest.songs.length > 0 || suggest.artists.length > 0);
+  const suggestItems = [
+    ...suggest.artists.map((a) => ({ kind: "artist" as const, query: a.name })),
+    ...suggest.songs.map((s) => ({ kind: "song" as const, query: `${s.name} ${s.artist}`.trim() })),
+  ];
+  const hasSuggest = focused && suggestItems.length > 0;
   const showQuickDrop = focused && !input.trim();
 
   return (
@@ -193,9 +220,27 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             onFocus={() => setFocused(true)}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
+              if (e.nativeEvent.isComposing) return;
+              if (hasSuggest && e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIdx((prev) => (prev + 1) % suggestItems.length);
+                return;
+              }
+              if (hasSuggest && e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIdx((prev) => (prev <= 0 ? suggestItems.length - 1 : prev - 1));
+                return;
+              }
+              if (e.key === "Enter") {
+                if (activeIdx >= 0 && suggestItems[activeIdx]) {
+                  submit(suggestItems[activeIdx].query);
+                } else {
+                  submit();
+                }
+              }
               if (e.key === "Escape") {
                 setFocused(false);
+                setActiveIdx(-1);
                 searchInputRef.current?.blur();
               }
             }}
@@ -233,14 +278,29 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {history.map((h) => (
-                    <button
+                    <span
                       key={h}
-                      type="button"
-                      onClick={() => submit(h)}
-                      className="px-2.5 py-1 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      className="inline-flex items-center rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors pl-2.5 pr-1 py-0.5 gap-1"
                     >
-                      {h}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => submit(h)}
+                        className="cursor-pointer py-0.5"
+                      >
+                        {h}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`删除搜索记录 ${h}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeHistory(h);
+                        }}
+                        className="size-4 rounded-full grid place-items-center text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-active)] cursor-pointer"
+                      >
+                        <X className="size-2.5" />
+                      </button>
+                    </span>
                   ))}
                 </div>
               </div>
@@ -266,40 +326,61 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
         )}
 
         {hasSuggest && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1.5 z-50">
+          <div
+            role="listbox"
+            aria-label="搜索建议"
+            className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1.5 z-50"
+          >
             {suggest.artists.length > 0 && (
               <div className="mb-1">
                 <p className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">歌手</p>
-                {suggest.artists.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => submit(a.name)}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <UserRound className="size-3.5 text-[var(--text-muted)]" />
-                    <span className="truncate">{a.name}</span>
-                  </button>
-                ))}
+                {suggest.artists.map((a, idx) => {
+                  const selected = activeIdx === idx;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onClick={() => submit(a.name)}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                        selected ? "bg-[var(--bg-hover)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <UserRound className={`size-3.5 ${selected ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`} />
+                      <span className="truncate">{a.name}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
             {suggest.songs.length > 0 && (
               <div>
                 <p className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">单曲</p>
-                {suggest.songs.map((s, idx) => (
-                  <button
-                    key={`${s.name}-${idx}`}
-                    type="button"
-                    onClick={() => submit(`${s.name} ${s.artist}`.trim())}
-                    className="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Disc3 className="size-3.5 text-[var(--text-muted)] shrink-0" />
-                      <span className="truncate text-[var(--text-primary)]">{s.name}</span>
-                    </span>
-                    <span className="truncate text-[var(--text-secondary)] max-w-[40%] shrink-0">{s.artist}</span>
-                  </button>
-                ))}
+                {suggest.songs.map((s, idx) => {
+                  const flatIdx = suggest.artists.length + idx;
+                  const selected = activeIdx === flatIdx;
+                  return (
+                    <button
+                      key={`${s.name}-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onMouseEnter={() => setActiveIdx(flatIdx)}
+                      onClick={() => submit(`${s.name} ${s.artist}`.trim())}
+                      className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                        selected ? "bg-[var(--bg-hover)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Disc3 className={`size-3.5 shrink-0 ${selected ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`} />
+                        <span className={`truncate ${selected ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}`}>{s.name}</span>
+                      </span>
+                      <span className="truncate text-[var(--text-secondary)] max-w-[40%] shrink-0">{s.artist}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

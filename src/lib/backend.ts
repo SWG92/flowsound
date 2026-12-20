@@ -9,7 +9,7 @@ import type {
   SourcesConfig,
   SuggestResult,
 } from "./types";
-import { APP_INFO, type AudioQuality } from "./constants";
+import { APP_INFO, AUDIO_QUALITY, type AudioQuality } from "./constants";
 
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -358,7 +358,7 @@ export async function resolveSongAudio(
         fn: "song/url",
         platform,
         id,
-        br: "320000",
+        br: AUDIO_QUALITY[quality]?.bitrate ?? "320000",
         ...(song.name ? { name: song.name } : {}),
         ...(artist ? { artist } : {}),
         ...(song.duration ? { duration: String(song.duration) } : {}),
