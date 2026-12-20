@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use futures_util::StreamExt;
-use reqwest::header::{COOKIE, REFERER, USER_AGENT};
+use reqwest::header::{COOKIE, ORIGIN, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::config;
 use crate::models::{LyricLine, Song, SourcesConfig};
@@ -14,6 +16,12 @@ use crate::providers;
 use crate::stream_proxy::StreamProxy;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+static INDEX_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
+
+fn index_lock() -> &'static AsyncMutex<()> {
+    INDEX_LOCK.get_or_init(|| AsyncMutex::new(()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,11 +60,20 @@ pub fn make_song_key(song: &Song) -> String {
     format!("{plat}:{pid}")
 }
 
+fn is_windows_reserved_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_uppercase().as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    )
+}
+
 fn sanitize_filename(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
-            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\n' | '\r' | '\t' => ' ',
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\n' | '\r' | '\t' | '\0' => ' ',
             _ => c,
         })
         .collect();
@@ -65,7 +82,12 @@ fn sanitize_filename(name: &str) -> String {
     if trimmed.is_empty() {
         "track".to_string()
     } else {
-        trimmed.chars().take(90).collect()
+        let base: String = trimmed.chars().take(90).collect();
+        if is_windows_reserved_name(&base) {
+            format!("_{base}")
+        } else {
+            base
+        }
     }
 }
 
@@ -114,12 +136,18 @@ pub fn load_index(app: &AppHandle) -> Vec<DownloadedRecord> {
 fn save_index(app: &AppHandle, list: &[DownloadedRecord]) -> Result<(), String> {
     let path = index_path(app)?;
     let json = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
     if path.exists() {
-        let _ = fs::remove_file(&path);
+        if let Err(e) = fs::remove_file(&path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
     }
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 fn guess_ext(content_type: &str, raw_url: &str) -> &'static str {
@@ -208,9 +236,15 @@ pub async fn download_song(
     let dl_id = fnv1a_hex(&key);
 
     // 若已下载且文件仍在磁盘上，直接返回
-    let mut records = load_index(app);
-    if let Some(existing) = records.iter().find(|r| r.song_key == key && Path::new(&r.file_path).is_file()) {
-        return Ok(existing.clone());
+    {
+        let _guard = index_lock().lock().await;
+        let records = load_index(app);
+        if let Some(existing) = records
+            .iter()
+            .find(|r| r.song_key == key && Path::new(&r.file_path).is_file())
+        {
+            return Ok(existing.clone());
+        }
     }
 
     // 1. 解析可用最高音质流（跳过自身缓存确保拿到有效上游 URL）
@@ -236,11 +270,17 @@ pub async fn download_song(
     });
 
     // 2. 流式下载音频到 .part 临时文件再原子落盘
+    if !resolved.raw_url.starts_with("http://") && !resolved.raw_url.starts_with("https://") {
+        return Err("无效的音频下载地址".to_string());
+    }
     let mut req = stream_client
         .get(&resolved.raw_url)
         .header(USER_AGENT, UA);
     if let Some(ref r) = providers::referer_for_source(&resolved.source) {
         req = req.header(REFERER, r);
+        if r.contains("bilibili.com") {
+            req = req.header(ORIGIN, "https://www.bilibili.com");
+        }
     }
     if resolved.source == "netease" && !cfg.netease_cookie.trim().is_empty() {
         req = req.header(COOKIE, cfg.netease_cookie.trim());
@@ -263,8 +303,23 @@ pub async fn download_song(
         .unwrap_or("")
         .to_string();
     let ext = guess_ext(&ct, &resolved.raw_url);
-    let final_path = dir.join(format!("{stem}.{ext}"));
-    let part_path = dir.join(format!("{stem}.{ext}.part"));
+    let candidate_path = dir.join(format!("{stem}.{ext}"));
+    let has_collision = {
+        let _guard = index_lock().lock().await;
+        load_index(app).iter().any(|r| {
+            r.song_key != key
+                && Path::new(&r.file_path)
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&candidate_path.to_string_lossy())
+        })
+    };
+    let final_path = if has_collision {
+        let suffix: String = dl_id.chars().rev().take(6).collect();
+        dir.join(format!("{stem} ({suffix}).{ext}"))
+    } else {
+        candidate_path
+    };
+    let part_path = dir.join(format!("{stem}.{}.{ext}.part", uuid::Uuid::new_v4().simple()));
 
     let mut file = tokio::fs::File::create(&part_path)
         .await
@@ -277,11 +332,16 @@ pub async fn download_song(
             let _ = fs::remove_file(&part_path);
             format!("下载流中断: {e}")
         })?;
+        total_bytes = total_bytes.saturating_add(data.len() as u64);
+        if total_bytes > MAX_DOWNLOAD_BYTES {
+            drop(file);
+            let _ = fs::remove_file(&part_path);
+            return Err("下载文件超过 256MB 安全上限，已中止".to_string());
+        }
         file.write_all(&data).await.map_err(|e| {
             let _ = fs::remove_file(&part_path);
             format!("写入磁盘失败: {e}")
         })?;
-        total_bytes += data.len() as u64;
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
@@ -375,9 +435,13 @@ pub async fn download_song(
         song: offline_song,
     };
 
-    records.retain(|r| r.song_key != key);
-    records.insert(0, record.clone());
-    let _ = save_index(app, &records);
+    {
+        let _guard = index_lock().lock().await;
+        let mut records = load_index(app);
+        records.retain(|r| r.song_key != key);
+        records.insert(0, record.clone());
+        save_index(app, &records)?;
+    }
 
     Ok(record)
 }
@@ -387,11 +451,16 @@ pub async fn delete_downloaded(
     proxy: &StreamProxy,
     song_key: &str,
 ) -> Result<bool, String> {
-    let mut records = load_index(app);
-    let Some(pos) = records.iter().position(|r| r.song_key == song_key) else {
-        return Ok(false);
+    let rec = {
+        let _guard = index_lock().lock().await;
+        let mut records = load_index(app);
+        let Some(pos) = records.iter().position(|r| r.song_key == song_key) else {
+            return Ok(false);
+        };
+        let rec = records.remove(pos);
+        save_index(app, &records)?;
+        rec
     };
-    let rec = records.remove(pos);
     let _ = fs::remove_file(&rec.file_path);
     if let Some(ref lp) = rec.lrc_path {
         let _ = fs::remove_file(lp);
@@ -402,6 +471,5 @@ pub async fn delete_downloaded(
     proxy.downloaded_map.write().await.remove(&rec.song_key);
     proxy.local_files.write().await.remove(&rec.dl_id);
     proxy.local_covers.write().await.remove(&rec.dl_id);
-    save_index(app, &records)?;
     Ok(true)
 }

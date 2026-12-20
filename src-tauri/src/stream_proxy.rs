@@ -240,6 +240,10 @@ async fn serve_remote_audio(
         }
     };
 
+    if !target.url.starts_with("http://") && !target.url.starts_with("https://") {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
     let mut req = state.client.get(&target.url).header(
         header::USER_AGENT,
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",

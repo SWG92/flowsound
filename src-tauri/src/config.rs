@@ -1,9 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 use crate::models::SourcesConfig;
+
+static FILE_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 const LIBRARY_KEYS: &[&str] = &[
     "flowsound_playlists",
@@ -15,15 +18,25 @@ const LIBRARY_KEYS: &[&str] = &[
 ];
 
 fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
+    let _guard = FILE_WRITE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|e| e.to_string())?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let tmp = target.with_extension(format!("{}.tmp", std::process::id()));
+    let tmp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     fs::write(&tmp, content).map_err(|e| e.to_string())?;
     if target.exists() {
-        let _ = fs::remove_file(target);
+        if let Err(e) = fs::remove_file(target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
     }
-    fs::rename(&tmp, target).map_err(|e| e.to_string())
+    fs::rename(&tmp, target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -42,6 +55,10 @@ pub fn sources_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 pub fn window_state_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("window-state.json"))
+}
+
+pub fn lyrics_window_state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("lyrics-window-state.json"))
 }
 
 /// 首次启动 Tauri 2.0 时，若旧版 Electron（%APPDATA%\flowsound-desktop\library.json）存在数据，自动无损迁移。

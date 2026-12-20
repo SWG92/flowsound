@@ -246,4 +246,47 @@ test("Vercel Serverless API 入口 (api/music & api/music/comments) 路由契约
 
   const unknownFn = await runHandler(musicHandler, "/api/music?fn=unknown-action");
   assert.equal(unknownFn.statusCode, 404);
+
+  const badId = await runHandler(musicHandler, "/api/music?fn=playlist/detail&id=../../etc");
+  assert.equal(badId.statusCode, 400);
+
+  const badSongId = await runHandler(musicHandler, "/api/music?fn=song/url&platform=netease&id=abc");
+  assert.equal(badSongId.statusCode, 400);
+
+  const badMethod = await (async () => {
+    let statusCode = 200;
+    let body = "";
+    const res = {
+      set statusCode(v) { statusCode = v; },
+      get statusCode() { return statusCode; },
+      setHeader() {},
+      end(str) { body = str; },
+    };
+    await musicHandler({ method: "POST", url: "/api/music?fn=playlist/detail&id=3778678" }, res);
+    return { statusCode, body };
+  })();
+  assert.equal(badMethod.statusCode, 405);
+});
+
+test("悬浮歌词配色与字号偏好校验、范围钳制与持久化正常", async () => {
+  const {
+    clampLyricsSize,
+    normalizeLyricsColor,
+    loadFloatingLyricsPref,
+    saveFloatingLyricsPref,
+    lyricsTextStyle,
+  } = await import("@/lib/floating-lyrics-pref");
+
+  assert.equal(clampLyricsSize(8), 16);
+  assert.equal(clampLyricsSize(99), 40);
+  assert.equal(clampLyricsSize("invalid", 26), 26);
+  assert.equal(normalizeLyricsColor("#22C55E"), "#22c55e");
+  assert.equal(normalizeLyricsColor("gradient"), "gradient");
+  assert.equal(normalizeLyricsColor("javascript:alert(1)"), "#ffffff");
+
+  saveFloatingLyricsPref({ size: 34, color: "#fde68a" });
+  assert.deepEqual(loadFloatingLyricsPref(), { size: 34, color: "#fde68a" });
+  const styled = lyricsTextStyle({ size: 34, color: "#fde68a" });
+  assert.equal(styled.style.fontSize, 34);
+  assert.equal(styled.style.color, "#fde68a");
 });

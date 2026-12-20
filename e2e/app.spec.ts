@@ -262,8 +262,34 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("home-light-rising.png") });
 
-  // 验证独立桌面歌词窗页面路由 (?window=lyrics) 正常渲染与交互
+  // 验证独立桌面歌词窗页面路由 (?window=lyrics) 配色选择器、字号选择器与锁定/解锁闭环（无毛玻璃底框开关）
+  await page.setViewportSize({ width: 800, height: 184 });
   await page.goto("/?window=lyrics");
   await expect(page.getByText("FlowSound · 流动之声")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("desktop-lyrics-route.png") });
+  await expect(page.getByTitle(/毛玻璃/)).toHaveCount(0);
+
+  // 悬停显示控制栏 -> 点击调色盘按钮选择预设与自定义颜色
+  await page.mouse.move(400, 90);
+  await page.getByRole("button", { name: "歌词配色" }).click();
+  await expect(page.getByRole("region", { name: "选择歌词颜色" })).toBeVisible();
+  await page.getByRole("button", { name: "暖阳金" }).click();
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: info.outputPath("desktop-lyrics-color.png") });
+
+  // 点击字号大小按钮调节字号
+  await page.getByRole("button", { name: "字号大小" }).click();
+  await expect(page.getByRole("region", { name: "调整歌词字号" })).toBeVisible();
+  await page.getByRole("button", { name: "大", exact: true }).click();
+  await expect(page.getByText("32px")).toBeVisible();
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: info.outputPath("desktop-lyrics-size.png") });
+
+  // 点击锁定位置 -> 悬停仍可清晰看到并点击「已锁定位置 · 点击解锁」解锁恢复控制栏
+  await page.getByRole("button", { name: "锁定歌词位置" }).click();
+  const unlockBtn = page.getByRole("button", { name: "解锁桌面歌词" });
+  await expect(unlockBtn).toBeVisible();
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: info.outputPath("desktop-lyrics-locked.png") });
+  await unlockBtn.click();
+  await expect(page.getByRole("button", { name: "锁定歌词位置" })).toBeVisible();
 });

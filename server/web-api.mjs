@@ -102,13 +102,17 @@ async function filterPlayableNetease(tracks) {
 }
 
 export async function handleWebApiRequest(req, res) {
+  const method = String(req.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    return sendJson(res, 405, { error: "Method not allowed" });
+  }
   const rawUrl = req.url || "";
   const parsed = new URL(rawUrl, "http://127.0.0.1");
   try {
     const fn = parsed.searchParams.get("fn") || "";
     if (parsed.pathname === "/api/music/comments" || fn === "comments") {
       const id = parsed.searchParams.get("id") || "";
-      if (!/^\d+$/.test(id)) return sendJson(res, 200, { hotComments: [], comments: [] });
+      if (!/^\d{1,16}$/.test(id)) return sendJson(res, 200, { hotComments: [], comments: [] });
       const data = await fetchJson(
         `https://music.163.com/api/v1/resource/comments/R_SO_4_${id}?limit=30&offset=0`,
         { Referer: "https://music.163.com/" }
@@ -121,8 +125,9 @@ export async function handleWebApiRequest(req, res) {
 
     if (fn === "playlist/detail") {
       const id = parsed.searchParams.get("id") || "";
+      if (!/^\d{1,16}$/.test(id)) return sendJson(res, 400, { error: "Invalid playlist id" });
       const data = await fetchJson(
-        `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=200`,
+        `https://music.163.com/api/v6/playlist/detail?id=${id}&n=200`,
         { Referer: "https://music.163.com/" }
       );
       const raw = (data?.playlist?.tracks || [])
@@ -197,17 +202,20 @@ export async function handleWebApiRequest(req, res) {
     if (fn === "song/url") {
       const platform = parsed.searchParams.get("platform") || "netease";
       const id = parsed.searchParams.get("id") || "";
-      const br = parsed.searchParams.get("br") || "320000";
+      const brRaw = parsed.searchParams.get("br") || "320000";
+      const br = /^\d{5,7}$/.test(brRaw) ? brRaw : "320000";
       if (platform === "kugou") {
+        if (!/^[a-fA-F0-9]{16,64}$/.test(id)) return sendJson(res, 400, { error: "Invalid hash" });
         const data = await fetchJson(
-          `https://m.kugou.com/app/i/getSongInfo.php?hash=${encodeURIComponent(id)}&cmd=playInfo`,
+          `https://m.kugou.com/app/i/getSongInfo.php?hash=${id}&cmd=playInfo`,
           { Referer: "https://m.kugou.com/" }
         );
         return sendJson(res, 200, { data: [{ url: cleanHttps(data?.url || "") }] });
       }
+      if (!/^\d{1,16}$/.test(id)) return sendJson(res, 400, { error: "Invalid song id" });
       const fetchNe = async (rate) => {
         const d = await fetchJson(
-          `https://music.163.com/api/song/enhance/player/url?ids=[${encodeURIComponent(id)}]&br=${rate}`,
+          `https://music.163.com/api/song/enhance/player/url?ids=[${id}]&br=${rate}`,
           { Referer: "https://music.163.com/" }
         );
         const it = d?.data?.[0];
@@ -225,8 +233,9 @@ export async function handleWebApiRequest(req, res) {
       const platform = parsed.searchParams.get("platform") || "netease";
       const id = parsed.searchParams.get("id") || "";
       if (platform === "netease") {
+        if (!/^\d{1,16}$/.test(id)) return sendJson(res, 200, []);
         const data = await fetchJson(
-          `https://music.163.com/api/song/lyric?lv=1&tv=-1&id=${encodeURIComponent(id)}`,
+          `https://music.163.com/api/song/lyric?lv=1&tv=-1&id=${id}`,
           { Referer: "https://music.163.com/" }
         );
         return sendJson(res, 200, parseLrcServer(data?.lrc?.lyric || "", data?.tlyric?.lyric || ""));

@@ -385,27 +385,51 @@ struct DesktopLyricsStateResp {
     payload: Option<DesktopLyricsPayload>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedPoint {
+    x: i32,
+    y: i32,
+}
+
+fn is_point_visible_on_monitors(win: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
+    let Ok(monitors) = win.available_monitors() else {
+        return false;
+    };
+    monitors.iter().any(|m| {
+        let w = m.work_area();
+        let left = w.position.x - 160;
+        let top = w.position.y - 40;
+        let right = w.position.x + w.size.width as i32 - 80;
+        let bottom = w.position.y + w.size.height as i32 - 60;
+        x >= left && x <= right && y >= top && y <= bottom
+    })
+}
+
 /// 必须在 async 上下文中创建/切换 WebView2 二级窗口，防止 Windows 主线程同步死锁。
 async fn open_or_toggle_desktop_lyrics(app: AppHandle, force_open: bool) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("desktop-lyrics") {
         let visible = win.is_visible().unwrap_or(false);
         if visible && !force_open {
+            if let Ok(pos) = win.outer_position() {
+                if let Ok(path) = config::lyrics_window_state_path(&app) {
+                    if let Ok(json) = serde_json::to_string(&SavedPoint { x: pos.x, y: pos.y }) {
+                        let _ = std::fs::write(path, json);
+                    }
+                }
+            }
             let _ = win.hide();
             let _ = app.emit("desktop-lyrics-visible", false);
             return Ok(false);
         }
+        // 永远保持窗口可响应悬停与解锁点击，避免锁死成不可交互透明块
         let _ = win.set_ignore_cursor_events(false);
         if let Some(st) = app.try_state::<AppState>() {
-            if let Ok(mut lk) = st.lyrics_locked.lock() {
-                *lk = false;
-            }
             if let Ok(guard) = st.last_lyrics.lock() {
                 if let Some(payload) = guard.clone() {
                     let _ = win.emit("desktop-lyrics-update", payload);
                 }
             }
         }
-        let _ = app.emit("desktop-lyrics-lock", false);
         let _ = win.set_always_on_top(true);
         let _ = win.show();
         let _ = app.emit("desktop-lyrics-visible", true);
@@ -418,7 +442,7 @@ async fn open_or_toggle_desktop_lyrics(app: AppHandle, force_open: bool) -> Resu
         WebviewUrl::App("index.html?window=lyrics".into()),
     )
     .title("FlowSound 桌面歌词")
-    .inner_size(780.0, 128.0)
+    .inner_size(800.0, 184.0)
     .resizable(false)
     .decorations(false)
     .transparent(true)
@@ -430,26 +454,47 @@ async fn open_or_toggle_desktop_lyrics(app: AppHandle, force_open: bool) -> Resu
     .build()
     .map_err(|e| format!("创建桌面歌词窗口失败: {e}"))?;
 
-    let monitor = app
-        .get_webview_window("main")
-        .and_then(|m| m.current_monitor().ok().flatten())
-        .or_else(|| win.current_monitor().ok().flatten())
-        .or_else(|| win.primary_monitor().ok().flatten());
+    let mut positioned = false;
+    if let Ok(path) = config::lyrics_window_state_path(&app) {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(saved) = serde_json::from_str::<SavedPoint>(&raw) {
+                if is_point_visible_on_monitors(&win, saved.x, saved.y) {
+                    let _ = win.set_position(PhysicalPosition::new(saved.x, saved.y));
+                    positioned = true;
+                }
+            }
+        }
+    }
 
-    if let Some(monitor) = monitor {
-        let work = monitor.work_area();
-        let scale = monitor.scale_factor();
-        let w = (780.0 * scale).round() as i32;
-        let h = (128.0 * scale).round() as i32;
-        let x = work.position.x + (work.size.width as i32 - w) / 2;
-        let y = work.position.y + work.size.height as i32 - h - (42.0 * scale).round() as i32;
-        let _ = win.set_position(PhysicalPosition::new(x, y));
+    if !positioned {
+        let monitor = app
+            .get_webview_window("main")
+            .and_then(|m| m.current_monitor().ok().flatten())
+            .or_else(|| win.current_monitor().ok().flatten())
+            .or_else(|| win.primary_monitor().ok().flatten());
+
+        if let Some(monitor) = monitor {
+            let work = monitor.work_area();
+            let scale = monitor.scale_factor();
+            let w = (800.0 * scale).round() as i32;
+            let h = (184.0 * scale).round() as i32;
+            let x = work.position.x + (work.size.width as i32 - w) / 2;
+            let y = work.position.y + work.size.height as i32 - h - (28.0 * scale).round() as i32;
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
     }
 
     let h_ev = app.clone();
     let w_ev = win.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    win.on_window_event(move |event| match event {
+        WindowEvent::Moved(pos) => {
+            if let Ok(path) = config::lyrics_window_state_path(&h_ev) {
+                if let Ok(json) = serde_json::to_string(&SavedPoint { x: pos.x, y: pos.y }) {
+                    let _ = std::fs::write(path, json);
+                }
+            }
+        }
+        WindowEvent::CloseRequested { api, .. } => {
             let quitting = h_ev
                 .try_state::<AppState>()
                 .and_then(|st| st.quitting.lock().ok().map(|q| *q))
@@ -460,8 +505,10 @@ async fn open_or_toggle_desktop_lyrics(app: AppHandle, force_open: bool) -> Resu
                 let _ = h_ev.emit("desktop-lyrics-visible", false);
             }
         }
+        _ => {}
     });
 
+    let _ = win.set_ignore_cursor_events(false);
     let _ = win.set_always_on_top(true);
     let _ = win.show();
     let _ = app.emit("desktop-lyrics-visible", true);
@@ -502,7 +549,8 @@ fn set_desktop_lyrics_lock(
         *lk = locked;
     }
     if let Some(win) = app.get_webview_window("desktop-lyrics") {
-        win.set_ignore_cursor_events(locked).map_err(|e| e.to_string())?;
+        // 仅由前端锁定拖动并收起播控条，不启用整窗鼠标穿透，保证悬停时始终可一键解锁
+        let _ = win.set_ignore_cursor_events(false);
         let _ = app.emit("desktop-lyrics-lock", locked);
         return Ok(locked);
     }
@@ -738,14 +786,18 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
-            // 恢复上次窗口状态（并在关闭时根据设置最小化到托盘）
+            // 恢复上次窗口状态（并在关闭时根据设置最小化到托盘；若旧副屏已拔除则自动居中防止窗口飞出屏外）
             if let Some(win) = app.get_webview_window("main") {
                 if let Ok(path) = config::window_state_path(&handle) {
                     if let Ok(raw) = std::fs::read_to_string(path) {
                         if let Ok(saved) = serde_json::from_str::<SavedBounds>(&raw) {
                             if saved.width >= 380 && saved.height >= 560 {
                                 let _ = win.set_size(PhysicalSize::new(saved.width, saved.height));
-                                let _ = win.set_position(PhysicalPosition::new(saved.x, saved.y));
+                                if is_point_visible_on_monitors(&win, saved.x, saved.y) {
+                                    let _ = win.set_position(PhysicalPosition::new(saved.x, saved.y));
+                                } else {
+                                    let _ = win.center();
+                                }
                                 if saved.maximized {
                                     let _ = win.maximize();
                                 }

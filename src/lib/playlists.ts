@@ -22,7 +22,9 @@ export function loadPlaylists(): Playlist[] {
 }
 
 export function writePlaylists(items: Playlist[]) {
-  localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(items));
+  try {
+    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(items));
+  } catch { /* ignore quota errors */ }
   window.dispatchEvent(new Event(changed));
   scheduleDesktopLibrarySave();
 }

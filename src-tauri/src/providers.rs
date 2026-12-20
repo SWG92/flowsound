@@ -210,7 +210,8 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
     let mut offset_sec: f64 = 0.0;
     for raw_line in lrc.lines() {
         let line = raw_line.trim();
-        if let Some(inner) = line.strip_prefix("[offset:").and_then(|s| s.strip_suffix(']')) {
+        let lower = line.to_ascii_lowercase();
+        if let Some(inner) = lower.strip_prefix("[offset:").and_then(|s| s.strip_suffix(']')) {
             if let Ok(ms) = inner.trim().parse::<f64>() {
                 offset_sec = (ms / 1000.0).clamp(-15.0, 15.0);
                 break;
@@ -614,12 +615,19 @@ pub async fn netease_search(
     })
 }
 
+fn is_numeric_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
 async fn netease_song_url_with_br(
     client: &reqwest::Client,
     song_id: &str,
     br: &str,
     cfg: &SourcesConfig,
 ) -> Result<(String, Option<i64>, bool), String> {
+    if !is_numeric_id(song_id) {
+        return Ok((String::new(), None, false));
+    }
     let url = format!(
         "https://music.163.com/api/song/enhance/player/url?ids=[{song_id}]&br={br}"
     );
@@ -670,6 +678,9 @@ pub async fn netease_song_url(
 }
 
 pub async fn netease_lyrics(client: &reqwest::Client, song_id: &str, cfg: &SourcesConfig) -> Result<Vec<LyricLine>, String> {
+    if !is_numeric_id(song_id) {
+        return Ok(vec![]);
+    }
     let url = format!("https://music.163.com/api/song/lyric?lv=1&tv=-1&id={song_id}");
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
     let lrc = data
@@ -694,6 +705,9 @@ pub async fn netease_playlist_with_meta(
     list_id: &str,
     cfg: &SourcesConfig,
 ) -> Result<(String, Vec<Song>), String> {
+    if !is_numeric_id(list_id) {
+        return Err("无效的歌单 ID".to_string());
+    }
     let url = format!("https://music.163.com/api/v6/playlist/detail?id={list_id}&n=1000");
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
     let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
@@ -717,16 +731,25 @@ pub async fn netease_playlist_with_meta(
 }
 
 pub async fn netease_comments(client: &reqwest::Client, song_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
+    if !is_numeric_id(song_id) {
+        return Ok(serde_json::json!({ "hotComments": [], "comments": [] }));
+    }
     let url = format!("https://music.163.com/api/v1/resource/comments/R_SO_4_{song_id}?limit=30&offset=0");
     fetch_netease(client, &url, &cfg.netease_cookie).await
 }
 
 pub async fn netease_artist(client: &reqwest::Client, artist_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
+    if !is_numeric_id(artist_id) {
+        return Err("无效的歌手 ID".to_string());
+    }
     let url = format!("https://music.163.com/api/v1/artist/{artist_id}");
     fetch_netease(client, &url, &cfg.netease_cookie).await
 }
 
 pub async fn netease_album(client: &reqwest::Client, album_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
+    if !is_numeric_id(album_id) {
+        return Err("无效的专辑 ID".to_string());
+    }
     let url = format!("https://music.163.com/api/v1/album/{album_id}");
     fetch_netease(client, &url, &cfg.netease_cookie).await
 }
@@ -1443,6 +1466,16 @@ pub async fn custom_source_url(
     let tpl = template.trim();
     if tpl.is_empty() || (!tpl.starts_with("http://") && !tpl.starts_with("https://")) {
         return Ok(String::new());
+    }
+    if let Ok(parsed) = reqwest::Url::parse(tpl) {
+        if let Some(host) = parsed.host_str() {
+            let h = host.to_ascii_lowercase();
+            if h == "169.254.169.254" || h == "metadata.google.internal" {
+                return Err("不允许访问云元数据地址".to_string());
+            }
+        }
+    } else {
+        return Err("自定义音源 URL 格式无效".to_string());
     }
     let artist = song.artists.first().map(|a| a.name.as_str()).unwrap_or("");
     let platform = song.platform.as_deref().unwrap_or("netease");

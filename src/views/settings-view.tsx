@@ -387,8 +387,8 @@ export function SettingsView({
                 <p className="text-sm font-medium">悬浮歌词窗</p>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {isTauri()
-                    ? "独立置顶透明桌面歌词，支持悬停拖动、字号配色切换与鼠标穿透锁定"
-                    : "在窗口内显示可拖动磨砂悬浮歌词条"}
+                    ? "独立置顶透明桌面歌词，支持悬停拖动、自选颜色/字号与一键锁定解锁"
+                    : "在窗口内显示可拖动悬浮歌词条，支持自选颜色、字号与位置锁定"}
                 </p>
               </div>
               <button
