@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   AccentPreset,
   AppRoute,
+  DownloadedRecord,
   LyricLine,
   MusicPlatform,
   PlayMode,
@@ -23,10 +24,14 @@ import {
   type PlayCounts,
 } from "./song-list";
 import {
+  deleteDownloadedTrack,
+  downloadSongToDisk,
   fetchLyrics,
+  getDownloadsSummary,
   getLocalMusic,
   getSourcesConfig,
   invalidateResolvedAudio,
+  isTauri,
   prefetchSongAudio,
   resolveSongAudio,
   saveSourcesConfig,
@@ -239,7 +244,6 @@ export interface PlayerState {
   lyricsLoading: boolean;
   currentLyricIndex: number;
   lyricTrans: boolean;
-  lyricOffset: number;
 
   // 音乐库
   favorites: number[];
@@ -251,9 +255,14 @@ export interface PlayerState {
   playCounts: PlayCounts;
   playlists: Playlist[];
 
-  // 本地音乐与音源配置
+  // 本地音乐、离线下载与音源配置
   localSongs: Song[];
   localScanning: boolean;
+  downloads: DownloadedRecord[];
+  downloadedKeys: string[];
+  downloadsDir: string;
+  downloadsTotalBytes: number;
+  downloadingKeys: string[];
   sourcesConfig: SourcesConfig;
 
   // UI 面板与外观
@@ -292,7 +301,6 @@ export interface PlayerState {
   setLyrics: (lines: LyricLine[]) => void;
   setCurrentLyricIndex: (idx: number) => void;
   setLyricTrans: (v: boolean) => void;
-  setLyricOffset: (offset: number) => void;
 
   // 音乐库动作
   toggleFavorite: (song: Song) => void;
@@ -310,10 +318,13 @@ export interface PlayerState {
   reorderPlaylist: (id: string, from: number, to: number) => void;
   refreshLibraryFromStorage: () => void;
 
-  // 本地音乐与音源设置
+  // 本地音乐、离线下载与音源设置
   initSources: () => Promise<void>;
   updateSourcesConfig: (patch: Partial<SourcesConfig>) => Promise<void>;
   rescanLocalMusic: () => Promise<void>;
+  refreshDownloads: () => Promise<void>;
+  downloadSong: (song: Song) => Promise<void>;
+  deleteDownloaded: (songKeyStr: string) => Promise<void>;
 
   // 外观与面板
   setShowQueue: (v: boolean) => void;
@@ -328,6 +339,7 @@ const DEFAULT_SOURCES: SourcesConfig = {
   qqCookie: "",
   customSourceUrl: "",
   localFolders: [],
+  downloadDir: "",
   closeAction: "tray",
 };
 
@@ -413,7 +425,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsLoading: false,
   currentLyricIndex: -1,
   lyricTrans: typeof initLyricTrans === "boolean" ? initLyricTrans : true,
-  lyricOffset: 0,
 
   favorites: initFavorites.map((s) => s.id),
   favoriteKeys: initFavorites.map(songKey),
@@ -426,6 +437,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   localSongs: [],
   localScanning: false,
+  downloads: [],
+  downloadedKeys: [],
+  downloadsDir: "",
+  downloadsTotalBytes: 0,
+  downloadingKeys: [],
   sourcesConfig: DEFAULT_SOURCES,
 
   showQueue: false,
@@ -522,7 +538,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       lyricsLoading: chosen.platform !== "bilibili",
       lyrics: [],
       currentLyricIndex: -1,
-      lyricOffset: 0,
       isLoading: false,
       sourceList: src,
       sourceIndex: srcIdx,
@@ -613,7 +628,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setCurrentTime: (t) => set((s) => ({
     currentTime: t,
-    currentLyricIndex: lyricIndex(s.lyrics, t + s.lyricOffset, s.currentLyricIndex),
+    currentLyricIndex: lyricIndex(s.lyrics, t, s.currentLyricIndex),
   })),
   setDuration: (d) => set({ duration: d }),
   toggleMute: () => get().setVolume(get().volume > 0 ? 0 : lastAudibleVolume),
@@ -732,19 +747,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setLyrics: (lyrics) => set((s) => ({
     lyrics,
     lyricsLoading: false,
-    currentLyricIndex: lyricIndex(lyrics, s.currentTime + s.lyricOffset),
+    currentLyricIndex: lyricIndex(lyrics, s.currentTime),
   })),
   setCurrentLyricIndex: (idx) => set({ currentLyricIndex: idx }),
   setLyricTrans: (v) => {
     saveStorage(STORAGE_KEYS.lyricTrans, v);
     set({ lyricTrans: v });
-  },
-  setLyricOffset: (offset) => {
-    const clamped = Math.max(-10, Math.min(10, Math.round(offset * 10) / 10));
-    set((s) => ({
-      lyricOffset: clamped,
-      currentLyricIndex: lyricIndex(s.lyrics, s.currentTime + clamped),
-    }));
   },
 
   toggleFavorite: (song) => {
@@ -917,11 +925,85 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     try {
       const cfg = await getSourcesConfig();
       set({ sourcesConfig: cfg });
+      await get().refreshDownloads();
       if (cfg.localFolders.length > 0) {
         const tracks = await getLocalMusic();
         set({ localSongs: tracks });
       }
     } catch { /* ignore */ }
+  },
+
+  refreshDownloads: async () => {
+    if (!isTauri()) return;
+    try {
+      const summary = await getDownloadsSummary();
+      set({
+        downloads: summary.items,
+        downloadedKeys: summary.items.map((i) => i.songKey),
+        downloadsDir: summary.dir,
+        downloadsTotalBytes: summary.totalBytes,
+      });
+    } catch { /* ignore */ }
+  },
+
+  downloadSong: async (song) => {
+    if (song.platform === "local") {
+      useToastStore.getState().showToast("该歌曲已在本地曲库中", "info");
+      return;
+    }
+    const key = songKey(song);
+    if (get().downloadedKeys.includes(key)) {
+      useToastStore.getState().showToast(`「${song.name}」已下载到本地，断网也能直接播`, "info");
+      return;
+    }
+    if (get().downloadingKeys.includes(key)) return;
+
+    // 网页端变体：解析流后触发浏览器下载
+    if (!isTauri()) {
+      set((s) => ({ downloadingKeys: [...s.downloadingKeys, key] }));
+      try {
+        const resolved = await resolveSongAudio(song, get().audioQuality);
+        if (!resolved?.url) throw new Error("暂无可下载音源");
+        const a = document.createElement("a");
+        a.href = resolved.url;
+        a.download = `${song.artists.map((ar) => ar.name).join("、")} - ${song.name}.mp3`;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.click();
+        useToastStore.getState().showToast(`已开始下载「${song.name}」`, "success");
+      } catch (e) {
+        useToastStore.getState().showToast(e instanceof Error ? e.message : "下载失败", "error");
+      } finally {
+        set((s) => ({ downloadingKeys: s.downloadingKeys.filter((k) => k !== key) }));
+      }
+      return;
+    }
+
+    // 桌面端变体：Rust 引擎落盘 + 自动保存 .lrc 歌词与封面，离线自动优先秒播
+    set((s) => ({ downloadingKeys: [...s.downloadingKeys, key] }));
+    useToastStore.getState().showToast(`正在下载「${song.name}」到本地…`, "info");
+    try {
+      await downloadSongToDisk(song, get().audioQuality);
+      invalidateResolvedAudio(song);
+      await get().refreshDownloads();
+      useToastStore.getState().showToast(`已离线保存「${song.name}」（含歌词与封面）`, "success");
+    } catch (e) {
+      useToastStore.getState().showToast(e instanceof Error ? e.message : "下载失败，请稍后重试", "error");
+    } finally {
+      set((s) => ({ downloadingKeys: s.downloadingKeys.filter((k) => k !== key) }));
+    }
+  },
+
+  deleteDownloaded: async (key) => {
+    try {
+      const ok = await deleteDownloadedTrack(key);
+      if (ok) {
+        await get().refreshDownloads();
+        useToastStore.getState().showToast("已删除本地离线文件", "info");
+      }
+    } catch {
+      useToastStore.getState().showToast("删除本地文件失败", "error");
+    }
   },
 
   updateSourcesConfig: async (patch) => {

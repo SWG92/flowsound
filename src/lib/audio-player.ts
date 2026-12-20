@@ -597,7 +597,7 @@ class AudioPlayer {
             this.handingOff = true;
             state.nextSong();
           }
-          const index = lyricIndex(state.lyrics, time + state.lyricOffset, state.currentLyricIndex);
+          const index = lyricIndex(state.lyrics, time, state.currentLyricIndex);
           if (index !== state.currentLyricIndex) state.setCurrentLyricIndex(index);
         }
       } catch { /* ignore */ }

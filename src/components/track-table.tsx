@@ -10,6 +10,8 @@ import {
   Trash2,
   Loader2,
   Music2,
+  Download,
+  CheckCircle2,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
@@ -53,10 +55,15 @@ export function TrackTable({
   const addSongsToPlaylist = usePlayerStore((s) => s.addSongsToPlaylist);
   const removeSongFromPlaylist = usePlayerStore((s) => s.removeSongFromPlaylist);
   const favoriteKeys = usePlayerStore((s) => s.favoriteKeys);
+  const downloadedKeys = usePlayerStore((s) => s.downloadedKeys);
+  const downloadingKeys = usePlayerStore((s) => s.downloadingKeys);
+  const downloadSong = usePlayerStore((s) => s.downloadSong);
   const blacklist = usePlayerStore((s) => s.blacklist);
   const showToast = useToastStore((s) => s.showToast);
 
   const favSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys]);
+  const dlSet = useMemo(() => new Set(downloadedKeys), [downloadedKeys]);
+  const dlingSet = useMemo(() => new Set(downloadingKeys), [downloadingKeys]);
   const visible = useMemo(() => playableSongs(songs, blacklist), [songs, blacklist]);
 
   const [menuSong, setMenuSong] = useState<{ song: Song; x: number; y: number } | null>(null);
@@ -105,6 +112,8 @@ export function TrackTable({
             const key = songKey(song);
             const active = !!currentSong && songKey(currentSong) === key;
             const fav = favSet.has(key);
+            const downloaded = dlSet.has(key);
+            const downloading = dlingSet.has(key);
             const plat = PLATFORMS[song.platform || "netease"];
             const tag = song.format || (showSource ? plat?.short : "");
 
@@ -196,6 +205,30 @@ export function TrackTable({
 
                 {/* 快捷操作 */}
                 <div className="flex items-center justify-end gap-0.5">
+                  {song.platform !== "local" && (
+                    <button
+                      type="button"
+                      disabled={downloading}
+                      title={downloaded ? "已离线下载" : "下载离线听"}
+                      aria-label={downloaded ? `已下载 ${song.name}` : `下载 ${song.name}`}
+                      onClick={(e) => { e.stopPropagation(); void downloadSong(song); }}
+                      className={`size-7 rounded-md grid place-items-center cursor-pointer transition-opacity ${
+                        downloaded
+                          ? "text-emerald-400 opacity-100"
+                          : downloading
+                            ? "text-[var(--accent)] opacity-100"
+                            : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {downloading ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : downloaded ? (
+                        <CheckCircle2 className="size-3.5" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={fav ? "取消收藏" : "收藏"}
@@ -261,6 +294,19 @@ export function TrackTable({
               <Heart className="size-3.5 text-[var(--text-secondary)]" />
               {favSet.has(songKey(menuSong.song)) ? "取消收藏" : "收藏"}
             </button>
+            {menuSong.song.platform !== "local" && (
+              <button
+                type="button"
+                onClick={() => {
+                  void downloadSong(menuSong.song);
+                  setMenuSong(null);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              >
+                <Download className="size-3.5 text-[var(--text-secondary)]" />
+                {dlSet.has(songKey(menuSong.song)) ? "已离线下载" : "下载离线收听"}
+              </button>
+            )}
             {playlistId && (
               <button
                 type="button"

@@ -178,11 +178,17 @@ pub async fn scan_folders(folders: &[String], proxy: &StreamProxy) -> Vec<Song> 
 
     {
         let mut guard = proxy.local_files.write().await;
-        *guard = files_map;
+        guard.retain(|k, _| k.starts_with("dl_"));
+        for (k, v) in files_map {
+            guard.insert(k, v);
+        }
     }
     {
         let mut guard = proxy.local_covers.write().await;
-        *guard = covers_map;
+        guard.retain(|k, _| k.starts_with("dl_"));
+        for (k, v) in covers_map {
+            guard.insert(k, v);
+        }
     }
 
     songs

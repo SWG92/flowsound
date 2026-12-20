@@ -1,4 +1,6 @@
 import type {
+  DownloadedRecord,
+  DownloadsSummary,
   LyricLine,
   MusicPlatform,
   ResolvedAudio,
@@ -142,6 +144,7 @@ const DEFAULT_SOURCES: SourcesConfig = {
   qqCookie: "",
   customSourceUrl: "",
   localFolders: [],
+  downloadDir: "",
   closeAction: "tray",
 };
 
@@ -184,6 +187,27 @@ export async function getLocalMusic(): Promise<Song[]> {
 export async function scanLocalMusic(): Promise<Song[]> {
   if (!isTauri()) return [];
   return tauriInvoke<Song[]>("scan_local_music");
+}
+
+// ==================== 离线下载管理 ====================
+
+export async function getDownloadsSummary(): Promise<DownloadsSummary> {
+  if (!isTauri()) return { dir: "", totalBytes: 0, items: [] };
+  return tauriInvoke<DownloadsSummary>("get_downloads");
+}
+
+export async function downloadSongToDisk(song: Song, quality: AudioQuality): Promise<DownloadedRecord> {
+  return tauriInvoke<DownloadedRecord>("download_song_cmd", { song, quality });
+}
+
+export async function deleteDownloadedTrack(key: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  return tauriInvoke<boolean>("delete_downloaded_cmd", { songKey: key });
+}
+
+export async function openDownloadsFolder(): Promise<void> {
+  if (!isTauri()) return;
+  await tauriInvoke<void>("open_downloads_dir");
 }
 
 // ==================== 音乐 API（Tauri Rust / 浏览器回退） ====================

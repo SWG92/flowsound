@@ -22,8 +22,9 @@ import {
   Square,
   X,
   Sparkles,
-  Clock,
   Disc3,
+  Download,
+  CheckCircle2,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
@@ -33,6 +34,7 @@ import { coverImage, fallbackCover } from "@/lib/utils";
 import {
   isTauri,
   setMiniMode,
+  toggleDesktopLyrics,
   windowClose,
   windowMinimize,
   windowStartDragging,
@@ -79,8 +81,7 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
 
     const draw = () => {
       const st = usePlayerStore.getState();
-      const rawTime = st.isPlaying && audioPlayer.isPlaying() ? audioPlayer.getCurrentTime() : st.currentTime;
-      const time = rawTime + st.lyricOffset;
+      const time = st.isPlaying && audioPlayer.isPlaying() ? audioPlayer.getCurrentTime() : st.currentTime;
       const words = line.syllables;
       let idx = words ? 0 : Math.max(0, Math.min(nodes.length, 1 + Math.floor((time - line.time) / step)));
       if (words) while (idx < words.length && words[idx].time <= time) idx++;
@@ -92,11 +93,7 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
     };
     draw();
     const unsub = usePlayerStore.subscribe((s, p) => {
-      if (
-        s.isPlaying !== p.isPlaying ||
-        s.lyricOffset !== p.lyricOffset ||
-        (!s.isPlaying && s.currentTime !== p.currentTime)
-      ) {
+      if (s.isPlaying !== p.isPlaying || (!s.isPlaying && s.currentTime !== p.currentTime)) {
         cancelAnimationFrame(frame);
         draw();
       }
@@ -137,10 +134,7 @@ const LyricRow = memo(function LyricRow({
       data-past={past ? "true" : undefined}
       data-credit={credit ? "true" : undefined}
       data-depth={depth}
-      onClick={() => {
-        const offset = usePlayerStore.getState().lyricOffset;
-        audioPlayer.seek(Math.max(0, line.time - offset));
-      }}
+      onClick={() => audioPlayer.seek(line.time)}
     >
       {active ? <KaraokeLine line={line} end={end} /> : line.text}
       {showTrans && line.transText && <span className="fs-lyric-trans">{line.transText}</span>}
@@ -150,9 +144,11 @@ const LyricRow = memo(function LyricRow({
 
 interface FullPlayerProps {
   onOpenEQ: () => void;
+  floatingLyricsOn?: boolean;
+  onToggleFloatingLyrics?: () => void;
 }
 
-export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
+export function FullPlayer({ onOpenEQ, floatingLyricsOn = false, onToggleFloatingLyrics }: FullPlayerProps) {
   const open = usePlayerStore((s) => s.showFullPlayer);
   const setOpen = usePlayerStore((s) => s.setShowFullPlayer);
   const currentSong = usePlayerStore((s) => s.currentSong);
@@ -167,10 +163,12 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const lyricIdx = usePlayerStore((s) => s.currentLyricIndex);
   const lyricTrans = usePlayerStore((s) => s.lyricTrans);
-  const lyricOffset = usePlayerStore((s) => s.lyricOffset);
   const showQueue = usePlayerStore((s) => s.showQueue);
   const hasCustom = usePlayerStore((s) => !!s.sourcesConfig.customSourceUrl.trim());
   const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
+  const isDownloaded = usePlayerStore((s) => (s.currentSong ? s.downloadedKeys.includes(songKey(s.currentSong)) : false));
+  const isDownloading = usePlayerStore((s) => (s.currentSong ? s.downloadingKeys.includes(songKey(s.currentSong)) : false));
+  const downloadSong = usePlayerStore((s) => s.downloadSong);
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const nextSong = usePlayerStore((s) => s.nextSong);
@@ -180,7 +178,6 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const toggleMute = usePlayerStore((s) => s.toggleMute);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
   const setLyricTrans = usePlayerStore((s) => s.setLyricTrans);
-  const setLyricOffset = usePlayerStore((s) => s.setLyricOffset);
   const setShowQueue = usePlayerStore((s) => s.setShowQueue);
   const switchSource = usePlayerStore((s) => s.switchSource);
   const setMiniStore = usePlayerStore((s) => s.setMiniMode);
@@ -190,7 +187,6 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const [mobileTab, setMobileTab] = useState<"cover" | "lyrics">("lyrics");
   const [showComments, setShowComments] = useState(false);
   const [sourceMenu, setSourceMenu] = useState(false);
-  const [offsetMenu, setOffsetMenu] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [vinylMode, setVinylMode] = useState(() => {
     try { return localStorage.getItem("flowsound_vinyl_mode") === "1"; } catch { return false; }
@@ -216,7 +212,6 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   useEffect(() => {
     setBrowsing(false);
     setSourceMenu(false);
-    setOffsetMenu(false);
   }, [currentKey]);
 
   useEffect(() => {
@@ -229,7 +224,6 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
       const inInput = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
       if (e.key === "Escape") {
         if (showComments) setShowComments(false);
-        else if (offsetMenu) setOffsetMenu(false);
         else if (zenMode) setZenMode(false);
         else if (usePlayerStore.getState().showQueue) setShowQueue(false);
         else setOpen(false);
@@ -247,7 +241,7 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, showComments, offsetMenu, zenMode, setOpen, setShowQueue]);
+  }, [open, showComments, zenMode, setOpen, setShowQueue]);
 
   useEffect(() => {
     const box = viewportRef.current;
@@ -383,61 +377,6 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
               <span className="hidden sm:inline">{inZen ? "退出纯净" : "纯净"}</span>
             </button>
           )}
-          {hasLyrics && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOffsetMenu((v) => !v)}
-                title="校准歌词时间偏移"
-                className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-md tabular-nums ${
-                  lyricOffset !== 0
-                    ? "bg-white/22 text-white"
-                    : "bg-white/[0.06] text-white/65 hover:text-white hover:bg-white/[0.14]"
-                }`}
-              >
-                <Clock className="size-3.5" />
-                {lyricOffset !== 0 && (
-                  <span>{lyricOffset > 0 ? `+${lyricOffset.toFixed(1)}s` : `${lyricOffset.toFixed(1)}s`}</span>
-                )}
-              </button>
-              {offsetMenu && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setOffsetMenu(false)} />
-                  <div className="absolute right-0 top-full mt-2 w-48 rounded-xl border border-white/15 bg-[#151620]/94 backdrop-blur-2xl shadow-2xl p-2.5 z-40 space-y-2">
-                    <div className="flex items-center justify-between text-[11px] text-white/70">
-                      <span>歌词时间校准</span>
-                      <span className="tabular-nums font-medium text-white">
-                        {lyricOffset === 0 ? "0.0s" : lyricOffset > 0 ? `+${lyricOffset.toFixed(1)}s` : `${lyricOffset.toFixed(1)}s`}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setLyricOffset(lyricOffset - 0.5)}
-                        className="h-7 rounded-lg bg-white/10 hover:bg-white/18 text-xs text-white cursor-pointer"
-                      >
-                        -0.5s
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLyricOffset(0)}
-                        className="h-7 rounded-lg bg-white/10 hover:bg-white/18 text-xs text-white/80 cursor-pointer"
-                      >
-                        归零
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLyricOffset(lyricOffset + 0.5)}
-                        className="h-7 rounded-lg bg-white/10 hover:bg-white/18 text-xs text-white cursor-pointer"
-                      >
-                        +0.5s
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
           {hasLyrics && hasTrans && (
             <button
               type="button"
@@ -450,6 +389,20 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
               译
             </button>
           )}
+          <button
+            type="button"
+            title={floatingLyricsOn ? "隐藏悬浮歌词窗" : "开启悬浮歌词窗"}
+            aria-pressed={floatingLyricsOn}
+            onClick={() => {
+              if (onToggleFloatingLyrics) onToggleFloatingLyrics();
+              else if (desktop) void toggleDesktopLyrics();
+            }}
+            className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
+              floatingLyricsOn ? "bg-white/24 text-white" : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.14]"
+            }`}
+          >
+            词
+          </button>
           <button
             type="button"
             aria-label="播放队列"
@@ -648,6 +601,27 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
                 >
                   <Heart className={`size-[18px] ${fav ? "fill-current" : ""}`} />
                 </button>
+                {currentSong.platform !== "local" && (
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    title={isDownloaded ? "已离线下载（断网可播）" : isDownloading ? "正在下载…" : "下载到本地离线听"}
+                    onClick={() => void downloadSong(currentSong)}
+                    className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors ${
+                      isDownloaded
+                        ? "text-emerald-400 bg-white/12"
+                        : "text-white/65 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    {isDownloading ? (
+                      <Loader2 className="size-[17px] animate-spin" />
+                    ) : isDownloaded ? (
+                      <CheckCircle2 className="size-[18px]" />
+                    ) : (
+                      <Download className="size-[17px]" />
+                    )}
+                  </button>
+                )}
                 {currentSong.platform !== "local" && (
                   <button
                     type="button"

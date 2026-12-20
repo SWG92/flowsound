@@ -199,6 +199,18 @@ fn parse_timestamp(tag: &str) -> Option<f64> {
 }
 
 pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
+    // 自动解析标准 LRC [offset:±ms] 标签（正值表示歌词整体提前），无需用户手动校准
+    let mut offset_sec: f64 = 0.0;
+    for raw_line in lrc.lines() {
+        let line = raw_line.trim();
+        if let Some(inner) = line.strip_prefix("[offset:").and_then(|s| s.strip_suffix(']')) {
+            if let Ok(ms) = inner.trim().parse::<f64>() {
+                offset_sec = (ms / 1000.0).clamp(-15.0, 15.0);
+                break;
+            }
+        }
+    }
+
     let mut trans_map: HashMap<i64, String> = HashMap::new();
     if let Some(t) = tlrc {
         for raw_line in t.lines() {
@@ -282,6 +294,7 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
         }
 
         for sec in times {
+            let adjusted = (sec - offset_sec).max(0.0);
             let key = (sec * 100.0).round() as i64;
             let trans_text = trans_map.get(&key).cloned().or_else(|| {
                 trans_map
@@ -289,15 +302,24 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
                     .find(|(k, _)| (*k - key).abs() <= 50)
                     .map(|(_, v)| v.clone())
             });
+            let adj_syllables = if syllables.is_empty() {
+                None
+            } else {
+                Some(
+                    syllables
+                        .iter()
+                        .map(|sy| Syllable {
+                            time: (sy.time - offset_sec).max(0.0),
+                            text: sy.text.clone(),
+                        })
+                        .collect(),
+                )
+            };
             lines.push(LyricLine {
-                time: sec,
+                time: adjusted,
                 text: text.clone(),
                 trans_text,
-                syllables: if syllables.is_empty() {
-                    None
-                } else {
-                    Some(syllables.clone())
-                },
+                syllables: adj_syllables,
             });
         }
     }
@@ -1256,15 +1278,18 @@ fn score_bilibili_candidate(target: &Song, cand: &Song) -> i32 {
         score += 32;
     }
 
-    // 明显优先原曲/高清音频/官方 MV，严防翻唱/伴奏/教学/合集误匹配
-    for good in ["原版", "原唱", "无损", "高音质", "官方", "mv", "歌词", "flac", "hi-res"] {
+    // 强优先纯享音频/高音质/歌词版，避免带 10-20s 剧情片头的 MV 导致歌词偏移
+    for good in ["纯享", "原版", "原唱", "无损", "高音质", "歌词", "完整版", "音频", "flac", "hi-res"] {
         if c_raw.contains(good) {
-            score += 6;
+            score += 9;
         }
+    }
+    if c_raw.contains("mv") && !t_raw.contains("mv") {
+        score -= 10;
     }
     for bad in [
         "伴奏", "instrumental", "翻唱", "cover", "dj", "remix", "降调", "升调",
-        "教学", "吉他谱", "钢琴谱", "合集", "串烧", "reaction", "测评", "解析", "恶搞", "ai翻唱", "0.8x",
+        "教学", "吉他谱", "钢琴谱", "合集", "串烧", "reaction", "测评", "解析", "恶搞", "ai翻唱", "0.8x", "live", "现场",
     ] {
         if c_raw.contains(bad) && !t_raw.contains(bad) {
             score -= 48;
@@ -1273,12 +1298,14 @@ fn score_bilibili_candidate(target: &Song, cand: &Song) -> i32 {
 
     if target.duration > 0 && cand.duration > 0 {
         let diff = (target.duration - cand.duration).abs();
-        if diff <= 8_000 {
-            score += 16;
-        } else if diff <= 22_000 {
+        if diff <= 3_000 {
+            score += 34;
+        } else if diff <= 7_000 {
+            score += 20;
+        } else if diff <= 15_000 {
             score += 8;
-        } else if diff > 65_000 {
-            score -= 35;
+        } else if diff > 45_000 {
+            score -= 36;
         }
     }
 
@@ -1378,6 +1405,10 @@ pub async fn custom_source_url(
 }
 
 // ==================== 快切并行取址引擎 ====================
+
+pub fn referer_for_source(platform: &str) -> Option<String> {
+    referer_for_platform(platform)
+}
 
 fn referer_for_platform(platform: &str) -> Option<String> {
     match platform {
@@ -1488,6 +1519,24 @@ pub async fn resolve_audio_fast(
     }
 
     let pid_key = song.platform_id.clone().unwrap_or_else(|| song.id.to_string());
+    // 1.5 离线优先：若用户已将此曲下载到本地，零网络秒播本地文件（支持无网离线听歌）
+    if target_platform.is_none() {
+        let dl_key = format!("{origin_platform}:{pid_key}");
+        let dl_hit = proxy.downloaded_map.read().await.get(&dl_key).cloned();
+        if let Some(dl_id) = dl_hit {
+            let local_url = format!("{}/local/audio/{}", proxy.base_url(), dl_id);
+            let mut matched = song.clone();
+            matched.platform = Some("local".to_string());
+            matched.platform_id = Some(dl_id);
+            return Some(ResolvedAudio {
+                url: local_url.clone(),
+                raw_url: local_url,
+                matched,
+                source: "local".to_string(),
+            });
+        }
+    }
+
     let cache_key = format!(
         "{}:{}:{}:{}",
         origin_platform,

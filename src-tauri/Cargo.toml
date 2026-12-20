@@ -1,6 +1,6 @@
 [package]
 name = "flowsound"
-version = "2.2.0"
+version = "2.3.0"
 description = "FlowSound — 极简沉浸桌面音乐播放器"
 authors = ["SWG92"]
 edition = "2021"
@@ -29,6 +29,7 @@ walkdir = "2"
 base64 = "0.22"
 urlencoding = "2"
 uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
 
 [profile.release]
 panic = "abort"

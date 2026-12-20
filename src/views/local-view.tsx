@@ -1,24 +1,51 @@
 import { useMemo, useState } from "react";
-import { FolderPlus, RotateCw, Play, Shuffle, X, HardDrive, Search } from "lucide-react";
+import {
+  FolderPlus,
+  RotateCw,
+  Play,
+  Shuffle,
+  X,
+  HardDrive,
+  Search,
+  Download,
+  FolderOpen,
+  Trash2,
+  CheckCircle2,
+  Music2,
+} from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
-import { isTauri, pickLocalFolder } from "@/lib/backend";
+import { isTauri, openDownloadsFolder, pickLocalFolder } from "@/lib/backend";
 import { shuffle } from "@/lib/roaming";
+import { coverImage, fallbackCover } from "@/lib/utils";
 import { TrackTable } from "@/components/track-table";
+
+function fmtMB(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 MB";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function LocalView() {
   const localSongs = usePlayerStore((s) => s.localSongs);
   const scanning = usePlayerStore((s) => s.localScanning);
+  const downloads = usePlayerStore((s) => s.downloads);
+  const downloadsDir = usePlayerStore((s) => s.downloadsDir);
+  const downloadsTotalBytes = usePlayerStore((s) => s.downloadsTotalBytes);
   const folders = usePlayerStore((s) => s.sourcesConfig.localFolders);
   const updateSourcesConfig = usePlayerStore((s) => s.updateSourcesConfig);
   const rescanLocalMusic = usePlayerStore((s) => s.rescanLocalMusic);
+  const refreshDownloads = usePlayerStore((s) => s.refreshDownloads);
+  const deleteDownloaded = usePlayerStore((s) => s.deleteDownloaded);
   const playSong = usePlayerStore((s) => s.playSong);
   const showToast = useToastStore((s) => s.showToast);
 
+  const [tab, setTab] = useState<"downloads" | "folders">("downloads");
   const [filter, setFilter] = useState("");
   const desktop = isTauri();
 
-  const filtered = useMemo(() => {
+  const downloadedSongs = useMemo(() => downloads.map((d) => d.song), [downloads]);
+
+  const filteredLocal = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return localSongs;
     return localSongs.filter(
@@ -29,6 +56,17 @@ export function LocalView() {
         (s.format || "").toLowerCase().includes(q)
     );
   }, [localSongs, filter]);
+
+  const filteredDownloads = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return downloads;
+    return downloads.filter(
+      (d) =>
+        d.song.name.toLowerCase().includes(q) ||
+        d.song.artists.some((a) => a.name.toLowerCase().includes(q)) ||
+        d.format.toLowerCase().includes(q)
+    );
+  }, [downloads, filter]);
 
   const handleAddFolder = async () => {
     if (!desktop) {
@@ -46,6 +84,18 @@ export function LocalView() {
     showToast("已添加并完成扫描", "success");
   };
 
+  const handleChangeDownloadDir = async () => {
+    if (!desktop) {
+      showToast("离线下载目录配置请在桌面版中使用", "info");
+      return;
+    }
+    const picked = await pickLocalFolder();
+    if (!picked) return;
+    await updateSourcesConfig({ downloadDir: picked });
+    await refreshDownloads();
+    showToast("已更新离线下载保存目录", "success");
+  };
+
   const handleRemoveFolder = async (dir: string) => {
     await updateSourcesConfig({ localFolders: folders.filter((f) => f !== dir) });
     await rescanLocalMusic();
@@ -53,48 +103,153 @@ export function LocalView() {
   };
 
   const handlePlayAll = (doShuffle: boolean) => {
-    if (!filtered.length) return;
-    const queue = doShuffle ? shuffle(filtered) : filtered;
+    const source = tab === "downloads" ? filteredDownloads.map((d) => d.song) : filteredLocal;
+    if (!source.length) return;
+    const queue = doShuffle ? shuffle(source) : source;
     void playSong(queue[0], queue, queue);
   };
 
   return (
     <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
+      {/* 顶部标题 + 分段标签 */}
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2.5">
-            本地音乐
+            本地与下载
             <span className="text-xs font-normal text-[var(--text-muted)] tabular-nums">
-              {localSongs.length} 首
+              已下载 {downloads.length} 首 · 本地 {localSongs.length} 首
             </span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
-            直读本机 MP3 / FLAC / WAV / M4A / OGG，零网络延迟与无损音质
+            下载歌曲自动保存音频、同步 LRC 歌词与封面，断网时也能直接秒播
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
           <button
             type="button"
-            onClick={() => void handleAddFolder()}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+            onClick={() => setTab("downloads")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+              tab === "downloads"
+                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
           >
-            <FolderPlus className="size-3.5" />添加文件夹
+            <Download className="size-3.5" />离线下载
+            {downloads.length > 0 && <span className="opacity-60 tabular-nums">{downloads.length}</span>}
           </button>
           <button
             type="button"
-            disabled={scanning || !folders.length}
-            onClick={() => void rescanLocalMusic()}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+            onClick={() => setTab("folders")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+              tab === "folders"
+                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
           >
-            <RotateCw className={`size-3.5 ${scanning ? "animate-spin" : ""}`} />
-            {scanning ? "扫描中…" : "重新扫描"}
+            <HardDrive className="size-3.5" />本地文件夹
+            {localSongs.length > 0 && <span className="opacity-60 tabular-nums">{localSongs.length}</span>}
           </button>
         </div>
       </div>
 
-      {/* 已选文件夹标签 + 操作条 */}
-      {folders.length > 0 && (
+      {/* 工具条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          {tab === "downloads" ? (
+            <>
+              <button
+                type="button"
+                disabled={!filteredDownloads.length}
+                onClick={() => handlePlayAll(false)}
+                className="inline-flex items-center gap-1.5 h-8 px-4 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+              >
+                <Play className="size-3.5 fill-current" />播放全部
+              </button>
+              <button
+                type="button"
+                disabled={!filteredDownloads.length}
+                onClick={() => handlePlayAll(true)}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+              >
+                <Shuffle className="size-3.5" />随机
+              </button>
+              {desktop && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void openDownloadsFolder()}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <FolderOpen className="size-3.5" />打开目录
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleChangeDownloadDir()}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    更改目录
+                  </button>
+                </>
+              )}
+              {downloadsTotalBytes > 0 && (
+                <span className="text-xs text-[var(--text-muted)] tabular-nums pl-1">
+                  共占 {fmtMB(downloadsTotalBytes)}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleAddFolder()}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+              >
+                <FolderPlus className="size-3.5" />添加文件夹
+              </button>
+              <button
+                type="button"
+                disabled={scanning || !folders.length}
+                onClick={() => void rescanLocalMusic()}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+              >
+                <RotateCw className={`size-3.5 ${scanning ? "animate-spin" : ""}`} />
+                {scanning ? "扫描中…" : "重新扫描"}
+              </button>
+              {localSongs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handlePlayAll(false)}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Play className="size-3.5 fill-current" />播放全部
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-52">
+          <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="筛选歌名、歌手、格式…"
+            className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+          />
+        </div>
+      </div>
+
+      {/* 下载目录提示 */}
+      {tab === "downloads" && downloadsDir && (
+        <p className="text-[11px] text-[var(--text-muted)] truncate shrink-0" title={downloadsDir}>
+          保存目录：{downloadsDir}
+        </p>
+      )}
+
+      {/* 文件夹标签 */}
+      {tab === "folders" && folders.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {folders.map((dir) => (
             <span
@@ -116,52 +271,93 @@ export function LocalView() {
         </div>
       )}
 
-      {localSongs.length > 0 && (
-        <div className="flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handlePlayAll(false)}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              <Play className="size-3.5 fill-current" />播放全部
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePlayAll(true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              <Shuffle className="size-3.5" />随机
-            </button>
+      {/* 内容区 */}
+      {tab === "downloads" ? (
+        filteredDownloads.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-[var(--text-muted)] gap-2.5">
+            <Download className="size-11 opacity-25" />
+            <p className="text-sm text-[var(--text-secondary)]">
+              {downloads.length === 0 ? "还没有离线下载的歌曲" : "没有匹配的已下载歌曲"}
+            </p>
+            <p className="text-xs opacity-75 text-center max-w-sm">
+              在任意歌曲列表悬停、右键菜单或播放页点击「下载」图标，即可把音乐连同歌词保存到本机，无网络也能随时听
+            </p>
           </div>
-          <div className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-56">
-            <Search className="size-3.5 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="筛选歌名、歌手、FLAC…"
-              className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
-            />
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-1">
+            {filteredDownloads.map((rec) => (
+              <div
+                key={rec.songKey}
+                onDoubleClick={() => void playSong(rec.song, downloadedSongs, downloadedSongs)}
+                className="group flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+              >
+                <button
+                  type="button"
+                  onClick={() => void playSong(rec.song, downloadedSongs, downloadedSongs)}
+                  className="size-10 rounded-lg overflow-hidden bg-[var(--bg-elevated)] shrink-0 relative cursor-pointer"
+                >
+                  {rec.song.album?.picUrl ? (
+                    <img
+                      src={rec.song.album.picUrl.startsWith("http://127.0.0.1:") ? rec.song.album.picUrl : coverImage(rec.song, 100)}
+                      onError={fallbackCover}
+                      alt=""
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
+                      <Music2 className="size-4 opacity-50" />
+                    </div>
+                  )}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-[13px] font-medium truncate">{rec.song.name}</p>
+                    <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-400 shrink-0">
+                      <CheckCircle2 className="size-2.5" />{rec.format}
+                    </span>
+                    {rec.lrcPath && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] shrink-0">
+                        含歌词
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                    {rec.song.artists.map((a) => a.name).join(" / ")} · {fmtMB(rec.sizeBytes)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  title="删除本地离线文件"
+                  aria-label={`删除 ${rec.song.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.confirm(`删除「${rec.song.name}」的本地离线文件？`)) {
+                      void deleteDownloaded(rec.songKey);
+                    }
+                  }}
+                  className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer transition-all"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
-        </div>
-      )}
-
-      {folders.length === 0 ? (
+        )
+      ) : folders.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-[var(--text-muted)] gap-3">
           <HardDrive className="size-11 opacity-25" />
           <p className="text-sm text-[var(--text-secondary)]">还没有添加本地音乐文件夹</p>
-          <p className="text-xs opacity-70">添加后会自动读取音频标签与内嵌专辑封面，离线秒播</p>
+          <p className="text-xs opacity-70">添加后会自动读取音频标签、同目录 LRC 歌词与内嵌专辑封面</p>
           <button
             type="button"
             onClick={() => void handleAddFolder()}
-            className="mt-1 inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+            className="mt-1 inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
           >
             <FolderPlus className="size-4" />选择文件夹
           </button>
         </div>
       ) : (
-        <TrackTable songs={filtered} showSource emptyText="该文件夹下未发现支持的音频文件" />
+        <TrackTable songs={filteredLocal} showSource emptyText="该文件夹下未发现支持的音频文件" />
       )}
     </div>
   );

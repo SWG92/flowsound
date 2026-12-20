@@ -26,6 +26,7 @@ pub struct StreamProxy {
     pub client: reqwest::Client,
     pub local_files: Arc<RwLock<HashMap<String, PathBuf>>>,
     pub local_covers: Arc<RwLock<HashMap<String, (String, Vec<u8>)>>>,
+    pub downloaded_map: Arc<RwLock<HashMap<String, String>>>,
     remote_tokens: Arc<RwLock<HashMap<String, RemoteStream>>>,
     token_order: Arc<RwLock<VecDeque<String>>>,
 }
@@ -45,6 +46,7 @@ impl StreamProxy {
             client,
             local_files: Arc::new(RwLock::new(HashMap::new())),
             local_covers: Arc::new(RwLock::new(HashMap::new())),
+            downloaded_map: Arc::new(RwLock::new(HashMap::new())),
             remote_tokens: Arc::new(RwLock::new(HashMap::new())),
             token_order: Arc::new(RwLock::new(VecDeque::new())),
         };

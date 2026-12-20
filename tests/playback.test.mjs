@@ -61,6 +61,8 @@ const { clearMemoryCaches, parseNeteasePlaylistId, getCachedResolvedAudio } = aw
 const { isSongKey } = await import("@/lib/song-list");
 const { RECOMMEND_PLAYLISTS } = await import("@/lib/constants");
 const { ROAMING_GENRES } = await import("@/lib/roaming");
+const { parseLRC } = await import("@/lib/parse-lrc");
+const { getProductProfile } = await import("@/lib/product-line");
 const { audioPlayer } = await import("@/lib/audio-player");
 const state = usePlayerStore.getState;
 
@@ -181,7 +183,7 @@ test("播放起播后自动预解析队列下一首并写入内存缓存，点�
   assert.equal(urlCalls, callsBeforeNext);
 });
 
-test("网易云歌单链接解析、B站组合键、推荐歌单与歌词偏移校准均正常", () => {
+test("网易云歌单链接解析、B站组合键、推荐歌单、LRC自动偏移与产品线配置均正常", () => {
   assert.equal(parseNeteasePlaylistId("3778678"), "3778678");
   assert.equal(parseNeteasePlaylistId("https://music.163.com/#/playlist?id=19723756&uct=1"), "19723756");
   assert.equal(parseNeteasePlaylistId("https://y.music.163.com/m/playlist/2884035"), "2884035");
@@ -192,15 +194,13 @@ test("网易云歌单链接解析、B站组合键、推荐歌单与歌词偏移�
   assert.ok(RECOMMEND_PLAYLISTS.length >= 5);
   assert.ok(ROAMING_GENRES.length >= 10);
 
-  state().setLyrics([
-    { time: 2, text: "第一句" },
-    { time: 5, text: "第二句" },
-  ]);
-  state().setCurrentTime(4.7);
-  assert.equal(state().currentLyricIndex, 0);
-  state().setLyricOffset(0.5);
-  assert.equal(state().lyricOffset, 0.5);
-  assert.equal(state().currentLyricIndex, 1);
-  state().setLyricOffset(99);
-  assert.equal(state().lyricOffset, 10);
+  // 系统自动解析 LRC 标准 [offset:500] 偏移，无需用户手动调节
+  const parsed = parseLRC("[offset:500]\n[00:02.00]第一句\n[00:05.50]第二句");
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].time, 1.5);
+  assert.equal(parsed[1].time, 5.0);
+
+  const profile = getProductProfile();
+  assert.equal(profile.variant, "web-browser");
+  assert.equal(profile.capabilities.inAppFloatingLyrics, true);
 });

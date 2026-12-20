@@ -17,13 +17,15 @@ import {
   Music2,
   Timer,
   Gauge,
+  MessageCircle,
+  Download,
+  CheckCircle2,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 import { songKey } from "@/lib/song-list";
 import { PLATFORMS } from "@/lib/platforms/types";
 import { AUDIO_QUALITY, type AudioQuality } from "@/lib/constants";
-import { isTauri, subscribeDesktopLyricsVisible, toggleDesktopLyrics } from "@/lib/backend";
 import { coverImage, fallbackCover } from "@/lib/utils";
 import { useSleepTimer } from "@/hooks/use-sleep-timer";
 import type { MusicPlatform, PlayMode } from "@/lib/types";
@@ -56,9 +58,17 @@ const SLEEPS = [
 
 interface PlayerBarProps {
   onOpenEQ: () => void;
+  onOpenComments: () => void;
+  floatingLyricsOn: boolean;
+  onToggleFloatingLyrics: () => void;
 }
 
-export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
+export function PlayerBar({
+  onOpenEQ,
+  onOpenComments,
+  floatingLyricsOn,
+  onToggleFloatingLyrics,
+}: PlayerBarProps) {
   const currentSong = usePlayerStore((s) => s.currentSong);
   const audioSource = usePlayerStore((s) => s.audioSource);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -85,20 +95,14 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
   const switchSource = usePlayerStore((s) => s.switchSource);
   const hasCustom = usePlayerStore((s) => !!s.sourcesConfig.customSourceUrl.trim());
   const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
+  const isDownloaded = usePlayerStore((s) => (s.currentSong ? s.downloadedKeys.includes(songKey(s.currentSong)) : false));
+  const isDownloading = usePlayerStore((s) => (s.currentSong ? s.downloadingKeys.includes(songKey(s.currentSong)) : false));
+  const downloadSong = usePlayerStore((s) => s.downloadSong);
 
   const { minutes: sleepMinutes, choose: chooseSleep } = useSleepTimer();
   const [popover, setPopover] = useState<"source" | "quality" | "tools" | null>(null);
   const [draggingTime, setDraggingTime] = useState<number | null>(null);
-  const [desktopLyricsOn, setDesktopLyricsOn] = useState(false);
   const popRef = useRef<HTMLDivElement>(null);
-  const desktop = isTauri();
-
-  useEffect(() => {
-    if (!desktop) return;
-    let unsub: (() => void) | undefined;
-    void subscribeDesktopLyricsVisible(setDesktopLyricsOn).then((fn) => { unsub = fn; });
-    return () => { unsub?.(); };
-  }, [desktop]);
 
   useEffect(() => {
     if (!popover) return;
@@ -177,6 +181,37 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
                 >
                   <Heart className={`size-3.5 ${fav ? "fill-current" : ""}`} />
                 </button>
+                {currentSong.platform !== "local" && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isDownloading}
+                      title={isDownloaded ? "已离线下载（断网可播）" : "下载到本地离线听"}
+                      aria-label={isDownloaded ? "已下载" : "下载歌曲"}
+                      onClick={() => void downloadSong(currentSong)}
+                      className={`size-6 rounded grid place-items-center shrink-0 cursor-pointer transition-colors ${
+                        isDownloaded ? "text-emerald-400" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {isDownloading ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : isDownloaded ? (
+                        <CheckCircle2 className="size-3.5" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      title="查看乐评"
+                      aria-label="查看乐评"
+                      onClick={onOpenComments}
+                      className="size-6 rounded grid place-items-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      <MessageCircle className="size-3.5" />
+                    </button>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 mt-0.5 relative">
@@ -380,21 +415,19 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
           )}
         </div>
 
-        {desktop && (
-          <button
-            type="button"
-            title={desktopLyricsOn ? "隐藏桌面悬浮歌词" : "开启桌面悬浮歌词"}
-            aria-pressed={desktopLyricsOn}
-            onClick={() => void toggleDesktopLyrics().then(setDesktopLyricsOn)}
-            className={`size-7 rounded-md grid place-items-center text-[11px] font-semibold cursor-pointer transition-colors ${
-              desktopLyricsOn
-                ? "text-[var(--accent)] bg-[var(--accent-soft)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            }`}
-          >
-            词
-          </button>
-        )}
+        <button
+          type="button"
+          title={floatingLyricsOn ? "关闭悬浮歌词窗" : "开启悬浮歌词窗"}
+          aria-pressed={floatingLyricsOn}
+          onClick={onToggleFloatingLyrics}
+          className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-all ${
+            floatingLyricsOn
+              ? "border-[var(--accent)]/40 text-[var(--accent)] bg-[var(--accent-soft)] shadow-sm"
+              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+          }`}
+        >
+          词
+        </button>
 
         <button
           type="button"

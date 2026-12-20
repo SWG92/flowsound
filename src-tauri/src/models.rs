@@ -85,6 +85,8 @@ pub struct SourcesConfig {
     pub custom_source_url: String,
     #[serde(default)]
     pub local_folders: Vec<String>,
+    #[serde(default)]
+    pub download_dir: String,
     #[serde(default = "default_close_action")]
     pub close_action: String,
 }

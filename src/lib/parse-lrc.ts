@@ -32,6 +32,11 @@ function isMetaLine(text: string): boolean {
  * 推广元信息行——它们带时间戳，不滤会在歌曲临近结束时被当作歌词高亮显示。
  */
 export function parseLRC(lrc: string, tlyric?: string): LyricLine[] {
+  const offsetMatch = lrc.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
+  const offsetSec = offsetMatch
+    ? Math.max(-15, Math.min(15, Number(offsetMatch[1]) / 1000))
+    : 0;
+
   const transMap = new Map<number, string>();
   if (tlyric) {
     for (const line of tlyric.split("\n")) {
@@ -68,15 +73,19 @@ export function parseLRC(lrc: string, tlyric?: string): LyricLine[] {
       const minutes = parseInt(m[1]);
       const seconds = parseInt(m[2]);
       const ms = parseInt(m[3]);
-      const time = minutes * 60 + seconds + ms / (m[3].length === 3 ? 1000 : 100);
+      const rawTime = minutes * 60 + seconds + ms / (m[3].length === 3 ? 1000 : 100);
+      const time = Math.max(0, rawTime - offsetSec);
       let transText: string | undefined;
       for (const [tTime, tText] of transMap) {
-        if (Math.abs(tTime - time) < 0.5) {
+        if (Math.abs(tTime - rawTime) < 0.5) {
           transText = tText;
           break;
         }
       }
-      result.push({ time, text, transText, ...(precise && { syllables: timed }) });
+      const adjSyllables = precise
+        ? timed.map((x) => ({ time: Math.max(0, x.time - offsetSec), text: x.text }))
+        : undefined;
+      result.push({ time, text, transText, ...(adjSyllables && { syllables: adjSyllables }) });
     }
   }
 

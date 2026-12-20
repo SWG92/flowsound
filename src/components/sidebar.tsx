@@ -12,8 +12,8 @@ import {
   Settings,
   Sun,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronsLeft,
+  ChevronsRight,
   Check,
   X,
 } from "lucide-react";
@@ -29,7 +29,7 @@ const DISCOVER_ITEMS: { route: AppRoute; label: string; icon: typeof Compass }[]
 
 const LIBRARY_ITEMS: { route: AppRoute; label: string; icon: typeof Heart }[] = [
   { route: "favorites", label: "我喜欢的", icon: Heart },
-  { route: "local", label: "本地音乐", icon: HardDrive },
+  { route: "local", label: "本地与下载", icon: HardDrive },
   { route: "history", label: "最近播放", icon: Clock },
   { route: "blacklist", label: "黑名单", icon: Ban },
 ];
@@ -40,7 +40,7 @@ export function Sidebar() {
   const navigate = usePlayerStore((s) => s.navigate);
   const playlists = usePlayerStore((s) => s.playlists);
   const createPlaylist = usePlayerStore((s) => s.createPlaylist);
-  const localCount = usePlayerStore((s) => s.localSongs.length);
+  const localCount = usePlayerStore((s) => s.localSongs.length + s.downloads.length);
   const favCount = usePlayerStore((s) => s.favoriteSongs.length);
   const theme = usePlayerStore((s) => s.theme);
   const setTheme = usePlayerStore((s) => s.setTheme);
@@ -67,11 +67,11 @@ export function Sidebar() {
   };
 
   const navBtn = (active: boolean) =>
-    `w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
+    `relative w-full flex items-center gap-2.5 h-9 px-2.5 rounded-xl text-[13px] transition-all cursor-pointer ${
       compact ? "justify-center px-0" : ""
     } ${
       active
-        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold shadow-[inset_0_0_0_1px_rgba(255,255,255,0.04)]"
         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium"
     }`;
 
@@ -84,34 +84,58 @@ export function Sidebar() {
     >
       {/* 顶部品牌栏（桌面端空白处可拖动窗口） */}
       <div
-        className={`h-[52px] shrink-0 flex items-center ${compact ? "justify-center px-2" : "justify-between px-4"}`}
+        className={`h-[56px] shrink-0 flex items-center ${compact ? "justify-center px-2 gap-1" : "justify-between px-4"}`}
         onMouseDown={(e) => {
           if (!isTauri()) return;
           if ((e.target as HTMLElement).closest("button")) return;
           if (e.buttons === 1) void windowStartDragging();
         }}
       >
-        {!compact && (
+        {!compact ? (
+          <>
+            <button
+              type="button"
+              onClick={() => navigate("discover")}
+              className="flex items-center gap-2.5 cursor-pointer group"
+            >
+              <img
+                src="/icon-192.png"
+                alt="FlowSound"
+                className="size-7 rounded-[9px] shadow-sm group-hover:scale-105 transition-transform"
+              />
+              <span className="text-[15px] font-bold tracking-tight text-[var(--text-primary)]">
+                FlowSound
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleCompact}
+              title="收起侧栏"
+              aria-label="收起侧栏"
+              className="size-7 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
+            >
+              <ChevronsLeft className="size-3.5" strokeWidth={2} />
+            </button>
+          </>
+        ) : (
           <button
             type="button"
-            onClick={() => navigate("discover")}
-            className="flex items-center gap-2.5 cursor-pointer group"
+            onClick={toggleCompact}
+            title="展开侧栏"
+            aria-label="展开侧栏"
+            className="group relative size-9 rounded-xl grid place-items-center hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
-            <img src="/icon-192.png" alt="FlowSound" className="size-6 rounded-md shadow-sm" />
-            <span className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
-              FlowSound
-            </span>
+            <img
+              src="/icon-192.png"
+              alt="FlowSound"
+              className="size-7 rounded-[9px] shadow-sm group-hover:opacity-0 transition-opacity"
+            />
+            <ChevronsRight
+              className="size-4 absolute text-[var(--text-primary)] opacity-0 group-hover:opacity-100 transition-opacity"
+              strokeWidth={2}
+            />
           </button>
         )}
-        <button
-          type="button"
-          onClick={toggleCompact}
-          title={compact ? "展开侧栏" : "收起侧栏"}
-          aria-label={compact ? "展开侧栏" : "收起侧栏"}
-          className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-        >
-          {compact ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-        </button>
       </div>
 
       {/* 主导航滚动区 */}

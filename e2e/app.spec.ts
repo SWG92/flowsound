@@ -51,6 +51,37 @@ async function setupRoutes(page: Page) {
   await page.route(/\/fixture-\d+\.wav$/, async (route) => {
     await route.fulfill({ status: 200, contentType: "audio/wav", body: wav });
   });
+  await page.route((u) => u.pathname === "/api/music/comments", async (route) => {
+    return route.fulfill({
+      json: {
+        hotComments: [
+          {
+            commentId: 9001,
+            content: "冬天的第一场雪配上这首旋律，耳机里的氛围感直接拉满。",
+            likedCount: 12840,
+            timeStr: "2026-12-18",
+            user: { nickname: "晚风听雪", avatarUrl: "" },
+          },
+          {
+            commentId: 9002,
+            content: "前奏一响瞬间回到那年平安夜的街头。",
+            likedCount: 4320,
+            timeStr: "2026-12-15",
+            user: { nickname: "星海漫游者", avatarUrl: "" },
+          },
+        ],
+        comments: [
+          {
+            commentId: 9003,
+            content: "循环了一整晚，流畅又治愈！",
+            likedCount: 28,
+            timeStr: "刚刚",
+            user: { nickname: "FlowSound听友", avatarUrl: "" },
+          },
+        ],
+      },
+    });
+  });
   await page.route((u) => u.pathname === "/api/music", async (route) => {
     const { origin, searchParams } = new URL(route.request().url());
     const fn = searchParams.get("fn");
@@ -112,23 +143,31 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.screenshot({ path: info.outputPath("full-player-vinyl.png") });
   await page.keyboard.press("v");
 
-  // 验证纯净禅意歌词模式（Z 键）与歌词偏移校准
+  // 验证纯净禅意歌词模式（Z 键），确认已删除多余的手动歌词校准按钮
   await page.keyboard.press("z");
   await expect(page.getByText(/退出纯净模式/)).toBeVisible();
   await page.screenshot({ path: info.outputPath("full-player-zen.png") });
   await page.keyboard.press("z");
-
-  await page.getByTitle("校准歌词时间偏移").click();
-  await page.getByRole("button", { name: "+0.5s" }).click();
-  await expect(page.getByTitle("校准歌词时间偏移")).toContainText("+0.5s");
-  await page.getByRole("button", { name: "归零" }).click();
-  await page.keyboard.press("Escape");
+  await expect(page.getByTitle("校准歌词时间偏移")).toHaveCount(0);
 
   // 点击歌词跳转并按 Esc 收起
   await lyrics.getByRole("button", { name: /落单的恋人最害怕圣诞节/ }).click();
   await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThanOrEqual(3);
   await page.keyboard.press("Escape");
   await expect(lyrics).toHaveCount(0);
+
+  // 验证悬浮歌词窗（词 按钮）与磨砂玻璃评论抽屉
+  await bar.getByRole("button", { name: "词", exact: true }).click();
+  await expect(page.getByRole("region", { name: "悬浮歌词" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("floating-lyrics.png") });
+  await bar.getByRole("button", { name: "词", exact: true }).click();
+
+  await bar.getByRole("button", { name: "查看乐评" }).click();
+  await expect(page.getByRole("dialog", { name: "歌曲评论" })).toBeVisible();
+  await expect(page.getByText("晚风听雪")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("comments-drawer.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "歌曲评论" })).toHaveCount(0);
 
   // 验证点下一首正常切歌
   await bar.getByRole("button", { name: "下一首" }).click();
@@ -168,9 +207,9 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "快捷键速查" })).toHaveCount(0);
 
-  // 本地音乐页
-  await page.getByRole("button", { name: /本地音乐/ }).click();
-  await expect(page.getByRole("heading", { name: /本地音乐/ })).toBeVisible();
+  // 本地与下载页
+  await page.getByRole("button", { name: /本地与下载/ }).click();
+  await expect(page.getByRole("heading", { name: /本地与下载/ })).toBeVisible();
   await page.screenshot({ path: info.outputPath("local-music.png") });
 
   // 音源与设置页：保存自定义音源与切换浅色模式

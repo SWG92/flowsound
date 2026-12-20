@@ -1,4 +1,5 @@
 mod config;
+mod downloads;
 mod local_music;
 mod models;
 mod providers;
@@ -31,6 +32,7 @@ struct SavedBounds {
 
 struct AppState {
     client: reqwest::Client,
+    stream_client: reqwest::Client,
     proxy: StreamProxy,
     sources: RwLock<SourcesConfig>,
     local_songs: RwLock<Vec<Song>>,
@@ -185,17 +187,82 @@ async fn music_playlist_meta(state: State<'_, AppState>, id: String) -> Result<P
 }
 
 #[tauri::command]
+async fn get_downloads(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<downloads::DownloadsSummary, String> {
+    let cfg = state.sources.read().await.clone();
+    let dir = downloads::resolve_download_dir(&app, &cfg)
+        .to_string_lossy()
+        .to_string();
+    let items = downloads::hydrate_downloads(&app, &state.proxy).await;
+    let total_bytes = items.iter().map(|i| i.size_bytes).sum();
+    Ok(downloads::DownloadsSummary {
+        dir,
+        total_bytes,
+        items,
+    })
+}
+
+#[tauri::command]
+async fn download_song_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    song: Song,
+    quality: String,
+) -> Result<downloads::DownloadedRecord, String> {
+    let cfg = state.sources.read().await.clone();
+    downloads::download_song(
+        &app,
+        &state.client,
+        &state.stream_client,
+        &state.proxy,
+        song,
+        &quality,
+        &cfg,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn delete_downloaded_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    song_key: String,
+) -> Result<bool, String> {
+    downloads::delete_downloaded(&app, &state.proxy, &song_key).await
+}
+
+#[tauri::command]
+async fn open_downloads_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let cfg = state.sources.read().await.clone();
+    let dir = downloads::resolve_download_dir(&app, &cfg);
+    let _ = std::fs::create_dir_all(&dir);
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn music_lyric(
     state: State<'_, AppState>,
     platform: String,
     id: String,
 ) -> Result<Vec<LyricLine>, String> {
+    if platform == "local" {
+        return Ok(local_music::read_local_lyrics(&id, &state.proxy).await);
+    }
+    // 优先检查本地离线已下载的同名 .lrc（无网时也能完整显示同步歌词）
+    let dl_key = format!("{platform}:{id}");
+    if let Some(dl_id) = state.proxy.downloaded_map.read().await.get(&dl_key).cloned() {
+        let offline = local_music::read_local_lyrics(&dl_id, &state.proxy).await;
+        if !offline.is_empty() {
+            return Ok(offline);
+        }
+    }
     let cfg = state.sources.read().await.clone();
     match platform.as_str() {
         "netease" => providers::netease_lyrics(&state.client, &id, &cfg).await,
         "qq" => providers::qq_lyrics(&state.client, &id, &cfg).await,
         "kugou" => providers::kugou_lyrics(&state.client, &id).await,
-        "local" => Ok(local_music::read_local_lyrics(&id, &state.proxy).await),
         _ => Ok(vec![]),
     }
 }
@@ -421,7 +488,7 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     let client = providers::build_client();
     let stream_client = providers::build_stream_client();
-    let proxy = tauri::async_runtime::block_on(StreamProxy::start(stream_client))
+    let proxy = tauri::async_runtime::block_on(StreamProxy::start(stream_client.clone()))
         .expect("Failed to start local stream proxy");
 
     tauri::Builder::default()
@@ -456,18 +523,27 @@ pub fn run() {
             config::migrate_legacy_library_if_needed(&handle);
             let sources = config::load_sources_config(&handle);
 
-            // 启动时后台扫描本地音乐文件夹
+            // 启动时后台扫描本地音乐文件夹 + 恢复离线下载索引
             let init_folders = sources.local_folders.clone();
             let proxy_clone = proxy.clone();
 
             app.manage(AppState {
                 client,
+                stream_client,
                 proxy,
                 sources: RwLock::new(sources),
                 local_songs: RwLock::new(vec![]),
                 mini_restore: Mutex::new(None),
                 quitting: Mutex::new(false),
             });
+
+            {
+                let h = handle.clone();
+                let p = proxy_clone.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = downloads::hydrate_downloads(&h, &p).await;
+                });
+            }
 
             if !init_folders.is_empty() {
                 let h = handle.clone();
@@ -623,6 +699,10 @@ pub fn run() {
             set_desktop_lyrics_lock,
             emit_desktop_lyrics,
             desktop_lyrics_command,
+            get_downloads,
+            download_song_cmd,
+            delete_downloaded_cmd,
+            open_downloads_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FlowSound");

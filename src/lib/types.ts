@@ -58,7 +58,26 @@ export interface SourcesConfig {
   qqCookie: string;
   customSourceUrl: string;
   localFolders: string[];
+  downloadDir?: string;
   closeAction: "tray" | "exit";
+}
+
+export interface DownloadedRecord {
+  songKey: string;
+  dlId: string;
+  filePath: string;
+  lrcPath?: string;
+  coverPath?: string;
+  format: string;
+  sizeBytes: number;
+  downloadedAt: number;
+  song: Song;
+}
+
+export interface DownloadsSummary {
+  dir: string;
+  totalBytes: number;
+  items: DownloadedRecord[];
 }
 
 export interface SuggestResult {

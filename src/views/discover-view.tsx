@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Play, Shuffle, RotateCw, WifiOff, Music2 } from "lucide-react";
+import { Play, Shuffle, RotateCw, WifiOff, Music2, Flame, TrendingUp, Sparkles } from "lucide-react";
 import { DEFAULT_PLAYLIST_IDS } from "@/lib/constants";
 import { fetchPlaylistSongs, getCachedPlaylistSongs } from "@/lib/backend";
 import { usePlayerStore } from "@/lib/store";
@@ -10,9 +10,30 @@ import { TrackTable } from "@/components/track-table";
 import type { Song } from "@/lib/types";
 
 const CHARTS = [
-  { id: "hot", label: "热歌榜", desc: "全网热门单曲实时更新", pid: DEFAULT_PLAYLIST_IDS.hot },
-  { id: "rising", label: "飙升榜", desc: "近期热度攀升最快", pid: DEFAULT_PLAYLIST_IDS.rising },
-  { id: "new", label: "新歌榜", desc: "近期发行精选新曲", pid: DEFAULT_PLAYLIST_IDS.new },
+  {
+    id: "hot",
+    label: "热歌榜",
+    sub: "全网热门单曲实时更新",
+    pid: DEFAULT_PLAYLIST_IDS.hot,
+    icon: Flame,
+    tint: "from-rose-500/20 via-fuchsia-500/10 to-transparent",
+  },
+  {
+    id: "rising",
+    label: "飙升榜",
+    sub: "近期热度攀升最快",
+    pid: DEFAULT_PLAYLIST_IDS.rising,
+    icon: TrendingUp,
+    tint: "from-violet-500/20 via-indigo-500/10 to-transparent",
+  },
+  {
+    id: "new",
+    label: "新歌榜",
+    sub: "近期发行精选新曲",
+    pid: DEFAULT_PLAYLIST_IDS.new,
+    icon: Sparkles,
+    tint: "from-sky-500/20 via-cyan-500/10 to-transparent",
+  },
 ] as const;
 
 type ChartKey = (typeof CHARTS)[number]["id"];
@@ -49,100 +70,157 @@ export function DiscoverView() {
   const songs = raw ? playableSongs(raw, blacklist) : raw;
   const hero = songs?.[0];
 
-  const handlePlayAll = (doShuffle: boolean) => {
-    if (!songs?.length) return;
-    const queue = doShuffle ? shuffle(songs) : songs;
+  const handlePlayChart = (key: ChartKey, doShuffle: boolean) => {
+    const list = lists[key];
+    const valid = list ? playableSongs(list, blacklist) : [];
+    if (!valid.length) return;
+    const queue = doShuffle ? shuffle(valid) : valid;
     void playSong(queue[0], queue, queue);
   };
 
   return (
-    <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-5">
-      {/* 顶部标题 + 极简分段切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <h1 className="text-2xl font-bold tracking-tight">发现音乐</h1>
-        <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-          {CHARTS.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setActive(c.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                active === c.id
-                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {c.label}
-            </button>
-          ))}
+    <div className="relative h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4 overflow-hidden">
+      {/* 柔和封面顶部氛围光晕 */}
+      {hero?.album?.picUrl && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden opacity-25 dark:opacity-20">
+          <img
+            src={coverImage(hero, 240)}
+            alt=""
+            aria-hidden="true"
+            className="w-full h-full object-cover blur-[80px] scale-125 saturate-150"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--bg-base)]/65 to-[var(--bg-base)]" />
+        </div>
+      )}
+
+      {/* 顶部标题 + 播放操作 */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">发现音乐</h1>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            全平台实时热榜与精选好歌
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!songs?.length}
+            onClick={() => handlePlayChart(active, false)}
+            className="inline-flex items-center gap-1.5 h-8.5 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer transition-all shadow-sm"
+          >
+            <Play className="size-3.5 fill-current" />播放全部
+          </button>
+          <button
+            type="button"
+            disabled={!songs?.length}
+            onClick={() => handlePlayChart(active, true)}
+            className="inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+          >
+            <Shuffle className="size-3.5" />随机播放
+          </button>
         </div>
       </div>
 
-      {/* 克制的专辑式榜单 Hero 行 */}
-      <div className="flex items-center gap-5 shrink-0 pb-1">
-        <div className="size-20 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-md">
-          {hero?.album?.picUrl ? (
-            <img src={coverImage(hero, 240)} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
-              <Music2 className="size-7 opacity-40" />
-            </div>
-          )}
-        </div>
+      {/* 三张专辑质感视觉榜单卡片 */}
+      <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
+        {CHARTS.map((c) => {
+          const chartRaw = lists[c.id];
+          const chartSongs = chartRaw ? playableSongs(chartRaw, blacklist) : [];
+          const top = chartSongs[0];
+          const selected = active === c.id;
+          const Icon = c.icon;
 
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2.5">
-            <h2 className="text-lg font-bold tracking-tight">{currentMeta.label}</h2>
-            <span className="text-xs text-[var(--text-muted)] tabular-nums">
-              {songs ? `${songs.length} 首` : raw === undefined ? "加载中…" : "加载失败"}
-            </span>
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1 truncate">
-            {hero ? `榜首：${hero.name} — ${hero.artists.map((a) => a.name).join(" / ")}` : currentMeta.desc}
-          </p>
-          <div className="flex items-center gap-2 mt-3">
-            <button
-              type="button"
-              disabled={!songs?.length}
-              onClick={() => handlePlayAll(false)}
-              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer transition-opacity"
+          return (
+            <div
+              key={c.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => setActive(c.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setActive(c.id);
+                }
+              }}
+              className={`group relative rounded-2xl p-3 flex items-center gap-3.5 border transition-all cursor-pointer overflow-hidden bg-gradient-to-br ${c.tint} ${
+                selected
+                  ? "border-[var(--accent)]/45 bg-[var(--bg-elevated)] shadow-md ring-1 ring-[var(--accent)]/20"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+              }`}
             >
-              <Play className="size-3.5 fill-current" />播放全部
-            </button>
-            <button
-              type="button"
-              disabled={!songs?.length}
-              onClick={() => handlePlayAll(true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer transition-colors"
-            >
-              <Shuffle className="size-3.5" />随机播放
-            </button>
-          </div>
-        </div>
+              <div className="relative size-14 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-sm">
+                {top?.album?.picUrl ? (
+                  <img
+                    src={coverImage(top, 160)}
+                    onError={fallbackCover}
+                    alt=""
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
+                    <Music2 className="size-5 opacity-40" />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  title={`播放${c.label}`}
+                  aria-label={`播放${c.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActive(c.id);
+                    handlePlayChart(c.id, false);
+                  }}
+                  className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 grid place-items-center transition-opacity cursor-pointer"
+                >
+                  <span className="size-7 rounded-full bg-white text-[#121218] grid place-items-center shadow">
+                    <Play className="size-3.5 fill-current ml-0.5" />
+                  </span>
+                </button>
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-bold tracking-tight">
+                    <Icon className={`size-3.5 ${selected ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`} />
+                    {c.label}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {chartSongs.length > 0 ? `${chartSongs.length} 首` : chartRaw === undefined ? "…" : "0"}
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] truncate mt-1">
+                  {top ? `${top.name} · ${top.artists.map((a) => a.name).join("/")}` : c.sub}
+                </p>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* 榜单歌曲列表 */}
-      {songs === undefined ? (
-        <div className="flex-1 space-y-2 py-2 overflow-hidden">
-          {Array.from({ length: 8 }, (_, i) => (
-            <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />
-          ))}
-        </div>
-      ) : songs === null ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-[var(--text-muted)] gap-3">
-          <WifiOff className="size-8 opacity-50" />
-          <p className="text-sm">{currentMeta.label}加载失败</p>
-          <button
-            type="button"
-            onClick={() => load(active, true)}
-            className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg border border-[var(--border-strong)] text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <RotateCw className="size-3.5" />重新加载
-          </button>
-        </div>
-      ) : (
-        <TrackTable songs={songs} showSource={false} />
-      )}
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col">
+        {songs === undefined ? (
+          <div className="flex-1 space-y-2 py-2 overflow-hidden">
+            {Array.from({ length: 8 }, (_, i) => (
+              <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />
+            ))}
+          </div>
+        ) : songs === null ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-[var(--text-muted)] gap-3">
+            <WifiOff className="size-8 opacity-50" />
+            <p className="text-sm">{currentMeta.label}加载失败</p>
+            <button
+              type="button"
+              onClick={() => load(active, true)}
+              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg border border-[var(--border-strong)] text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <RotateCw className="size-3.5" />重新加载
+            </button>
+          </div>
+        ) : (
+          <TrackTable songs={songs} showSource={false} />
+        )}
+      </div>
     </div>
   );
 }
