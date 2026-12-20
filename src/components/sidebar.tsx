@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { isTauri, windowStartDragging } from "@/lib/backend";
+import brandIcon from "@/assets/brand-icon.png";
 import type { AppRoute } from "@/lib/types";
 
 const DISCOVER_ITEMS: { route: AppRoute; label: string; icon: typeof Compass }[] = [
@@ -99,7 +100,7 @@ export function Sidebar() {
               className="flex items-center gap-2.5 cursor-pointer group"
             >
               <img
-                src="/icon-192.png"
+                src={brandIcon}
                 alt="FlowSound"
                 className="size-7 rounded-[9px] shadow-sm group-hover:scale-105 transition-transform"
               />
@@ -126,7 +127,7 @@ export function Sidebar() {
             className="group relative size-9 rounded-xl grid place-items-center hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <img
-              src="/icon-192.png"
+              src={brandIcon}
               alt="FlowSound"
               className="size-7 rounded-[9px] shadow-sm group-hover:opacity-0 transition-opacity"
             />
