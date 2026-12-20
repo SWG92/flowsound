@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useToast } from "@/components/ui/toast";
 import { MAX_HISTORY } from "@/lib/constants";
 import { applyMerge, BackupError, exportBackup, parseBackup, previewMerge, readLibrary } from "@/lib/library-backup";
+import { scheduleDesktopLibrarySave } from "@/lib/desktop-library";
+import { songKey } from "@/lib/song-list";
 import { usePlayerStore } from "@/lib/store";
 
 function downloadBackup(local: ReturnType<typeof readLibrary>) {
@@ -82,10 +84,15 @@ export function ImportLibraryButton() {
         ...(changes.favorites && {
           favoriteSongs: data.flowsound_favorite_songs,
           favorites: data.flowsound_favorite_songs.map((s) => s.id),
+          favoriteKeys: data.flowsound_favorite_songs.map(songKey),
         }),
         ...(changes.history && { playHistory: data.flowsound_history }),
         ...(changes.counts && { playCounts: data.flowsound_play_counts }),
       });
+      if (changes.playlists || changes.tracks) {
+        window.dispatchEvent(new Event("flowsound:playlists-changed"));
+      }
+      scheduleDesktopLibrarySave();
       showToast("已合并到本机音乐库", "success");
     } catch (error) {
       showToast(error instanceof BackupError ? error.message : "合并失败，请检查浏览器存储权限和本机数据", "error");

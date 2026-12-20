@@ -18,6 +18,7 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { usePlayerStore } from "@/lib/store";
+import { songKey } from "@/lib/song-list";
 import { useAudioPlayer } from "@/hooks/use-player";
 import type { PlayMode } from "@/lib/types";
 import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
@@ -71,8 +72,8 @@ export function PlayerBar() {
   const showQueue = usePlayerStore((s) => s.showQueue);
   const isLoading = usePlayerStore((s) => s.isLoading);
   const setShowFullPlayer = usePlayerStore((s) => s.setShowFullPlayer);
-  // 收藏用派生布尔：只在"当前歌曲是否已收藏"翻转时重渲染
-  const isCurrentFavorite = usePlayerStore((s) => (s.currentSong ? s.favorites.includes(s.currentSong.id) : false));
+  // 收藏用派生布尔：按平台+原生 ID 组合键匹配，只在收藏状态翻转时重渲染
+  const isCurrentFavorite = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
 
 
   const ModeIcon = MODE_ICONS[playMode];
@@ -143,23 +144,25 @@ export function PlayerBar() {
             )}
           </button>
 
-          <div className="min-w-0 flex-1">
-            <p
-              title={currentSong?.name}
-              className="text-sm font-medium truncate cursor-pointer hover:underline"
-              onClick={() => setShowFullPlayer(true)}
-            >
-              {currentSong?.name || "加载中..."}
-            </p>
-            <div className="flex items-center gap-1 text-xs text-muted-foreground">
-              <SourcePicker />
-              <span className="truncate">{currentSong?.artists?.map((a) => a.name).join(" / ")}</span>
+          <div className="min-w-0 max-w-full flex items-center gap-1.5">
+            <div className="min-w-0">
+              <p
+                title={currentSong?.name}
+                className="text-sm font-medium truncate cursor-pointer hover:underline"
+                onClick={() => setShowFullPlayer(true)}
+              >
+                {currentSong?.name || "加载中..."}
+              </p>
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                <SourcePicker />
+                <span className="truncate">{currentSong?.artists?.map((a) => a.name).join(" / ")}</span>
+              </div>
             </div>
-          </div>
 
-          <Button variant="ghost" size="icon" className="shrink-0 cursor-pointer h-8 w-8 hidden sm:inline-flex" aria-label={isCurrentFavorite ? "取消收藏当前歌曲" : "收藏当前歌曲"} onClick={() => currentSong && toggleFavorite(currentSong)}>
-            <Heart className={cn("h-4 w-4", currentSong && isCurrentFavorite && "fill-red-500 text-red-500")} />
-          </Button>
+            <Button variant="ghost" size="icon" className="shrink-0 cursor-pointer h-8 w-8 hidden sm:inline-flex" aria-label={isCurrentFavorite ? "取消收藏当前歌曲" : "收藏当前歌曲"} onClick={() => currentSong && toggleFavorite(currentSong)}>
+              <Heart className={cn("h-4 w-4", currentSong && isCurrentFavorite && "fill-red-500 text-red-500")} />
+            </Button>
+          </div>
         </div>
 
         {/* 中间控制区：控制行居中 + 进度条行在下（原先的居中两行版） */}
@@ -183,9 +186,11 @@ export function PlayerBar() {
           <ProgressBar />
         </div>
 
-        {/* 右侧：音质 + 倍速 + 定时 + 队列 + 音量 */}
-        <div className="flex items-center gap-1 md:gap-2 shrink-0 justify-end w-auto lg:w-72">
-          <PlaybackTools />
+        {/* 右侧：工具组 + 队列 + 音量 */}
+        <div className="flex items-center gap-1 md:gap-1.5 shrink-0 justify-end w-auto lg:w-[19.5rem]">
+          <div className="flex items-center md:bg-foreground/[0.04] md:border md:border-border/40 md:rounded-full md:px-1.5 md:py-0.5">
+            <PlaybackTools />
+          </div>
           {/* 播放队列 */}
           <Button variant="ghost" size="icon" className="relative cursor-pointer h-8 w-8" aria-expanded={showQueue} aria-label="播放队列" onClick={() => setShowQueue(!showQueue)} title="播放队列">
             <ListMusic className="h-4 w-4" />

@@ -14,6 +14,8 @@ export interface FlowSoundDesktop {
   setProgress(v: number): void;
   setTrayState(s: { playing: boolean; title: string }): void;
   clearDiskCache(): Promise<{ ok: boolean; message?: string }>;
+  readLibrary?(): Promise<Record<string, string> | null>;
+  writeLibrary?(data: Record<string, string>): Promise<boolean>;
   checkForUpdates(): Promise<unknown>;
   restartForUpdate(): void;
   onUpdateStatus(cb: (s: { type: string; version?: string; percent?: number; message?: string }) => void): () => void;

@@ -45,9 +45,17 @@ test("桌面版启动、窗口控制、版本号、批量创建歌单和播放�
     await page.getByLabel("新歌单名称").fill("桌面测试歌单");
     await page.getByRole("button", { name: "创建并添加" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.goto(new URL("/playlist", page.url()).href);
-    await page.getByRole("button", { name: "桌面测试歌单", exact: true }).click();
+    // 侧栏即时出现自建歌单快捷入口，点击直达该歌单详情；并同步落盘到 userData/library.json。
+    const sidebarLink = page.locator(".fs-sidebar").getByRole("link", { name: /桌面测试歌单/ });
+    await expect(sidebarLink).toBeVisible();
+    await sidebarLink.click();
     await expect(page.getByRole("button", { name: "播放 桌面测试曲" })).toBeVisible();
+    await expect.poll(() => {
+      try {
+        const disk = JSON.parse(readFileSync(resolve(home, "library.json"), "utf8"));
+        return disk.flowsound_playlists?.includes("桌面测试歌单") ?? false;
+      } catch { return false; }
+    }, { timeout: 5000 }).toBe(true);
     const win = await app.browserWindow(page);
     const initial = await win.evaluate(w => w.getSize());
     await page.getByTitle("迷你播放器").click();

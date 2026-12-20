@@ -4,6 +4,13 @@ FlowSound 把网易云音乐、QQ 音乐和酷狗音乐的公开搜索放在同�
 
 [本轮审查与后续计划](REVIEW.md) · [部署](DEPLOY.md) · [Windows 桌面版](desktop/README.md)
 
+## 1.7.0 架构重构与界面精修
+
+- 移除 Howler 依赖，改为原生双 `<audio>` 轨播放引擎与独立 Web Audio 均衡器，桌面端自动放行音频流同源 CORS，减少第三方音频池耦合与首屏脚本体积。
+- 收藏、黑名单、听歌排行和备份合并全面支持「平台:原生 ID」组合键并兼容旧数字键，避免跨平台歌曲 ID 碰撞；拆分 `audio-resolver` 独立处理选源、预检与歌词解析。
+- 桌面端音乐库同步原子落盘至 `userData/library.json`，脱离内嵌服务端口，防止端口漂移时本地收藏和歌单不可见。
+- 精修全屏播放页宽屏双栏布局（左栏整合封面与歌曲信息，右栏专享高对比通栏歌词）、优化顶部拖拽区、侧栏新增自建歌单快捷入口、底栏工具分组更清晰。
+
 ## 1.6.0 播放体验
 
 - Windows 右上角可切换置顶迷你播放器。拖动封面或歌名移动窗口，右侧展开按钮恢复主窗口。
@@ -124,7 +131,9 @@ Remove-Item Env:FLOWSOUND_LIVE
 | [src/lib/platforms](src/lib/platforms) | 各平台的搜索、播放地址和歌词适配 |
 | [src/lib/api.ts](src/lib/api.ts) | 客户端请求、聚合、分页和结果缓存 |
 | [src/lib/store.ts](src/lib/store.ts) | Zustand 播放意图、队列、续播与本地音乐库 |
-| [src/lib/audio-player.ts](src/lib/audio-player.ts) | Howler 音频生命周期和进度 |
+| [src/lib/audio-player.ts](src/lib/audio-player.ts) | 原生双轨 HTMLAudio 生命周期、无缝衔接与进度 |
+| [src/lib/audio-resolver.ts](src/lib/audio-resolver.ts) | 跨平台选源、竞速、预检与歌词解析 |
+| [src/lib/desktop-library.ts](src/lib/desktop-library.ts) | 桌面端 `userData/library.json` 独立持久化同步 |
 | [src/lib/library-backup.ts](src/lib/library-backup.ts) | 导入校验、预览、合并与回滚 |
 | [public/sw.js](public/sw.js) | PWA 静态资源及断网导航 |
 | [desktop/main.cjs](desktop/main.cjs) | Electron 窗口、托盘、媒体键和内嵌服务 |

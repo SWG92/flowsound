@@ -1,5 +1,5 @@
 import type { MusicPlatform, Song } from "./types";
-import { playableSongs, songKey } from "./song-list";
+import { getPlayCount, playableSongs, songKey, type BlacklistEntry, type PlayCounts } from "./song-list";
 
 export type Order = "original" | "reverse" | "title" | "artist" | "count" | "duration";
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
@@ -20,8 +20,8 @@ export function trackMatcher(query: string) {
   };
 }
 
-export function libraryView(songs: Song[], blocked: number[], query: string,
-  platform: MusicPlatform | "all", order: Order, counts: Record<number, number>) {
+export function libraryView(songs: Song[], blocked: readonly BlacklistEntry[], query: string,
+  platform: MusicPlatform | "all", order: Order, counts: PlayCounts) {
   const matches = trackMatcher(query);
   const visible = playableSongs(songs, blocked);
   const tracks = visible.filter((s) => {
@@ -32,7 +32,7 @@ export function libraryView(songs: Song[], blocked: number[], query: string,
     case "reverse": tracks.reverse(); break;
     case "title": tracks.sort((a, b) => collator.compare(a.name, b.name)); break;
     case "artist": tracks.sort((a, b) => collator.compare(a.artists[0]?.name ?? "", b.artists[0]?.name ?? "")); break;
-    case "count": tracks.sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0)); break;
+    case "count": tracks.sort((a, b) => getPlayCount(counts, b) - getPlayCount(counts, a)); break;
     case "duration": tracks.sort((a, b) => b.duration - a.duration); break;
   }
   return { tracks, total: visible.length };

@@ -1,4 +1,4 @@
-import { songKey } from "./song-list";
+import { isBlocked, songKey, type BlacklistEntry } from "./song-list";
 import type { PlayMode, Song } from "./types";
 
 interface PlaybackContext {
@@ -7,7 +7,7 @@ interface PlaybackContext {
   queueIndex: number;
   sourceList: Song[];
   sourceIndex: number;
-  blacklist: number[];
+  blacklist: readonly BlacklistEntry[];
   playMode: PlayMode;
 }
 
@@ -46,7 +46,7 @@ export function playbackStep(state: PlaybackContext, direction: 1 | -1, fromEnd:
   const { currentSong, queue, queueIndex, sourceList, sourceIndex, playMode } = state;
   if (!currentSong || !queue.length) return;
   const blocked = new Set(state.blacklist);
-  const allowed = (song: Song) => song.fee !== 1 && !blocked.has(song.id);
+  const allowed = (song: Song) => song.fee !== 1 && !isBlocked(song, blocked);
   const forward = direction === 1;
   const fromSource = queue.length === 1;
   const key = songKey(currentSong);

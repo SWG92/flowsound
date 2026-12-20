@@ -1,15 +1,52 @@
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import "./register-ts.mjs";
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "howler") specifier = new URL("./playback-howl.mjs", import.meta.url).href;
-    return nextResolve(specifier, context);
-  },
-});
+// 最小 HTMLAudioElement 替身：无第三方音频池依赖，可按需触发事件以复现延迟回调与重试。
+class MockAudio {
+  src = "";
+  preload = "auto";
+  crossOrigin = null;
+  volume = 1;
+  playbackRate = 1;
+  currentTime = 0;
+  duration = 180;
+  paused = true;
+  ended = false;
+  plays = 0;
+  error = null;
+  listeners = new Map();
+  onloadedmetadata = null;
+  onerror = null;
+
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) {
+    this.listeners.get(type)?.delete(fn);
+  }
+  emit(type) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn();
+    if (type === "loadedmetadata") this.onloadedmetadata?.();
+    if (type === "error") this.onerror?.();
+  }
+  load() {}
+  removeAttribute(name) { if (name === "src") this.src = ""; }
+  play() {
+    this.plays++;
+    this.paused = false;
+    this.ended = false;
+    this.emit("play");
+    return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+    this.emit("pause");
+  }
+}
+globalThis.Audio = MockAudio;
 
 const song = (id) => ({
   id, name: `歌曲${id}`, artists: [{ id: 3, name: "歌手" }], duration: 200000,
@@ -190,40 +227,39 @@ test("连续倍速更新时定期记录最新进度，退出时保存最后一�
 test("卸载后的延迟事件不影响新曲，加载中暂停并无声定位", async (t) => {
   state().setPlaying(true);
   await audioPlayer.play("a", 1, 1, { startAt: 33 });
-  const old = audioPlayer.getHowl();
+  const old = audioPlayer.getAudioElement();
   await audioPlayer.play("b", 1, 1, { startAt: 15 });
-  old.options.onend();
-  old.options.onloaderror();
-  old.options.onplayerror();
+  old.emit("ended");
+  old.emit("error");
   t.mock.timers.tick(1000);
   assert.equal(state().isPlaying, true);
   assert.equal(state().isLoading, false);
   state().setPlaying(false);
-  const current = audioPlayer.getHowl();
-  current.load();
+  const current = audioPlayer.getAudioElement();
+  current.emit("loadedmetadata");
   assert.equal(current.plays, 0);
-  assert.equal(current.position, 15);
+  assert.equal(current.currentTime, 15);
   state().setPlaying(true);
   audioPlayer.resume();
   audioPlayer.replay();
   assert.equal(current.plays, 1);
-  assert.equal(current.position, 0);
+  assert.equal(current.currentTime, 0);
 });
 
 test("音频加载重试保留暂停、进度和用户最新的音量及倍速", async (t) => {
   state().setPlaying(true);
   await audioPlayer.play("a", 0.9, 1, { startAt: 10 });
-  audioPlayer.getHowl().options.onloaderror();
+  audioPlayer.getAudioElement().emit("error");
   state().setPlaying(false);
   audioPlayer.setVolume(0.2);
   audioPlayer.setSpeed(1.5);
   t.mock.timers.tick(600);
-  const retry = audioPlayer.getHowl();
-  retry.load();
+  const retry = audioPlayer.getAudioElement();
+  retry.emit("loadedmetadata");
   assert.equal(retry.plays, 0);
-  assert.equal(retry.position, 10);
-  assert.equal(retry.options.volume, 0.2);
-  assert.equal(retry.options.rate, 1.5);
+  assert.equal(retry.currentTime, 10);
+  assert.equal(retry.volume, 0.2);
+  assert.equal(retry.playbackRate, 1.5);
 });
 
 test("点播续播跳过无地址、会员和中途拉黑的歌曲，保留单曲队列和来源索引", async () => {
@@ -278,7 +314,7 @@ test("切换音源保留暂停进度、歌曲身份、队列与计数，排除�
     removeAttribute() {}
     load() {}
   };
-  t.after(() => { delete globalThis.Audio; });
+  t.after(() => { globalThis.Audio = MockAudio; });
   const queue = [song(1), song(2)];
   await state().playSong(queue[0], queue, queue);
   state().setPlaying(false);
@@ -373,18 +409,18 @@ test("单曲循环允许手动上下切曲，播完仍重复当前曲", async ()
 
 test("睡眠渐弱独立于用户音量，渐弱中修改偏好、静音和恢复都生效", async () => {
   await audioPlayer.play("https://example.test/fade.mp3", 0.8, 1);
-  const sound = audioPlayer.getHowl();
+  const sound = audioPlayer.getAudioElement();
   audioPlayer.setSleepGain(0.5);
-  assert.equal(sound.options.volume, 0.4);
+  assert.equal(sound.volume, 0.4);
   state().setVolume(0.25);
   audioPlayer.setVolume(state().volume);
-  assert.equal(sound.options.volume, 0.125);
+  assert.equal(sound.volume, 0.125);
   state().toggleMute();
   assert.equal(state().volume, 0);
   state().toggleMute();
   assert.equal(state().volume, 0.25);
   audioPlayer.setSleepGain(1);
-  assert.equal(sound.options.volume, 0.25);
+  assert.equal(sound.volume, 0.25);
 });
 
 test("主平台无地址时较快的匹配来源可以先起播，迟到结果不会覆盖", async () => {
@@ -437,4 +473,30 @@ test("增强歌词保留音节时间，普通歌词不带虚构的时间戳", as
   assert.deepEqual(first.syllables, [{ text: "春", time: 1 }, { text: "风", time: 1.55 }]);
   assert.equal(first.text, "春风");
   assert.equal(second.syllables, undefined);
+});
+
+test("跨平台同数字 ID 歌曲的收藏、黑名单与播放次数互不冲突", async () => {
+  const netease = song(77);
+  const qq = { ...song(77), platform: "qq", platformId: "mid77" };
+  saved.delete("flowsound_favorite_songs");
+  saved.delete("flowsound_play_counts");
+  state().toggleFavorite(netease);
+  state().toggleFavorite(qq);
+  assert.equal(state().favoriteSongs.length, 2);
+  assert.equal(state().isFavorite(netease), true);
+  assert.equal(state().isFavorite(qq), true);
+  state().toggleFavorite(netease);
+  assert.equal(state().isFavorite(netease), false);
+  assert.equal(state().isFavorite(qq), true);
+
+  usePlayerStore.setState({ blacklist: ["qq:mid77"] });
+  const queue = [netease, qq, song(78)];
+  await state().playSong(netease, queue, queue);
+  state().nextSong();
+  await setImmediate();
+  assert.equal(state().currentSong.id, 78);
+  assert.equal(state().playCounts["netease:77"], 1);
+  assert.equal(state().playCounts["netease:78"], 1);
+  saved.delete("flowsound_favorite_songs");
+  saved.delete("flowsound_play_counts");
 });

@@ -717,9 +717,11 @@ body:focus-within .app-splash,
 .fs-sidebar a:not([aria-current]):hover, .fs-sidebar button:hover { background: color-mix(in oklch, var(--primary) 8%, transparent); }
 .fs-sidebar nav p { padding-left: 12px; letter-spacing: .09em; }
 .fs-sidebar nav svg, .fs-sidebar > div svg { width: 18px; height: 18px; flex-shrink: 0; }
+.fs-sidebar .fs-sidebar-playlists svg { width: 14px; height: 14px; }
 .nav-fold { display: grid; place-items: center; width: 32px; height: 32px; flex: none; margin-left: 5px; cursor: pointer; border-radius: 10px; color: var(--muted-foreground); }
 .fs-sidebar[data-compact="true"] { width: 72px; padding-inline: 10px; }
-.fs-sidebar[data-compact="true"] nav p { display: none; }
+.fs-sidebar[data-compact="true"] nav p,
+.fs-sidebar[data-compact="true"] .fs-sidebar-playlists > * { display: none; }
 .fs-sidebar[data-compact="true"] :is(nav a,div a,div button) { font-size: 0; justify-content: center; gap: 0; }
 .fs-sidebar[data-compact="true"] .nav-fold { margin-left: 9px; }
 .track-surface {
@@ -806,33 +808,40 @@ body:focus-within .app-splash,
 }
 
 /* 全屏播放：歌词高亮只变换视觉层，保持整行占位不变。 */
-.stage { display: flex; align-items: center; justify-content: center; width: min(100%, 1120px); height: 100%; }
+.stage { display: flex; align-items: center; justify-content: center; width: min(100%, 1160px); height: 100%; }
+.stage-left { display: flex; flex-direction: column; align-items: center; }
 .stage-cover { width: min(72vw, 420px, max(96px, 100dvh - 430px)); }
 .stage-cover img {
   width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6%;
-  box-shadow: 0 20px 52px #0006, 0 0 0 1px #ffffff20;
+  box-shadow: 0 24px 60px #0007, 0 0 0 1px #ffffff26;
 }
-.stage-split .stage-cover { display: none; }
-.stage-lines { width: min(100%, 620px); height: 100%; display: grid; grid-template-rows: minmax(0,1fr); align-items: center; }
+.stage-split .stage-left { display: none; }
+.stage-lines { width: min(100%, 640px); height: 100%; display: grid; grid-template-rows: minmax(0,1fr); align-items: center; }
 .lyric-scroll {
   position: relative; height: 100%; overflow-y: auto; overscroll-behavior: contain;
-  mask-image: linear-gradient(transparent, black 18%, black 82%, transparent);
+  mask-image: linear-gradient(transparent, black 14%, black 86%, transparent);
   overflow-anchor: none;
 }
 .lyric-line {
-  display: block; width: 92%; margin-inline: auto; padding: 12px 4px; cursor: pointer;
-  font-weight: 600; font-size: clamp(17px, 1.65vw, 25px); line-height: 1.48;
-  color: white; opacity: .51; overflow-wrap: anywhere;
-  transition: opacity .25s, transform .32s cubic-bezier(.22,1,.36,1);
+  display: block; width: 92%; margin-inline: auto; padding: 12px 6px; cursor: pointer;
+  font-weight: 600; font-size: clamp(18px, 1.75vw, 27px); line-height: 1.5;
+  color: rgba(255, 255, 255, 0.96); opacity: .54; overflow-wrap: anywhere;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.32);
+  transition: opacity .25s, transform .32s cubic-bezier(.22,1,.36,1), text-shadow .25s;
 }
-.lyric-line span { display: block; margin-top: 4px; font-size: .72em; font-weight: 400; opacity: .85; }
-.lyric-line:hover, .lyric-line:focus-visible { opacity: .84; }
-.lyric-line[aria-current] { opacity: 1; transform: scale(1.075); }
+.lyric-line span { display: block; margin-top: 4px; font-size: .72em; font-weight: 400; opacity: .88; }
+.lyric-line:hover, .lyric-line:focus-visible { opacity: .88; }
+.lyric-line[aria-current] {
+  opacity: 1;
+  transform: scale(1.06);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.38), 0 0 24px rgba(255, 255, 255, 0.24);
+}
 @media (min-width: 850px) and (min-height: 570px) {
-  .stage-split { gap: 7%; }
+  .stage-split { gap: clamp(2.5rem, 6vw, 5.5rem); }
   .stage-tabs { display: none; }
-  .stage-split .stage-cover { display: block; width: min(36vw, 410px, calc(100dvh - 390px)); flex-shrink: 0; }
-  .stage-split .stage-lines { width: 51%; }
+  .stage-split .stage-left { display: flex; align-items: stretch; width: min(35vw, 390px, calc(100dvh - 340px)); flex-shrink: 0; }
+  .stage-split .stage-cover { display: block; width: 100%; }
+  .stage-split .stage-lines { width: min(54%, 640px); height: min(100%, 68dvh); }
   .lyric-line { text-align: left; transform-origin: left center; }
 }
 @media (prefers-reduced-motion: no-preference) {

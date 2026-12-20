@@ -19,7 +19,7 @@ function Karaoke({ line, end }: { line: LyricLine; end?: number }) {
     let previous = -1;
     const draw = () => {
       const state = usePlayerStore.getState();
-      const time = state.isPlaying && audioPlayer.getHowl()?.playing() ? audioPlayer.getCurrentTime() : state.currentTime;
+      const time = state.isPlaying && audioPlayer.isPlaying() ? audioPlayer.getCurrentTime() : state.currentTime;
       const words = line.syllables;
       let index = words ? 0 : Math.max(0, Math.min(nodes.length, 1 + Math.floor((time - line.time) / duration)));
       if (words) while (index < words.length && words[index].time <= time) index++;

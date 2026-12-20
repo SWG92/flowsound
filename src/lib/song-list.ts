@@ -1,7 +1,26 @@
 import type { Song } from "./types";
 
+export type BlacklistEntry = number | string;
+export type PlayCounts = Record<string, number>;
+
+const SONG_KEY_RE = /^(?:netease|qq|kugou):[a-zA-Z0-9]{1,128}$/;
+
 export function songKey(song: Song) {
   return `${song.platform || "netease"}:${song.platformId || song.id}`;
+}
+
+export function isSongKey(value: unknown): value is string {
+  return typeof value === "string" && SONG_KEY_RE.test(value);
+}
+
+export function isBlocked(song: Song, blacklist: readonly BlacklistEntry[] | ReadonlySet<BlacklistEntry>): boolean {
+  const key = songKey(song);
+  if ("has" in blacklist) return blacklist.has(key) || blacklist.has(song.id);
+  return blacklist.includes(key) || blacklist.includes(song.id);
+}
+
+export function getPlayCount(counts: PlayCounts, song: Song): number {
+  return counts[songKey(song)] ?? counts[String(song.id)] ?? 0;
 }
 
 // 仅合并标题、完整歌手集合相同的版本，保留 Live、翻唱、伴奏等标题差异。
@@ -29,16 +48,18 @@ export function mergeSongs(...lists: Song[][]): Song[] {
   return merged;
 }
 
-export function readBlacklist(): number[] {
+export function readBlacklist(): BlacklistEntry[] {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem("flowsound_blacklist") || "[]");
-    return Array.isArray(ids) ? ids.filter(Number.isSafeInteger) : [];
+    return Array.isArray(ids)
+      ? ids.filter((v): v is BlacklistEntry => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) || isSongKey(v))
+      : [];
   } catch {
     return [];
   }
 }
 
-export function playableSongs(songs: Song[], blacklist = readBlacklist()): Song[] {
+export function playableSongs(songs: Song[], blacklist: readonly BlacklistEntry[] = readBlacklist()): Song[] {
   const blocked = new Set(blacklist);
-  return songs.filter((song) => song.fee !== 1 && !blocked.has(song.id));
+  return songs.filter((song) => song.fee !== 1 && !isBlocked(song, blocked));
 }

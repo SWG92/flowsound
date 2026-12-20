@@ -4,11 +4,12 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Home, Search, Heart, Clock, ListMusic, Sparkles, Radio,
+  Home, Search, Heart, Clock, ListMusic, Sparkles, Radio, Music2, ChevronDown,
   Sun, Moon, Settings, Ban, Menu, X, PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePlayerStore } from "@/lib/store";
+import { loadPlaylists, subscribePlaylists, type Playlist } from "@/lib/playlists";
 import { LogoBlock } from "@/components/ui/logo";
 
 const NAV_ITEMS = [
@@ -36,13 +37,20 @@ export function Sidebar() {
   }
   const [mounted, setMounted] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [playlistsOpen, setPlaylistsOpen] = useState(true);
   // 异步置位，避免同步 setState 触发级联渲染告警
   useEffect(() => {
+    const refreshPlaylists = () => {
+      try { setPlaylists(loadPlaylists()); } catch { setPlaylists([]); }
+    };
+    const unsubscribe = subscribePlaylists(refreshPlaylists);
     const t = setTimeout(() => {
       try { setCompact(localStorage.getItem("flowsound_compact_nav") === "1"); } catch { /* 沿用展开布局 */ }
+      refreshPlaylists();
       setMounted(true);
     }, 0);
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); unsubscribe(); };
   }, []);
 
   // 导航后关闭移动抽屉：在各导航链接的 onClick 里直接收起
@@ -71,33 +79,67 @@ export function Sidebar() {
         </button>
       </div>
 
-      <nav className="space-y-1.5 mb-7">
-        <p className="text-xs text-muted-foreground px-2 mb-2.5 uppercase tracking-wider">推荐</p>
+      <nav className="space-y-1 mb-5 shrink-0">
+        <p className="text-xs text-muted-foreground px-2 mb-2 uppercase tracking-wider">推荐</p>
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href;
           return (
-            <Link title={item.label} aria-label={item.label} aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
+            <Link title={item.label} aria-label={item.label} aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
               <Icon className="h-4 w-4" />{item.label}
             </Link>
           );
         })}
       </nav>
 
-      <nav className="space-y-1.5 flex-1">
-        <p className="text-xs text-muted-foreground px-2 mb-2.5 uppercase tracking-wider">我的音乐</p>
+      <nav className="space-y-1 mb-4 shrink-0">
+        <p className="text-xs text-muted-foreground px-2 mb-2 uppercase tracking-wider">我的音乐</p>
         {LIBRARY_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href;
           return (
-            <Link title={item.label} aria-label={item.label} aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
+            <Link title={item.label} aria-label={item.label} aria-current={active ? "page" : undefined} key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors", active ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
               <Icon className="h-4 w-4" />{item.label}
             </Link>
           );
         })}
       </nav>
 
-      <div className="border-t border-border/50 pt-4 space-y-1.5">
+      {/* 自建歌单快捷入口：自然撑开并随侧栏滚动，不挤压自身高度 */}
+      <div className="fs-sidebar-playlists flex-1 flex flex-col mb-3 shrink-0">
+        {mounted && playlists.length > 0 && (
+          <>
+            <button
+              type="button"
+              onClick={() => setPlaylistsOpen((v) => !v)}
+              aria-expanded={playlistsOpen}
+              className="flex items-center justify-between px-3 py-1.5 mb-1 text-xs text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer shrink-0"
+            >
+              <span className="uppercase tracking-wider">自建歌单 ({playlists.length})</span>
+              <ChevronDown className={cn("size-3.5 transition-transform duration-200", !playlistsOpen && "-rotate-90")} />
+            </button>
+            {playlistsOpen && (
+              <div className="space-y-0.5 pr-0.5">
+                {playlists.map((p) => (
+                  <Link
+                    key={p.id}
+                    href={`/playlist?id=${encodeURIComponent(p.id)}`}
+                    title={`${p.name}（${p.songs.length} 首）`}
+                    onClick={() => setMobileOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors min-w-0"
+                  >
+                    <Music2 className="size-3.5 shrink-0 opacity-75" />
+                    <span className="truncate flex-1">{p.name}</span>
+                    <span className="text-[11px] opacity-55 tabular-nums shrink-0">{p.songs.length}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="border-t border-border/50 pt-3 space-y-1 shrink-0">
         <Link aria-current={pathname === "/settings" ? "page" : undefined} aria-label="设置" title="设置" href="/settings" onClick={() => setMobileOpen(false)} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors", pathname === "/settings" ? "bg-primary/15 text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-white/5")}>
           <Settings className="h-4 w-4" />设置
         </Link>

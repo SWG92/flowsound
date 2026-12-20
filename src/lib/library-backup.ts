@@ -1,4 +1,5 @@
 import type { Playlist } from "./playlists";
+import { isSongKey, songKey, type BlacklistEntry, type PlayCounts } from "./song-list";
 import type { Song } from "./types";
 
 const MAGIC = "flowsound-backup";
@@ -8,10 +9,10 @@ const VERSION = 2;
 type Library = {
   flowsound_playlists: Playlist[];
   flowsound_favorite_songs: Song[];
-  flowsound_blacklist: number[];
+  flowsound_blacklist: BlacklistEntry[];
   flowsound_blacklist_songs: Song[];
   flowsound_history: Song[];
-  flowsound_play_counts: Record<number, number>;
+  flowsound_play_counts: PlayCounts;
 };
 const keys = [
   "flowsound_playlists", "flowsound_favorite_songs", "flowsound_blacklist",
@@ -72,13 +73,14 @@ function song(value: unknown): Song {
 function validate(data: Record<string, unknown>): Library {
   const counts = data.flowsound_play_counts === undefined ? {} : data.flowsound_play_counts;
   check(record(counts));
-  const plays: Record<number, number> = {};
+  const plays: PlayCounts = {};
   for (const [id, count] of Object.entries(counts)) {
-    check(/^(0|[1-9]\d*)$/.test(id) && integer(Number(id)) && integer(count));
-    plays[Number(id)] = count;
+    const validKey = (/^(0|[1-9]\d*)$/.test(id) && integer(Number(id))) || isSongKey(id);
+    check(validKey && integer(count));
+    plays[id] = count;
   }
   const ids = array(data.flowsound_blacklist);
-  check(ids.every(integer));
+  check(ids.every((v): v is BlacklistEntry => integer(v) || isSongKey(v)));
   return {
     flowsound_favorite_songs: array(data.flowsound_favorite_songs).map(song),
     flowsound_history: array(data.flowsound_history).map(song),
@@ -110,11 +112,11 @@ export function readLibrary(storage: LibraryStorage) {
 }
 
 export function exportBackup(data: Library) {
-  // 移出黑名单只删除 ID，旧的歌曲详情可能仍在本地，不应随文件迁移。
+  // 移出黑名单只删除 ID/组合键，旧的歌曲详情可能仍在本地，不应随文件迁移。
   const active = new Set(data.flowsound_blacklist);
   return JSON.stringify({
     magic: MAGIC, version: VERSION, exportedAt: new Date().toISOString(), ...data,
-    flowsound_blacklist_songs: data.flowsound_blacklist_songs.filter((s) => active.has(s.id)),
+    flowsound_blacklist_songs: data.flowsound_blacklist_songs.filter((s) => active.has(songKey(s)) || active.has(s.id)),
   });
 }
 
@@ -128,15 +130,16 @@ export function parseBackup(text: string) {
   return { data, legacyBlacklist };
 }
 
-// 本机顺序和元数据优先，重复导入相同文件不再新增条目。
+// 本机顺序和元数据优先，按平台与原生 ID 组合键去重，重复导入相同文件不再新增条目。
 function appendSongs(current: Song[], incoming: Song[], limit = Infinity) {
   const result = [...current];
-  const seen = new Set(current.map((s) => s.id));
+  const seen = new Set(current.map(songKey));
   for (const item of incoming) {
     if (result.length >= limit) break;
-    if (seen.has(item.id)) continue;
+    const key = songKey(item);
+    if (seen.has(key)) continue;
     result.push(item);
-    seen.add(item.id);
+    seen.add(key);
   }
   return result;
 }
@@ -170,18 +173,21 @@ export function previewMerge(local: Library, backup: ReturnType<typeof parseBack
   const history = appendSongs(local.flowsound_history, incoming.flowsound_history, historyLimit);
   const active = new Set(incoming.flowsound_blacklist);
   const blocked = incoming.flowsound_blacklist_songs.filter((s) =>
-    backup.legacyBlacklist ? includeLegacy : active.has(s.id)
+    backup.legacyBlacklist ? includeLegacy : (active.has(songKey(s)) || active.has(s.id))
   );
-  const ids = new Set(local.flowsound_blacklist);
+  const ids = new Set<BlacklistEntry>(local.flowsound_blacklist);
   const before = ids.size;
-  for (const item of blocked) ids.add(item.id);
+  for (const item of blocked) {
+    const key = songKey(item);
+    if (ids.has(key) || ids.has(item.id)) continue;
+    ids.add(active.has(key) ? key : item.id);
+  }
 
   // 听歌排行与播放器同样限制在 300 首。保留本地记录，重复计数取大值。
-  const plays = { ...local.flowsound_play_counts };
+  const plays: PlayCounts = { ...local.flowsound_play_counts };
   let slots = 300 - Object.keys(plays).length;
   let counts = 0;
-  for (const [id, value] of Object.entries(incoming.flowsound_play_counts).sort((a, b) => b[1] - a[1])) {
-    const key = Number(id);
+  for (const [key, value] of Object.entries(incoming.flowsound_play_counts).sort((a, b) => b[1] - a[1])) {
     if (value <= (plays[key] ?? 0)) continue;
     if (plays[key] === undefined) {
       if (slots <= 0) continue;

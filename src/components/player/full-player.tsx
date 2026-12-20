@@ -52,7 +52,7 @@ export function FullPlayer() {
   // 当前歌词是否含译文（决定"译"按钮是否显示）
   const hasTrans = lyrics.some((l) => l.transText);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
-  const fav = usePlayerStore((s) => (s.currentSong ? s.favorites.includes(s.currentSong.id) : false));
+  const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
 
   // 专辑主色（Material You 式动态取色）：浸染背景与控制元素，失败降级为原配色。
   // hook 必须在 early return 之前调用（React 规则）
@@ -198,45 +198,78 @@ export function FullPlayer() {
           className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl"
         />
       )}
-      <div className="absolute inset-0 bg-black/65" />
+      <div className="absolute inset-0 bg-black/68" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_45%,rgba(0,0,0,0.08),rgba(0,0,0,0.38))]" />
       {accent && <div className="absolute inset-0" style={{ background: "var(--accent-soft)" }} />}
       {/* 声浪流场：音频驱动的 WebGL 流场，随鼓点加速/提亮（性能模式下不渲染） */}
       <FlowCanvas accent={accent} className="absolute inset-0 w-full h-full pointer-events-none mix-blend-screen opacity-45" />
 
-      {/* 桌面壳拖拽区：铺顶部按钮之间的空档（左按钮区/中标题/右按钮区物理隔离） */}
-      <div className="fs-drag-strip" style={{ left: 90, width: "24%", top: 0, height: 60 }} />
-      <div className="fs-drag-strip" style={{ left: "62%", right: 224, top: 0, height: 60 }} />
-
-
-      {/* 顶部：收起 + 标题（悬停时保持显示） */}
+      {/* 顶部：收起 + 中段几何隔离拖拽区 + 队列（悬停时保持显示） */}
       <div
-        className="relative z-10 flex items-center justify-between px-6 pt-6 transition-opacity duration-300"
-        style={{ opacity: controlsVisible || isLoading || !isPlaying || queueOpen ? 1 : 0, paddingTop: "calc(1.5rem + var(--safe-top))" }}
+        className="relative z-10 flex items-center justify-between px-6 pt-5 transition-opacity duration-300"
+        style={{ opacity: controlsVisible || isLoading || !isPlaying || queueOpen ? 1 : 0, paddingTop: "calc(1.25rem + var(--safe-top))" }}
         onMouseEnter={holdControls}
         onMouseLeave={pokeControls}
       >
         <button
           onClick={() => { setQueueOpen(false); setFullOpen(false); }}
-          className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+          className="p-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 cursor-pointer transition-colors shrink-0"
           title="收起"
         >
           <ChevronDown className="h-7 w-7" />
         </button>
-        <div className="stage-status absolute left-1/2 -translate-x-1/2 text-center pointer-events-none">
-          <p className="text-[10px] uppercase tracking-[0.25em] text-white/60">{isLoading ? "正在切换" : isPlaying ? "正在播放" : "已暂停"}</p>
+        <div className="app-drag flex-1 self-stretch flex items-center justify-center min-w-8 mx-3">
+          <div className="stage-status text-center pointer-events-none">
+            <p className="text-[10px] uppercase tracking-[0.25em] text-white/65">{isLoading ? "正在切换" : isPlaying ? "正在播放" : "已暂停"}</p>
+          </div>
         </div>
         <button aria-label="全屏播放队列" aria-expanded={queueOpen} title="查看队列"
           onClick={() => setQueueOpen(!queueOpen)}
-          className="rounded-full p-2.5 text-white/90 hover:bg-white/10 cursor-pointer">
+          className="rounded-full p-2.5 text-white/90 hover:bg-white/10 cursor-pointer shrink-0">
           <ListMusic className="size-6" />
         </button>
       </div>
 
       <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-4 sm:px-8">
         <div className={showLyricsView ? "stage stage-split" : "stage"}>
-          <div className="stage-cover" key={songKey(currentSong)}>
-            <img src={coverImage(currentSong, 640)} onError={fallbackCover} alt={currentSong.name} />
-            {!showLyricsView && <VisualizerBars barCount={14} maxHeight={30} className="mt-4" />}
+          <div className="stage-left">
+            <div className="stage-cover" key={songKey(currentSong)}>
+              <img src={coverImage(currentSong, 640)} onError={fallbackCover} alt={currentSong.name} />
+              {!showLyricsView && <VisualizerBars barCount={14} maxHeight={30} className="mt-4" />}
+            </div>
+            {/* 宽屏双栏时，歌名、歌手与快捷操作紧贴封面下方，右栏留给完整通栏歌词 */}
+            {showLyricsView && wide && (
+              <div className="stage-meta mt-5 text-left">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-xl lg:text-2xl font-bold text-white truncate drop-shadow-sm">{currentSong.name}</h2>
+                    <div className="flex items-center gap-2 text-white/75 text-sm mt-1.5">
+                      <SourcePicker full />
+                      <span className="truncate">{currentSong.artists?.map((a) => a.name).join(" / ")}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                    <button
+                      onClick={() => toggleFavorite(currentSong)}
+                      className={cn(
+                        "w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors",
+                        fav ? "text-red-400 bg-white/10" : "text-white/75 hover:text-white hover:bg-white/10"
+                      )}
+                      title={fav ? "取消收藏" : "收藏"}
+                    >
+                      <Heart className={cn("h-5 w-5", fav && "fill-red-400")} />
+                    </button>
+                    <button
+                      onClick={() => setShowComments(true)}
+                      className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors text-white/75 hover:text-white hover:bg-white/10"
+                      title="评论"
+                    >
+                      <MessageCircle className="h-5 w-5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           {showLyricsView && (
             <div className="stage-lines" ref={containerRef}>
@@ -246,14 +279,16 @@ export function FullPlayer() {
         </div>
       </div>
 
-      {/* 歌名 + 歌手（与歌词区拉开距离） */}
-      <div className="relative z-10 px-8 mt-4 pb-2 text-center">
-        <h2 className="text-xl sm:text-2xl font-bold text-white truncate">{currentSong.name}</h2>
-        <div className="flex items-center gap-2 justify-center text-white/75 text-sm mt-1">
-          <SourcePicker full />
-          <span className="truncate">{currentSong.artists?.map((a) => a.name).join(" / ")}</span>
+      {/* 歌名 + 歌手（单栏/无歌词时居中显示） */}
+      {!(showLyricsView && wide) && (
+        <div className="relative z-10 px-8 mt-4 pb-2 text-center">
+          <h2 className="text-xl sm:text-2xl font-bold text-white truncate">{currentSong.name}</h2>
+          <div className="flex items-center gap-2 justify-center text-white/75 text-sm mt-1">
+            <SourcePicker full />
+            <span className="truncate">{currentSong.artists?.map((a) => a.name).join(" / ")}</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 底部控制区（悬停时保持显示） */}
       <div
@@ -345,26 +380,28 @@ export function FullPlayer() {
             <SkipForward className="h-8 w-8" fill="currentColor" />
           </button>
 
-          {/* 收藏 / 评论：本行最右端（汽水式） */}
-          <div className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-2">
-            <button
-              onClick={() => toggleFavorite(currentSong)}
-              className={cn(
-                "w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors",
-                fav ? "text-red-400" : "text-white/75 hover:text-white hover:bg-white/10"
-              )}
-              title={fav ? "取消收藏" : "收藏"}
-            >
-              <Heart className={cn("h-5 w-5", fav && "fill-red-400")} />
-            </button>
-            <button
-              onClick={() => setShowComments(true)}
-              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors text-white/75 hover:text-white hover:bg-white/10"
-              title="评论"
-            >
-              <MessageCircle className="h-5 w-5" />
-            </button>
-          </div>
+          {/* 收藏 / 评论：单栏/无歌词时放在播控行右端（宽屏双栏已整合到封面下方） */}
+          {!(showLyricsView && wide) && (
+            <div className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-2">
+              <button
+                onClick={() => toggleFavorite(currentSong)}
+                className={cn(
+                  "w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors",
+                  fav ? "text-red-400" : "text-white/75 hover:text-white hover:bg-white/10"
+                )}
+                title={fav ? "取消收藏" : "收藏"}
+              >
+                <Heart className={cn("h-5 w-5", fav && "fill-red-400")} />
+              </button>
+              <button
+                onClick={() => setShowComments(true)}
+                className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors text-white/75 hover:text-white hover:bg-white/10"
+                title="评论"
+              >
+                <MessageCircle className="h-5 w-5" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

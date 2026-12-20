@@ -6,6 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { usePlayerStore } from "@/lib/store";
 import { useToast } from "@/components/ui/toast";
+import { scheduleDesktopLibrarySave } from "@/lib/desktop-library";
+import { isBlocked, readBlacklist, songKey } from "@/lib/song-list";
 import type { Song } from "@/lib/types";
 import { cn, getCoverUrl } from "@/lib/utils";
 
@@ -28,9 +30,9 @@ export default function BlacklistPage() {
   useEffect(() => {
     const t = setTimeout(() => {
       try {
-        const blackIds: number[] = JSON.parse(localStorage.getItem("flowsound_blacklist") || "[]");
+        const blackIds = readBlacklist();
         const saved: Song[] = JSON.parse(localStorage.getItem("flowsound_blacklist_songs") || "[]");
-        setSongs(saved.filter((s) => blackIds.includes(s.id)));
+        setSongs(saved.filter((s) => isBlocked(s, blackIds)));
       } catch { setSongs([]); }
     }, 0);
     return () => clearTimeout(t);
@@ -38,10 +40,12 @@ export default function BlacklistPage() {
 
   function updateBlacklist(next: Song[]) {
     try {
-      localStorage.setItem("flowsound_blacklist", JSON.stringify(next.map((s) => s.id)));
-      usePlayerStore.setState({ blacklist: next.map((s) => s.id) });
+      const nextKeys = next.map(songKey);
+      localStorage.setItem("flowsound_blacklist", JSON.stringify(nextKeys));
+      usePlayerStore.setState({ blacklist: nextKeys });
       setSongs(next);
       localStorage.setItem("flowsound_blacklist_songs", JSON.stringify(next));
+      scheduleDesktopLibrarySave();
       return true;
     } catch {
       showToast("黑名单未能完整保存，请检查存储空间", "error");
@@ -49,8 +53,9 @@ export default function BlacklistPage() {
     }
   }
 
-  function removeOne(songId: number) {
-    if (!updateBlacklist(songs.filter((s) => s.id !== songId))) return;
+  function removeOne(target: Song) {
+    const key = songKey(target);
+    if (!updateBlacklist(songs.filter((s) => songKey(s) !== key))) return;
     showToast("已从黑名单移除");
   }
 
@@ -99,13 +104,13 @@ export default function BlacklistPage() {
           </div>
 
           {songs.map((song, index) => {
-            const isCurrent = currentSong?.id === song.id;
+            const isCurrent = !!currentSong && songKey(currentSong) === songKey(song);
             const isPaid = song.fee === 1;
             const coverUrl = getCoverUrl(song);
 
             return (
               <div
-                key={song.id}
+                key={songKey(song)}
                 className={cn(
                   "grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)_2.5rem_2rem] sm:grid-cols-[3rem_2.5rem_1fr_1fr_5rem_3rem] gap-1 sm:gap-3 px-2 sm:px-4 py-2 rounded-lg group items-center",
                   isCurrent && "bg-primary/10",
@@ -182,7 +187,7 @@ export default function BlacklistPage() {
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8 transition-opacity cursor-pointer text-destructive hover:text-destructive"
-                    onClick={(e) => { e.stopPropagation(); removeOne(song.id); }}
+                    onClick={(e) => { e.stopPropagation(); removeOne(song); }}
                     title="移出黑名单"
                   >
                     <Trash2 className="h-4 w-4" />

@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld("flowsoundDesktop", {
   setTrayState: (s) => ipcRenderer.send("set-tray-state", s),
   // —— 清理磁盘缓存（HTTP 缓存 + 更新器遗留安装包，不动用户数据）——
   clearDiskCache: () => ipcRenderer.invoke("clear-disk-cache"),
+  // —— 独立音乐库持久化（防端口漂移导致 localStorage 不可见）——
+  readLibrary: () => ipcRenderer.invoke("library:read"),
+  writeLibrary: (data) => ipcRenderer.invoke("library:write", data),
   // —— 自动更新 ——
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
   restartForUpdate: () => ipcRenderer.send("quit-and-install"),

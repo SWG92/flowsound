@@ -5,6 +5,7 @@ import { Clock, Trash2, Flame, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LibraryTracks } from "@/components/playlist/library-tracks";
 import { MAX_HISTORY } from "@/lib/constants";
+import { getPlayCount } from "@/lib/song-list";
 import { usePlayerStore } from "@/lib/store";
 
 export default function HistoryPage() {
@@ -17,7 +18,7 @@ export default function HistoryPage() {
     const t = setTimeout(() => setMounted(true), 0);
     return () => clearTimeout(t);
   }, []);
-  const ranked = useMemo(() => [...songs].sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0)), [songs, counts]);
+  const ranked = useMemo(() => [...songs].sort((a, b) => getPlayCount(counts, b) - getPlayCount(counts, a)), [songs, counts]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-3">

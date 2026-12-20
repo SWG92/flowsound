@@ -2,16 +2,23 @@
 
 import { create } from "zustand";
 import type { Song, PlayMode, LyricLine, MusicPlatform } from "./types";
-import { getSongUrl, getLyrics, searchSongs } from "./api";
 import { STORAGE_KEYS, MAX_HISTORY, THEME_COOKIE, AUDIO_QUALITY } from "./constants";
 import { useToastStore } from "./toast-store";
 import type { AudioQuality } from "./constants";
-import { logError } from "./logger";
 import { PLATFORMS } from "./platforms/types";
 import { lyricIndex } from "./lyric-time";
-import { sourceDelay } from "./source-speed";
 import { playbackStep, resetShuffle, scheduleNext } from "./playback-order";
-import { readBlacklist, songKey, playableSongs } from "./song-list";
+import {
+  readBlacklist,
+  songKey,
+  playableSongs,
+  isBlocked,
+  getPlayCount,
+  type BlacklistEntry,
+  type PlayCounts,
+} from "./song-list";
+import { checkSource, resolveAudio, resolveLyrics } from "./audio-resolver";
+import { scheduleDesktopLibrarySave } from "./desktop-library";
 
 interface PlayerState {
   // 当前播放
@@ -34,12 +41,13 @@ interface PlayerState {
   lyricsLoading: boolean;
   currentLyricIndex: number;
 
-  // 收藏（单一数据源）
-  favorites: number[];      // 派生自 favoriteSongs
+  // 收藏（单一数据源：favoriteSongs；favorites 与 favoriteKeys 均由其派生）
+  favorites: number[];
+  favoriteKeys: string[];
   favoriteSongs: Song[];
-  blacklist: number[];
+  blacklist: BlacklistEntry[];
   playHistory: Song[];
-  playCounts: Record<number, number>; // 听歌排行：歌曲ID → 播放次数
+  playCounts: PlayCounts; // 听歌排行：歌曲组合键(兼容旧数字ID) → 播放次数
 
   // UI 状态
   showQueue: boolean;
@@ -80,7 +88,7 @@ interface PlayerState {
   playNext: (song: Song) => void;
   setCurrentLyricIndex: (index: number) => void;
   toggleFavorite: (song: Song) => void;
-  isFavorite: (songId: number) => boolean;
+  isFavorite: (song: Song | number) => boolean;
   addToHistory: (song: Song) => void;
   clearHistory: () => void;
   setLyrics: (lyrics: LyricLine[]) => void;
@@ -137,7 +145,7 @@ function validSongs(value: unknown): Song[] {
 
 const initialFavoriteSongs = validSongs(loadFromStorage(STORAGE_KEYS.favorites, []));
 const initialHistory = validSongs(loadFromStorage(STORAGE_KEYS.history, []));
-const initialPlayCounts = loadFromStorage<Record<number, number>>(STORAGE_KEYS.playCounts, {}) ?? {};
+const initialPlayCounts = loadFromStorage<PlayCounts>(STORAGE_KEYS.playCounts, {}) ?? {};
 const initialVolume = loadFromStorage<number>(STORAGE_KEYS.volume, 0.8);
 const initialPlayMode = loadFromStorage<PlayMode>(STORAGE_KEYS.playMode, "list");
 const initialSpeed = loadFromStorage<number>(STORAGE_KEYS.speed, 1);
@@ -162,128 +170,28 @@ const initialTheme = readInitialTheme();
 export type ThemePreset = "aurora" | "sunset" | "ocean";
 const initialThemePreset = loadFromStorage<ThemePreset>("flowsound_theme_preset", "aurora");
 
-// 从 favoriteSongs 派生 favorites ID 列表
+// 从 favoriteSongs 派生 favorites ID 与组合键列表
 const initialFavorites = initialFavoriteSongs.map((s) => s.id);
+const initialFavoriteKeys = initialFavoriteSongs.map(songKey);
 
 // 防止并发播放的 generation counter
 let playGeneration = 0;
 let sourceProbe: AbortController | undefined;
 
-// 仅在用户手动换源时预检。拿到地址不代表浏览器能解码，预检期间不卸载原音轨。
-function checkSource(url: string, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const audio = new Audio();
-    const finish = (ok: boolean) => {
-      audio.onloadedmetadata = audio.onerror = null;
-      signal.removeEventListener("abort", cancel);
-      clearTimeout(timer);
-      audio.removeAttribute("src");
-      audio.load();
-      resolve(ok);
-    };
-    const cancel = () => finish(false);
-    const timer = setTimeout(cancel, 8000);
-    signal.addEventListener("abort", cancel, { once: true });
-    audio.preload = "metadata";
-    audio.onerror = cancel;
-    audio.onloadedmetadata = () => {
-      const position = usePlayerStore.getState().currentTime;
-      finish(!Number.isFinite(audio.duration) || audio.duration > position);
-    };
-    audio.src = url;
-  });
-}
-
 function sameSong(a: Song, b: Song) {
   return songKey(a) === songKey(b);
 }
 
-// 不同平台的同名翻唱、现场版可能排在原版之前。音频和歌词都需要匹配歌名与歌手。
-function sameRecording(a: Song, b: Song) {
-  const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-  return !!a.name && !!b.name && normalize(a.name) === normalize(b.name) &&
-    a.artists?.some((x) => x.name && b.artists?.some((y) => y.name && normalize(x.name) === normalize(y.name)));
-}
-
-const platforms: MusicPlatform[] = ["netease", "qq", "kugou"];
-
-async function resolveAudio(song: Song, gen: number, freshUrl = false, target?: MusicPlatform, signal?: AbortSignal) {
-  const platform = song.platform || "netease";
-  const stale = () => gen !== playGeneration || signal?.aborted;
-  let receivedResponse = false;
-  // 手动指定平台严格遵守选择。自动模式给原平台动态领先时间，超时仍保留它参加竞速。
-  const primary = async () => {
-    try {
-      const url = await getSongUrl(song.id, undefined, platform, song.platformId, freshUrl);
-      receivedResponse = true;
-      if (url && !stale()) return { url, match: song };
-    } catch (error) { logError("源平台 URL 取址失败", { platform, error }); }
+function resolveFor(gen: number) {
+  return {
+    isStale: () => gen !== playGeneration,
+    getBlacklist: () => usePlayerStore.getState().blacklist,
   };
-  const pending = !target || target === platform ? primary() : undefined;
-  if (pending) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const first = target ? await pending : await Promise.race([
-      pending, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), sourceDelay(platform)); }),
-    ]);
-    clearTimeout(timer);
-    if (first || stale()) return first;
-    if (target) return receivedResponse ? undefined : null;
-  }
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  signal?.addEventListener("abort", stop, { once: true });
-  const alternatives = platforms.filter((other) => other !== platform && (!target || target === other));
-  try {
-    const races = alternatives.map(async (other): Promise<{ url: string; match: Song }> => {
-      const query = other !== "netease" ? song.name : `${song.name} ${song.artists?.[0]?.name || ""}`.trim();
-      const { songs } = await searchSongs(query, 1, 10, other, controller.signal);
-      receivedResponse = true;
-      if (stale() || controller.signal.aborted) throw new Error("已取消");
-      const blocked = usePlayerStore.getState().blacklist;
-      const match = songs.find((candidate) => candidate.fee !== 1 && !blocked.includes(candidate.id)
-        && sameRecording(song, candidate)
-        && (!song.duration || !candidate.duration || Math.abs(song.duration - candidate.duration) <= 12000));
-      if (!match) throw new Error("无匹配版本");
-      const url = await getSongUrl(match.id, undefined, other, match.platformId, freshUrl);
-      if (!url || stale()) throw new Error("无可用地址");
-      return { url, match: { ...match, platform: other } };
-    });
-    if (pending) races.push(pending.then((result) => {
-      if (!result) throw new Error("原平台无地址");
-      return result;
-    }));
-    return await Promise.any(races);
-  } catch {
-    if (stale()) return;
-  } finally {
-    stop();
-    signal?.removeEventListener("abort", stop);
-  }
-  // 空地址可以自动跳过。所有平台均请求失败时停止，不对整张队列逐首发请求。
-  return receivedResponse ? undefined : null;
 }
 
-// 歌词在音频就绪后独立加载。用此次播放对象判断归属，重播同曲也不会串入旧请求。
 async function loadLyrics(song: Song, match: Song) {
-  const active = () => usePlayerStore.getState().currentSong === song;
-  const platform = match.platform || "netease";
-  let lyrics: LyricLine[] = [];
-  try {
-    lyrics = await getLyrics(match.id, platform, match.platformId);
-  } catch (error) { logError("歌词获取失败", { platform, error }); }
-
-  for (const other of platforms) {
-    if (!active() || lyrics.length || !song.name) break;
-    if (other === platform) continue;
-    try {
-      const { songs } = await searchSongs(song.name, 1, 10, other);
-      if (!active()) return;
-      const candidate = songs.find((s) => sameRecording(song, s));
-      if (candidate) lyrics = await getLyrics(candidate.id, other, candidate.platformId);
-    } catch { /* 继续尝试下一平台 */ }
-  }
-  if (active()) usePlayerStore.getState().setLyrics(lyrics);
+  const lyrics = await resolveLyrics(song, match, () => usePlayerStore.getState().currentSong === song);
+  if (lyrics) usePlayerStore.getState().setLyrics(lyrics);
 }
 
 function stepTrack(state: PlayerState, direction: 1 | -1, fromEnd = false) {
@@ -376,8 +284,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     sourceProbe = new AbortController();
     const { signal } = sourceProbe;
     set({ switchingSource: target });
-    const result = await resolveAudio(currentSong, gen, true, target, signal);
-    const ready = result && await checkSource(result.url, signal).catch(() => false);
+    const result = await resolveAudio(currentSong, resolveFor(gen), true, target, signal);
+    const ready = result && await checkSource(result.url, signal, () => usePlayerStore.getState().currentTime).catch(() => false);
     if (signal.aborted || gen !== playGeneration || get().currentSong !== currentSong) return;
     sourceProbe = undefined;
     if (!result || !ready) {
@@ -408,6 +316,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyrics: [],
   currentLyricIndex: -1,
   favorites: initialFavorites,
+  favoriteKeys: initialFavoriteKeys,
   favoriteSongs: initialFavoriteSongs,
   blacklist: readBlacklist(),
   playHistory: initialHistory,
@@ -440,13 +349,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       index = 0;
     }
     // 一次点播只遍历一轮，跳过 VIP，保留本次点播的来源。新的点播或暂停会取消旧请求。
-    let resolved = await resolveAudio(song, gen, opts?.freshUrl);
+    let resolved = await resolveAudio(song, resolveFor(gen), opts?.freshUrl);
     if (resolved === undefined) {
       const alternatives = opts?.alternatives ?? [...newQueue.slice(index + 1), ...newQueue.slice(0, index)];
       for (const candidate of alternatives) {
         if (gen !== playGeneration) return;
-        if (candidate.fee === 1 || get().blacklist.includes(candidate.id)) continue;
-        resolved = await resolveAudio(candidate, gen, opts?.freshUrl);
+        if (candidate.fee === 1 || isBlocked(candidate, get().blacklist)) continue;
+        resolved = await resolveAudio(candidate, resolveFor(gen), opts?.freshUrl);
         if (resolved === null) break;
         if (resolved) {
           song = candidate;
@@ -456,7 +365,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
     if (gen !== playGeneration) return;
-    if (opts?.alternatives && get().blacklist.includes(song.id)) {
+    if (opts?.alternatives && isBlocked(song, get().blacklist)) {
       set({ isLoading: false });
       return;
     }
@@ -532,9 +441,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // 添加到播放历史
     get().addToHistory(song);
 
-    // 累计播放次数（听歌排行），只保留次数最高的 300 首控制存储体积
-    const counts = { ...loadFromStorage(STORAGE_KEYS.playCounts, get().playCounts) };
-    counts[song.id] = (counts[song.id] || 0) + 1;
+    // 累计播放次数（听歌排行），按平台+原生 ID 组合键存储，自动继承旧数字键计数，只保留前 300 首
+    const counts: PlayCounts = { ...loadFromStorage<PlayCounts>(STORAGE_KEYS.playCounts, get().playCounts) };
+    const key = songKey(song);
+    const prevCount = getPlayCount(counts, song);
+    counts[key] = prevCount + 1;
+    if ((!song.platform || song.platform === "netease") && Object.hasOwn(counts, String(song.id))) {
+      delete counts[String(song.id)];
+    }
     const trimmed = Object.fromEntries(
       Object.entries(counts)
         .sort((a, b) => b[1] - a[1])
@@ -542,6 +456,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     );
     saveToStorage(STORAGE_KEYS.playCounts, trimmed);
     set({ playCounts: trimmed });
+    scheduleDesktopLibrarySave();
   },
 
   togglePlay: () => get().setPlaying(!get().isLoading && !get().isPlaying),
@@ -660,28 +575,37 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   })),
 
   toggleFavorite: (song: Song) => {
-    // 按用户看到的心形决定增删，写入前重读，保留其他标签页刚保存的歌曲。
-    const remove = get().favorites.includes(song.id);
+    // 按用户看到的心形决定增删，按平台+原生 ID 组合键匹配；写入前重读，保留其他标签页刚保存的歌曲。
+    const key = songKey(song);
+    const remove = get().favoriteKeys.includes(key);
     try {
       const stored = JSON.parse(localStorage.getItem(STORAGE_KEYS.favorites) ?? "[]");
       if (!Array.isArray(stored) || !stored.every(isSong)) {
         useToastStore.getState().showToast("本地收藏格式异常，未覆盖原数据", "error");
         return;
       }
-      const songs = stored.filter((s) => s.id !== song.id);
+      const songs = stored.filter((s) => songKey(s) !== key);
       if (!remove) {
         const copy = { ...song };
         delete copy.url;
         songs.push(copy);
       }
       localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(songs));
-      set({ favorites: songs.map((s) => s.id), favoriteSongs: songs });
+      set({
+        favorites: songs.map((s) => s.id),
+        favoriteKeys: songs.map(songKey),
+        favoriteSongs: songs,
+      });
+      scheduleDesktopLibrarySave();
     } catch {
       useToastStore.getState().showToast("收藏保存失败，请检查浏览器存储权限和剩余空间", "error");
     }
   },
 
-  isFavorite: (songId) => get().favorites.includes(songId),
+  isFavorite: (songOrId) =>
+    typeof songOrId === "number"
+      ? get().favorites.includes(songOrId)
+      : get().favoriteKeys.includes(songKey(songOrId)),
 
   addToHistory: (song) => {
     const history = validSongs(loadFromStorage(STORAGE_KEYS.history, get().playHistory));
@@ -689,12 +613,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const newHistory = [song, ...filtered].slice(0, MAX_HISTORY);
     saveToStorage(STORAGE_KEYS.history, newHistory);
     set({ playHistory: newHistory });
+    scheduleDesktopLibrarySave();
   },
 
   clearHistory: () => {
     try {
       localStorage.removeItem(STORAGE_KEYS.history);
       set({ playHistory: [] });
+      scheduleDesktopLibrarySave();
     } catch {
       useToastStore.getState().showToast("未能清空最近播放，请检查存储权限", "error");
     }
@@ -808,7 +734,11 @@ export function syncLibrary(event?: StorageEvent) {
   }
   if (key === STORAGE_KEYS.favorites || key === null) {
     const songs = validSongs(loadFromStorage(STORAGE_KEYS.favorites, []));
-    usePlayerStore.setState({ favoriteSongs: songs, favorites: songs.map((s) => s.id) });
+    usePlayerStore.setState({
+      favoriteSongs: songs,
+      favorites: songs.map((s) => s.id),
+      favoriteKeys: songs.map(songKey),
+    });
   }
   if (key === "flowsound_blacklist" || key === null) {
     usePlayerStore.setState({ blacklist: readBlacklist() });

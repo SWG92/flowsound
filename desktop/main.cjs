@@ -210,15 +210,19 @@ function setMini(enabled) {
     const area = screen.getDisplayMatching(win.getBounds()).workArea;
     if (miniRestore.maximized) win.unmaximize();
     win.setMinimumSize(360, 88);
-    win.setBounds({ x: area.x + area.width - 400, y: area.y + area.height - 112, width: 380, height: 92 });
     win.setResizable(false);
     win.setMaximizable(false);
-    win.setAlwaysOnTop(true);
-    // Windows 切换窗口样式、修改尺寸后可能异步丢失置顶，布局稳定后仅补一次。
+    win.setBounds({ x: area.x + area.width - 400, y: area.y + area.height - 112, width: 380, height: 92 });
+    win.setAlwaysOnTop(true, "floating");
+    // Windows 切换窗口样式、修改尺寸后可能异步丢失置顶，布局稳定后补设一次。
     const active = miniRestore;
-    setTimeout(() => {
-      if (active === miniRestore && !win.isDestroyed() && !win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
-    }, 350);
+    for (const delay of [80, 350]) {
+      setTimeout(() => {
+        if (active === miniRestore && !win.isDestroyed() && !win.isAlwaysOnTop()) {
+          win.setAlwaysOnTop(true, "floating");
+        }
+      }, delay);
+    }
   } else if (!enabled && miniRestore) {
     win.setAlwaysOnTop(false);
     win.setResizable(true);
@@ -300,6 +304,31 @@ function createWindow() {
   };
   mainWindow.webContents.on("will-navigate", restrictNavigation);
   mainWindow.webContents.on("will-redirect", restrictNavigation);
+  // 桌面端放行音频媒体响应的同源 CORS，解决第三方 CDN 缺 ACAO 头导致 Web Audio 均衡器失效的问题。
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const isMedia = details.webContentsId === mainWindow?.webContents.id
+      && !details.url.startsWith(appOrigin)
+      && (details.resourceType === "media" || details.resourceType === "xhr" || details.resourceType === "fetch");
+    if (!isMedia || !details.responseHeaders) {
+      callback({});
+      return;
+    }
+    const headers = { ...details.responseHeaders };
+    const ctKey = Object.keys(headers).find((k) => k.toLowerCase() === "content-type");
+    const ct = String((ctKey ? headers[ctKey]?.[0] : "") || "").toLowerCase();
+    const isAudio = details.resourceType === "media" || ct.startsWith("audio/") || ct.startsWith("video/") || ct.includes("octet-stream");
+    if (!isAudio) {
+      callback({});
+      return;
+    }
+    const hasAcao = Object.keys(headers).some((k) => k.toLowerCase() === "access-control-allow-origin");
+    if (!hasAcao) {
+      headers["Access-Control-Allow-Origin"] = [appOrigin];
+      headers["Access-Control-Allow-Headers"] = ["Range"];
+      headers["Vary"] = ["Origin"];
+    }
+    callback({ responseHeaders: headers });
+  });
   mainWindow.loadURL(appOrigin);
 
   // 窗口状态记忆：尺寸/位置变化防抖落盘
@@ -480,6 +509,56 @@ async function checkUpdates(manual) {
 }
 
 // ============ IPC ============
+
+// 音乐库独立落盘（userData/library.json）：脱离内嵌服务端口，防止 37120 端口被占漂移到 37121 时 localStorage 不可见。
+const LIBRARY_KEYS = new Set([
+  "flowsound_playlists",
+  "flowsound_favorite_songs",
+  "flowsound_blacklist",
+  "flowsound_blacklist_songs",
+  "flowsound_history",
+  "flowsound_play_counts",
+]);
+const LIBRARY_FILE = () => path.join(app.getPath("userData"), "library.json");
+
+ipcMain.handle("library:read", (event) => {
+  if (event.sender !== mainWindow?.webContents) return null;
+  try {
+    const raw = fs.readFileSync(LIBRARY_FILE(), "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out = {};
+    for (const key of LIBRARY_KEYS) {
+      if (typeof parsed[key] === "string") out[key] = parsed[key];
+    }
+    return out;
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle("library:write", (event, payload) => {
+  if (event.sender !== mainWindow?.webContents) return false;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const clean = {};
+  let totalBytes = 0;
+  for (const key of LIBRARY_KEYS) {
+    if (typeof payload[key] === "string") {
+      totalBytes += payload[key].length;
+      if (totalBytes > 32 * 1024 * 1024) return false;
+      clean[key] = payload[key];
+    }
+  }
+  try {
+    const target = LIBRARY_FILE();
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(clean), "utf8");
+    fs.renameSync(tmp, target);
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 ipcMain.handle("check-for-updates", () => checkUpdates(true));
 ipcMain.handle("app-version", () => app.getVersion());

@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from "./constants";
+import { scheduleDesktopLibrarySave } from "./desktop-library";
 import type { Song } from "./types";
 
 export interface Playlist {
@@ -23,6 +24,7 @@ export function loadPlaylists(): Playlist[] {
 export function writePlaylists(items: Playlist[]) {
   localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(items));
   window.dispatchEvent(new Event(changed));
+  scheduleDesktopLibrarySave();
 }
 
 export function subscribePlaylists(refresh: () => void) {

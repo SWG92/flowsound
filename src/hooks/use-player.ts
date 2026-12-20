@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { audioPlayer } from "@/lib/audio-player";
 import { usePlayerStore, flushPlaybackSnapshot, syncLibrary } from "@/lib/store";
+import { flushDesktopLibrarySave, initDesktopLibrarySync } from "@/lib/desktop-library";
 import { getLyrics } from "@/lib/api";
 
 export function useAudioPlayer() {
@@ -73,17 +74,19 @@ export function useAudioPlayer() {
   useEffect(() => {
     const flush = () => {
       // 后台标签页暂停 rAF，退出时从音频元素获取真实进度。
-      if (audioPlayer.getHowl()?.playing()) {
+      if (audioPlayer.isPlaying()) {
         usePlayerStore.getState().setCurrentTime(audioPlayer.getCurrentTime());
       }
       flushPlaybackSnapshot();
+      flushDesktopLibrarySave();
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush();
     };
     window.addEventListener("storage", syncLibrary);
-    // 播放栏异步加载期间，其他窗口可能已经修改过音乐库。
+    // 播放栏异步加载期间，其他窗口可能已经修改过音乐库；桌面端同步 userData/library.json。
     syncLibrary();
+    void initDesktopLibrarySync(() => syncLibrary());
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {

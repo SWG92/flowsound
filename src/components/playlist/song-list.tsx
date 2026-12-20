@@ -17,7 +17,8 @@ import { downloadSong } from "@/lib/download";
 import { useToast } from "@/components/ui/toast";
 import type { Song } from "@/lib/types";
 import { cn, getCoverUrl, coverImage, fallbackCover } from "@/lib/utils";
-import { playableSongs, readBlacklist, songKey } from "@/lib/song-list";
+import { getPlayCount, playableSongs, readBlacklist, songKey, type PlayCounts } from "@/lib/song-list";
+import { scheduleDesktopLibrarySave } from "@/lib/desktop-library";
 import { PLATFORMS } from "@/lib/platforms/types";
 import { AddToPlaylist } from "./add-to-playlist";
 import { useDominantColor } from "@/hooks/use-dominant-color";
@@ -47,7 +48,7 @@ function formatDuration(ms: number | undefined): string {
 
 interface SongListProps {
   selection?: { keys: Set<string>; toggle: (song: Song) => void };
-  counts?: Record<number, number>;
+  counts?: PlayCounts;
   songs: Song[];
   showIndex?: boolean;
   showAlbum?: boolean;
@@ -228,10 +229,10 @@ export function SongList({ songs, selection, counts, showIndex = true, showAlbum
   const playSong = usePlayerStore((s) => s.playSong);
   const playNext = usePlayerStore((s) => s.playNext);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
-  // 收藏集合单独订阅（引用仅在收藏变化时更新），行内心形保持响应
-  const favorites = usePlayerStore((s) => s.favorites);
-  const favoriteIds = useMemo(() => new Set(favorites), [favorites]);
-  const isFavorite = useCallback((id: number) => favoriteIds.has(id), [favoriteIds]);
+  // 收藏集合按平台与原生 ID 组合键订阅（引用仅在收藏变化时更新），避免跨平台撞号
+  const favoriteKeys = usePlayerStore((s) => s.favoriteKeys);
+  const favoriteSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys]);
+  const isFavorite = useCallback((song: Song) => favoriteSet.has(songKey(song)), [favoriteSet]);
   // 专辑主色（共享取色缓存）：正在播放行的波浪条用它，与全屏页同一色彩体系
   const accent = useDominantColor(currentSong ? getCoverUrl(currentSong) : null);
   const { showToast } = useToast();
@@ -301,13 +302,17 @@ export function SongList({ songs, selection, counts, showIndex = true, showAlbum
   const addToBlacklist = (song: Song) => {
     try {
       const saved: Song[] = JSON.parse(localStorage.getItem("flowsound_blacklist_songs") || "[]");
-      const ids = [...new Set([...readBlacklist(), song.id])];
+      const key = songKey(song);
+      const ids = [...new Set([...readBlacklist().filter((id) => id !== song.id), key])];
       // 先保存详情，防止配额不足时产生无法在管理页解除的隐藏条目。
-      if (!saved.some((s) => s.id === song.id)) {
-        localStorage.setItem("flowsound_blacklist_songs", JSON.stringify([...saved, song]));
+      if (!saved.some((s) => songKey(s) === key)) {
+        const clean = { ...song };
+        delete clean.url;
+        localStorage.setItem("flowsound_blacklist_songs", JSON.stringify([...saved, clean]));
       }
       localStorage.setItem("flowsound_blacklist", JSON.stringify(ids));
       usePlayerStore.setState({ blacklist: ids });
+      scheduleDesktopLibrarySave();
       setMenuSong(null);
       showToast("已加入黑名单");
     } catch { showToast("未能保存黑名单", "error"); }
@@ -328,7 +333,7 @@ export function SongList({ songs, selection, counts, showIndex = true, showAlbum
       : []),
     {
       icon: Heart,
-      label: menuSong && isFavorite(menuSong.id) ? "取消收藏" : "收藏",
+      label: menuSong && isFavorite(menuSong) ? "取消收藏" : "收藏",
       onClick: () => { if (menuSong) toggleFavorite(menuSong); setMenuSong(null); },
     },
     {
@@ -375,12 +380,12 @@ export function SongList({ songs, selection, counts, showIndex = true, showAlbum
       song={song}
       index={index}
       selection={selection}
-      count={counts ? counts[song.id] || 0 : undefined}
+      count={counts ? getPlayCount(counts, song) : undefined}
       isCurrent={!!currentSong && songKey(currentSong) === songKey(song)}
       isPlaying={isPlaying}
       isLoading={isLoading}
       isPaid={song.fee === 1}
-      isFav={isFavorite(song.id)}
+      isFav={isFavorite(song)}
       accent={accent}
       showIndex={showIndex}
       showAlbum={showAlbum}

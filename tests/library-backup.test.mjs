@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyMerge, exportBackup, parseBackup, previewMerge, readLibrary } from "../src/lib/library-backup.ts";
-import { MAX_HISTORY, STORAGE_KEYS } from "../src/lib/constants.ts";
+import "./register-ts.mjs";
+const { applyMerge, exportBackup, parseBackup, previewMerge, readLibrary } = await import("@/lib/library-backup");
+const { MAX_HISTORY, STORAGE_KEYS } = await import("@/lib/constants");
 
 const track = (id) => ({
   id, name: `歌曲${id}`, artists: [{ id: 10, name: "歌手" }],
@@ -132,4 +133,28 @@ test("预览后本机发生变化就中止，空间不足时撤销之前的写�
   };
   assert.throws(() => applyMerge(storage, local, merge.data), /已撤销/);
   assert.deepEqual(storage.values, before);
+});
+
+test("支持平台与原生 ID 组合键的黑名单、计数与跨平台同数字 ID 备份合并", () => {
+  const netease = track(10);
+  const qq = { ...track(10), platform: "qq", platformId: "001qq" };
+  const storage = mockStorage({
+    [STORAGE_KEYS.favorites]: [netease],
+    flowsound_blacklist: ["qq:001qq"],
+    flowsound_blacklist_songs: [qq],
+    [STORAGE_KEYS.playCounts]: { "netease:10": 5 },
+  });
+  const text = exportBackup(readLibrary(storage).data);
+  const parsed = parseBackup(text);
+  assert.deepEqual(parsed.data.flowsound_blacklist, ["qq:001qq"]);
+  assert.equal(parsed.data.flowsound_blacklist_songs.length, 1);
+
+  const local = readLibrary(mockStorage({
+    [STORAGE_KEYS.favorites]: [qq],
+    [STORAGE_KEYS.playCounts]: { "qq:001qq": 3 },
+  }));
+  const merged = previewMerge(local.data, parsed, MAX_HISTORY);
+  assert.equal(merged.data.flowsound_favorite_songs.length, 2);
+  assert.deepEqual(merged.data.flowsound_blacklist, ["qq:001qq"]);
+  assert.deepEqual(merged.data.flowsound_play_counts, { "qq:001qq": 3, "netease:10": 5 });
 });
