@@ -27,6 +27,7 @@ import {
   deleteDownloadedTrack,
   downloadSongToDisk,
   fetchLyrics,
+  getCachedResolvedAudio,
   getDownloadsSummary,
   getLocalMusic,
   getSourcesConfig,
@@ -46,8 +47,22 @@ const DEAD_TTL_MS = 10 * 60 * 1000;
 const deadTracks = new Map<string, number>();
 
 export function markTrackUnplayable(song: Song) {
-  deadTracks.set(songKey(song), Date.now());
+  const key = songKey(song);
+  deadTracks.set(key, Date.now());
   invalidateResolvedAudio(song);
+  usePlayerStore.setState((s) => {
+    const deadKeys = s.deadKeys.includes(key) ? s.deadKeys : [...s.deadKeys, key];
+    // 同时从当前队列中即时剔除死链（保留正在播放的曲目索引一致），避免切歌再踩到
+    const isCur = s.currentSong && songKey(s.currentSong) === key;
+    if (isCur || !s.queue.some((item) => songKey(item) === key)) {
+      return { deadKeys };
+    }
+    const nextQueue = s.queue.filter((item) => songKey(item) !== key);
+    const nextIdx = s.currentSong
+      ? nextQueue.findIndex((item) => songKey(item) === songKey(s.currentSong!))
+      : s.queueIndex;
+    return { deadKeys, queue: nextQueue, queueIndex: nextIdx };
+  });
 }
 
 export function isTrackDead(song: Song): boolean {
@@ -62,6 +77,7 @@ export function isTrackDead(song: Song): boolean {
 
 export function clearDeadTracks() {
   deadTracks.clear();
+  usePlayerStore.setState({ deadKeys: [] });
 }
 
 function loadStorage<T>(key: string, fallback: T): T {
@@ -263,6 +279,7 @@ export interface PlayerState {
   downloadsDir: string;
   downloadsTotalBytes: number;
   downloadingKeys: string[];
+  deadKeys: string[];
   sourcesConfig: SourcesConfig;
 
   // UI 面板与外观
@@ -442,6 +459,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   downloadsDir: "",
   downloadsTotalBytes: 0,
   downloadingKeys: [],
+  deadKeys: [],
   sourcesConfig: DEFAULT_SOURCES,
 
   showQueue: false,
@@ -452,7 +470,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   playSong: async (song, queue, sourceList, opts) => {
     const gen = ++playGeneration;
-    set({ isLoading: true, switchingSource: null });
+    const quality = get().audioQuality;
+    const fastCached = !opts?.freshUrl && (song.platform === "local" || !!getCachedResolvedAudio(song, quality));
+    // 命中预解析缓存或本地文件时 0ms 直接切歌，不闪加载转圈；仅冷查网络超过 120ms 才显示加载态
+    let loadSpinnerTimer: ReturnType<typeof setTimeout> | null = null;
+    if (fastCached) {
+      set({ switchingSource: null });
+    } else {
+      set({ switchingSource: null });
+      loadSpinnerTimer = setTimeout(() => {
+        if (gen === playGeneration) set({ isLoading: true });
+      }, 120);
+    }
 
     const previousQueue = get().queue;
     const requestedSong = song;
@@ -463,12 +492,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       index = 0;
     }
 
-    const quality = get().audioQuality;
     let chosen: Song = song;
     let resolved = (!opts?.skipDeadCheck && isTrackDead(song))
       ? null
       : await resolveSongAudio(song, quality, undefined, { bypassCache: opts?.freshUrl }).catch(() => null);
 
+    if (loadSpinnerTimer) {
+      clearTimeout(loadSpinnerTimer);
+      loadSpinnerTimer = null;
+    }
     if (gen !== playGeneration) return;
 
     if (!resolved) {
@@ -512,6 +544,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (newQueue === previousQueue && get().queue !== previousQueue) {
       newQueue = get().queue;
     }
+    // 剔除队列中已判定不可播的曲目，保持队列 100% 干净可播
+    newQueue = newQueue.filter((s) => songKey(s) === songKey(chosen) || !isTrackDead(s));
     index = newQueue.findIndex((s) => songKey(s) === songKey(chosen));
     if (index < 0) {
       set({ isLoading: false });

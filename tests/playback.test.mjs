@@ -99,7 +99,7 @@ beforeEach((t) => {
 
 afterEach(() => flushPlaybackSnapshot());
 
-test("不可用曲目自动跳过并加入 10 分钟熔断缓存，不反复卡顿", async () => {
+test("不可用曲目自动跳过、加入熔断缓存并从当前队列与视图中即时剔除", async () => {
   const queue = [song(1), song(2)];
   respond = ({ fn, id }) => {
     if (fn === "song/url" && id === "1") return { data: [{ url: "" }] };
@@ -109,6 +109,8 @@ test("不可用曲目自动跳过并加入 10 分钟熔断缓存，不反复卡�
   await state().playSong(queue[0], queue, queue);
   assert.equal(state().currentSong?.id, 2);
   assert.equal(isTrackDead(queue[0]), true);
+  assert.equal(state().deadKeys.includes("netease:1"), true);
+  assert.equal(state().queue.some((s) => s.id === 1), false);
 });
 
 test("音频起播超时看门狗 4.2 秒无响应自动触发失败回调", async (t) => {

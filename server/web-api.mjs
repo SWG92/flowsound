@@ -81,6 +81,24 @@ async function fetchJson(url, headers = {}) {
   return r.json();
 }
 
+async function filterPlayableNetease(tracks) {
+  if (!tracks.length) return tracks;
+  const ids = tracks.slice(0, 200).map((s) => s.id).join(",");
+  try {
+    const u = await fetchJson(
+      `https://music.163.com/api/song/enhance/player/url?ids=[${ids}]&br=128000`,
+      { Referer: "https://music.163.com/" }
+    );
+    const okSet = new Set();
+    for (const item of u?.data || []) {
+      if (item?.url && !item.freeTrialInfo) okSet.add(item.id);
+    }
+    return tracks.filter((s) => okSet.has(s.id));
+  } catch {
+    return tracks;
+  }
+}
+
 export function flowsoundWebApiPlugin() {
   const handler = async (req, res, next) => {
     const rawUrl = req.url || "";
@@ -105,10 +123,14 @@ export function flowsoundWebApiPlugin() {
       if (fn === "playlist/detail") {
         const id = parsed.searchParams.get("id") || "";
         const data = await fetchJson(
-          `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=300`,
+          `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=200`,
           { Referer: "https://music.163.com/" }
         );
-        const tracks = (data?.playlist?.tracks || []).map(mapNeteaseTrack).filter(Boolean);
+        const raw = (data?.playlist?.tracks || [])
+          .filter((v) => v && v.fee !== 1 && v.fee !== 4)
+          .map(mapNeteaseTrack)
+          .filter(Boolean);
+        const tracks = await filterPlayableNetease(raw);
         return sendJson(res, 200, { playlist: { name: data?.playlist?.name || "", tracks } });
       }
 
@@ -138,7 +160,11 @@ export function flowsoundWebApiPlugin() {
             `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(kw)}&type=1&offset=${offset}&limit=${limit}`,
             { Referer: "https://music.163.com/" }
           );
-          const songs = (data?.result?.songs || []).map(mapNeteaseTrack).filter(Boolean);
+          const raw = (data?.result?.songs || [])
+            .filter((v) => v && v.fee !== 1 && v.fee !== 4)
+            .map(mapNeteaseTrack)
+            .filter(Boolean);
+          const songs = await filterPlayableNetease(raw);
           const total = data?.result?.songCount || songs.length;
           return sendJson(res, 200, { songs, total, hasMore: offset + limit < total });
         }
@@ -148,7 +174,9 @@ export function flowsoundWebApiPlugin() {
             `https://mobiles.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(kw)}&page=${page}&pagesize=${limit}&showtype=1`,
             { Referer: "https://m.kugou.com/" }
           );
-          const songs = (data?.data?.info || []).map((item) => ({
+          const songs = (data?.data?.info || [])
+            .filter((item) => item && item.pay_type !== 3 && (item.privilege || 0) < 8)
+            .map((item) => ({
             id: parseInt(String(item.hash || "0").slice(0, 8), 16) || 0,
             name: item.songname || "",
             artists: String(item.singername || "").split(/[、,，/／&]/).map((s) => s.trim()).filter(Boolean).map((name) => ({ id: 0, name })),

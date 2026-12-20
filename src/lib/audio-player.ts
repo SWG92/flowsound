@@ -47,6 +47,7 @@ class AudioPlayer {
   private preparedFor?: ReturnType<typeof usePlayerStore.getState>;
   private endTimeout: ReturnType<typeof setTimeout> | null = null;
   private loadWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private prebufferTimer: ReturnType<typeof setTimeout> | null = null;
 
   private songStartCallbacks = new Set<SongStartCallback>();
   private playStateCallbacks = new Set<PlayStateCallback>();
@@ -63,6 +64,23 @@ class AudioPlayer {
   private pendingSeek = 0;
   private playToken = 0;
   private fadeFrame = 0;
+
+  private fadeOutAndDispose(slot: TrackSlot) {
+    const startVol = slot.el.volume;
+    if (startVol <= 0.01 || typeof requestAnimationFrame !== "function") {
+      disposeElement(slot.el, slot.cleanup);
+      return;
+    }
+    const start = performance.now();
+    const durationMs = 65;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / durationMs);
+      try { slot.el.volume = Math.max(0, startVol * (1 - p)); } catch { /* ignore */ }
+      if (p < 1) requestAnimationFrame(step);
+      else disposeElement(slot.el, slot.cleanup);
+    };
+    requestAnimationFrame(step);
+  }
 
   private cancelFade() {
     if (this.fadeFrame) {
@@ -155,6 +173,10 @@ class AudioPlayer {
   }
 
   private discardStandby() {
+    if (this.prebufferTimer) {
+      clearTimeout(this.prebufferTimer);
+      this.prebufferTimer = null;
+    }
     this.preparedFor = undefined;
     this.candidate = undefined;
     if (this.standby) {
@@ -163,17 +185,25 @@ class AudioPlayer {
     }
   }
 
+  /** 起播稳定 1.2 秒后提前解码缓冲下一首到备用槽位，任何时刻点下一首或曲末都能零卡顿无缝瞬切 */
+  private schedulePrebufferNext() {
+    if (this.prebufferTimer) clearTimeout(this.prebufferTimer);
+    this.prebufferTimer = setTimeout(() => {
+      this.prebufferTimer = null;
+      this.prepareNext();
+    }, 1200);
+  }
+
   private prepareNext() {
     const state = usePlayerStore.getState();
-    if (!state.isPlaying || state.isLoading || state.sleepAtEndOfTrack || state.playMode !== "list"
-      || useEQStore.getState().enabled) {
+    if (!state.isPlaying || state.isLoading || state.sleepAtEndOfTrack || state.playMode === "single") {
       this.discardStandby();
       return;
     }
     const prev = this.preparedFor;
     if (prev && prev.queue === state.queue && prev.sourceList === state.sourceList && prev.blacklist === state.blacklist
-      && prev.queueIndex === state.queueIndex && prev.sourceIndex === state.sourceIndex) return;
-    const track = playbackStep(state, 1, true)?.song;
+      && prev.queueIndex === state.queueIndex && prev.sourceIndex === state.sourceIndex && prev.playMode === state.playMode) return;
+    const track = playbackStep(state, 1, false)?.song;
     this.discardStandby();
     this.preparedFor = state;
     if (!track || !state.currentSong || songKey(track) === songKey(state.currentSong)) return;
@@ -183,7 +213,9 @@ class AudioPlayer {
       if (!resolved?.url || token !== this.playToken || this.candidate !== track || !this.isPlaying()) return;
       const el = new Audio();
       el.preload = "auto";
-      el.crossOrigin = "anonymous";
+      if (resolved.url.startsWith("http://127.0.0.1:") || resolved.url.startsWith("/") || useEQStore.getState().enabled) {
+        el.crossOrigin = "anonymous";
+      }
       el.volume = 0;
       const slot: StandbySlot = { url: resolved.url, el, ready: false, cleanup: () => {} };
       const onReady = () => { slot.ready = true; };
@@ -224,15 +256,15 @@ class AudioPlayer {
     speed: number,
     opts?: { startAt?: number }
   ) {
-    const promoted = this.standby?.url === url && this.standby.ready
-      && !useEQStore.getState().enabled ? this.standby : null;
+    const promoted = this.standby?.url === url && this.standby.ready ? this.standby : null;
     if (promoted) {
       promoted.cleanup();
       this.standby = undefined;
-      if (this.handingOff && this.active && this.isPlaying()) {
+      // 65ms 柔和交叉淡出旧曲，同时新曲已预缓冲就绪瞬间接管，实现真正无缝切换
+      if (this.active && this.isPlaying()) {
         const tail = this.active;
         this.active = null;
-        setTimeout(() => disposeElement(tail.el, tail.cleanup), 80);
+        this.fadeOutAndDispose(tail);
       }
     }
     this.reset();
@@ -299,6 +331,7 @@ class AudioPlayer {
       this.startTimeUpdate();
       this.notifyPlayState(true);
       this.notifySongStart();
+      this.schedulePrebufferNext();
       if (useCors && useEQStore.getState().enabled) {
         this.setupEQ();
       }
@@ -324,7 +357,7 @@ class AudioPlayer {
       this.notifyPlayState(false);
       const current = usePlayerStore.getState();
       if (this.standby?.ready && current.isPlaying && !current.isLoading
-        && !current.sleepAtEndOfTrack && current.playMode === "list" && !this.isPlaying()
+        && !current.sleepAtEndOfTrack && current.playMode !== "single" && !this.isPlaying()
         && playbackStep(current, 1, true)?.song === this.candidate) {
         current.nextSong();
         return;
@@ -585,14 +618,13 @@ class AudioPlayer {
             lastStoreUpdate = now;
             usePlayerStore.getState().setCurrentTime(time);
             const remaining = Number.isFinite(duration) ? duration - time : 0;
-            if (remaining > 0 && remaining <= 18 * this.lastSpeed) this.prepareNext();
-            else if (this.candidate) this.discardStandby();
+            if (remaining > 0 && remaining <= 18 * this.lastSpeed && !this.standby) this.prepareNext();
           }
 
           const state = usePlayerStore.getState();
           if (this.standby && !this.handingOff && !this.isSeeking && !state.isLoading && state.isPlaying
-            && state.playMode === "list" && !state.sleepAtEndOfTrack && !useEQStore.getState().enabled
-            && Number.isFinite(duration) && duration - time <= 0.045 * this.lastSpeed && this.standby.ready
+            && state.playMode !== "single" && !state.sleepAtEndOfTrack
+            && Number.isFinite(duration) && duration - time <= 0.06 * this.lastSpeed && this.standby.ready
             && playbackStep(state, 1, true)?.song === this.candidate) {
             this.handingOff = true;
             state.nextSong();

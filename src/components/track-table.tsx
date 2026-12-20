@@ -57,6 +57,7 @@ export function TrackTable({
   const favoriteKeys = usePlayerStore((s) => s.favoriteKeys);
   const downloadedKeys = usePlayerStore((s) => s.downloadedKeys);
   const downloadingKeys = usePlayerStore((s) => s.downloadingKeys);
+  const deadKeys = usePlayerStore((s) => s.deadKeys);
   const downloadSong = usePlayerStore((s) => s.downloadSong);
   const blacklist = usePlayerStore((s) => s.blacklist);
   const showToast = useToastStore((s) => s.showToast);
@@ -64,7 +65,14 @@ export function TrackTable({
   const favSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys]);
   const dlSet = useMemo(() => new Set(downloadedKeys), [downloadedKeys]);
   const dlingSet = useMemo(() => new Set(downloadingKeys), [downloadingKeys]);
-  const visible = useMemo(() => playableSongs(songs, blacklist), [songs, blacklist]);
+  const deadSet = useMemo(() => new Set(deadKeys), [deadKeys]);
+  const visible = useMemo(
+    () => playableSongs(songs, blacklist).filter((s) => {
+      const k = songKey(s);
+      return dlSet.has(k) || !deadSet.has(k);
+    }),
+    [songs, blacklist, dlSet, deadSet]
+  );
 
   const [menuSong, setMenuSong] = useState<{ song: Song; x: number; y: number } | null>(null);
   const [playlistPicker, setPlaylistPicker] = useState<Song | null>(null);

@@ -16,14 +16,21 @@ use crate::stream_proxy::{RemoteStream, StreamProxy};
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 static BILI_BUVID: OnceCell<String> = OnceCell::const_new();
 static RESOLVE_CACHE: OnceLock<RwLock<HashMap<String, (Instant, ResolvedAudio)>>> = OnceLock::new();
+static VERIFIED_NETEASE_URLS: OnceLock<RwLock<HashMap<i64, (Instant, String)>>> = OnceLock::new();
 const RESOLVE_CACHE_TTL: Duration = Duration::from_secs(360);
+const VERIFIED_URL_TTL: Duration = Duration::from_secs(600);
 
 fn resolve_cache() -> &'static RwLock<HashMap<String, (Instant, ResolvedAudio)>> {
     RESOLVE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+fn verified_netease_urls() -> &'static RwLock<HashMap<i64, (Instant, String)>> {
+    VERIFIED_NETEASE_URLS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
 pub async fn clear_resolve_cache() {
     resolve_cache().write().await.clear();
+    verified_netease_urls().write().await.clear();
 }
 
 pub fn build_client() -> reqwest::Client {
@@ -480,6 +487,75 @@ pub async fn netease_suggest(client: &reqwest::Client, keywords: &str, cfg: &Sou
     Ok(SuggestResult { artists, songs })
 }
 
+/// 单次批量验活（一次 HTTP 请求校验整张榜单/搜索结果最多 200 首）：
+/// 1. 彻底过滤所有无版权、仅 30 秒试听或无直链的曲目，不让播不了的歌进入列表；
+/// 2. 顺手将全部通过验活的真实直链写入内存预热表，点击或切歌 <1ms 命中零等待。
+async fn filter_and_warm_netease(
+    client: &reqwest::Client,
+    tracks: Vec<Song>,
+    cfg: &SourcesConfig,
+) -> Vec<Song> {
+    if tracks.is_empty() || !cfg.custom_source_url.trim().is_empty() {
+        return tracks;
+    }
+
+    let has_cookie = !cfg.netease_cookie.trim().is_empty();
+    let br = if has_cookie { "320000" } else { "128000" };
+    let mut verified_map: HashMap<i64, String> = HashMap::new();
+
+    for chunk in tracks.chunks(200) {
+        let ids: Vec<String> = chunk.iter().map(|s| s.id.to_string()).collect();
+        let url = format!(
+            "https://music.163.com/api/song/enhance/player/url?ids=[{}]&br={br}",
+            ids.join(",")
+        );
+        let resp = tokio::time::timeout(
+            Duration::from_millis(2400),
+            fetch_netease(client, &url, &cfg.netease_cookie),
+        )
+        .await;
+        let Ok(Ok(data)) = resp else {
+            // 批量验活接口若偶发超时，降级保留非 VIP 曲目，避免整页空白
+            return tracks
+                .into_iter()
+                .filter(|s| has_cookie || s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4)
+                .collect();
+        };
+        if let Some(arr) = data.get("data").and_then(|d| d.as_array()) {
+            for item in arr {
+                let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+                    continue;
+                };
+                let is_trial = item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false);
+                if is_trial {
+                    continue;
+                }
+                if let Some(u) = item.get("url").and_then(|u| u.as_str()) {
+                    if !u.is_empty() {
+                        verified_map.insert(id, clean_https(u));
+                    }
+                }
+            }
+        }
+    }
+
+    if !verified_map.is_empty() {
+        let now = Instant::now();
+        let mut cache = verified_netease_urls().write().await;
+        if cache.len() > 800 {
+            cache.retain(|_, (at, _)| at.elapsed() < VERIFIED_URL_TTL);
+        }
+        for (id, u) in &verified_map {
+            cache.insert(*id, (now, u.clone()));
+        }
+    }
+
+    tracks
+        .into_iter()
+        .filter(|s| verified_map.contains_key(&s.id))
+        .collect()
+}
+
 pub async fn netease_search(
     client: &reqwest::Client,
     keywords: &str,
@@ -497,9 +573,8 @@ pub async fn netease_search(
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
     let result = data.get("result").ok_or("Invalid NetEase search")?;
     let total = result.get("songCount").and_then(|v| v.as_i64()).unwrap_or(0);
-    // 内置 B 站公开音频流自动兜底 + Cookie / 自定义源，搜索不再提前隐藏版权曲目，点击时自动补位播放并保留原平台同步歌词
-    let allow_vip = true;
-    let songs = result
+    let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
+    let raw_songs: Vec<Song> = result
         .get("songs")
         .and_then(|s| s.as_array())
         .map(|arr| {
@@ -508,6 +583,7 @@ pub async fn netease_search(
                 .collect()
         })
         .unwrap_or_default();
+    let songs = filter_and_warm_netease(client, raw_songs, cfg).await;
     Ok(SearchResult {
         songs,
         total,
@@ -598,14 +674,14 @@ pub async fn netease_playlist_with_meta(
 ) -> Result<(String, Vec<Song>), String> {
     let url = format!("https://music.163.com/api/v6/playlist/detail?id={list_id}&n=1000");
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
-    let allow_vip = true;
+    let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
     let playlist = data.get("playlist");
     let name = playlist
         .and_then(|p| p.get("name"))
         .and_then(|n| n.as_str())
         .unwrap_or("导入歌单")
         .to_string();
-    let tracks = playlist
+    let raw_tracks: Vec<Song> = playlist
         .and_then(|p| p.get("tracks"))
         .and_then(|t| t.as_array())
         .map(|arr| {
@@ -614,6 +690,7 @@ pub async fn netease_playlist_with_meta(
                 .collect()
         })
         .unwrap_or_default();
+    let tracks = filter_and_warm_netease(client, raw_tracks, cfg).await;
     Ok((name, tracks))
 }
 
@@ -660,7 +737,7 @@ pub async fn qq_search(
     limit: i64,
     cfg: &SourcesConfig,
 ) -> Result<SearchResult, String> {
-    let allow_vip = true;
+    let allow_vip = !cfg.qq_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
     let url = format!(
         "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&platform=yqq.json&p={page}&n={limit}&w={}",
         urlencoding::encode(keywords)
@@ -911,9 +988,9 @@ pub async fn kugou_search(
     keywords: &str,
     page: i64,
     limit: i64,
-    _cfg: &SourcesConfig,
+    cfg: &SourcesConfig,
 ) -> Result<SearchResult, String> {
-    let allow_vip = true;
+    let allow_vip = !cfg.custom_source_url.trim().is_empty();
     let url = format!(
         "https://mobiles.kugou.com/api/v3/search/song?format=json&keyword={}&page={page}&pagesize={limit}&showtype=1",
         urlencoding::encode(keywords)
@@ -933,7 +1010,8 @@ pub async fn kugou_search(
                     let hash = item.get("hash")?.as_str()?;
                     let name = item.get("songname")?.as_str()?;
                     let pay = item.get("pay_type").and_then(|p| p.as_i64()).unwrap_or(0);
-                    if !allow_vip && pay == 3 {
+                    let priv_val = item.get("privilege").and_then(|p| p.as_i64()).unwrap_or(0);
+                    if !allow_vip && (pay == 3 || priv_val >= 8) {
                         return None;
                     }
                     let singer = item.get("singername").and_then(|s| s.as_str()).unwrap_or("");
@@ -1579,6 +1657,22 @@ pub async fn resolve_audio_fast(
         }
         result
     };
+
+    // 1.8 命中入列批量验活预热直链：<1ms 零网络往返直出（无需再次请求上游接口）
+    if origin_platform == "netease"
+        && (target_platform.is_none() || target_platform == Some("netease"))
+        && (cfg.netease_cookie.trim().is_empty() || quality != "lossless")
+    {
+        let warm_url = {
+            let map = verified_netease_urls().read().await;
+            map.get(&song.id)
+                .filter(|(at, _)| at.elapsed() < VERIFIED_URL_TTL)
+                .map(|(_, u)| u.clone())
+        };
+        if let Some(raw_url) = warm_url {
+            return Some(cache_and_wrap(raw_url, song.clone(), "netease".to_string()).await);
+        }
+    }
 
     // 2. 手动指定目标平台：严格只查该平台（2.8s 超时）
     if let Some(target) = target_platform {
