@@ -15,6 +15,7 @@ const LIBRARY_KEYS: &[&str] = &[
     "flowsound_blacklist_songs",
     "flowsound_history",
     "flowsound_play_counts",
+    "flowsound_library_meta",
 ];
 
 fn atomic_write(target: &Path, content: &str) -> Result<(), String> {
@@ -105,7 +106,16 @@ pub fn write_library(app: &AppHandle, payload: HashMap<String, String>) -> Resul
         }
     }
     let json = serde_json::to_string(&clean).map_err(|e| e.to_string())?;
-    atomic_write(&library_path(app)?, &json)?;
+    let target = library_path(app)?;
+    if target.exists() {
+        if let Ok(prev) = fs::read_to_string(&target) {
+            if !prev.trim().is_empty() && prev != json {
+                let bak = target.with_file_name("library.bak.json");
+                let _ = atomic_write(&bak, &prev);
+            }
+        }
+    }
+    atomic_write(&target, &json)?;
     Ok(true)
 }
 

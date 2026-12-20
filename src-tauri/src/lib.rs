@@ -3,6 +3,7 @@ mod downloads;
 mod local_music;
 mod models;
 mod providers;
+mod source_health;
 mod stream_proxy;
 
 use std::collections::HashMap;
@@ -81,6 +82,7 @@ async fn save_sources_config(
         *guard = cfg.clone();
     }
     providers::clear_resolve_cache().await;
+    source_health::reset();
     Ok(cfg)
 }
 
@@ -286,6 +288,25 @@ async fn music_resolve_audio(
         &cfg,
     )
     .await)
+}
+
+#[tauri::command]
+fn report_playback_outcome(platform: String, ok: bool, latency_ms: Option<u64>) {
+    if platform == "local" || platform.is_empty() {
+        return;
+    }
+    source_health::record_playback(&platform, ok, latency_ms);
+}
+
+#[tauri::command]
+fn get_source_health() -> Vec<source_health::PlatformHealthSnapshot> {
+    source_health::snapshots()
+}
+
+#[tauri::command]
+fn reset_source_health() -> Vec<source_health::PlatformHealthSnapshot> {
+    source_health::reset();
+    source_health::snapshots()
 }
 
 #[tauri::command]
@@ -864,6 +885,9 @@ pub fn run() {
             music_playlist_meta,
             music_lyric,
             music_resolve_audio,
+            report_playback_outcome,
+            get_source_health,
+            reset_source_health,
             music_comments,
             music_artist,
             music_album,

@@ -1,6 +1,6 @@
 {
   "name": "flowsound",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "test": "node --test \"tests/*.test.mjs\"",
+    "test:live": "node --test \"tests/live/*.test.mjs\"",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm test",
     "tauri": "tauri",

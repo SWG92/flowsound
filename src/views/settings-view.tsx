@@ -28,6 +28,7 @@ import {
 } from "@/lib/backend";
 import { applyMerge, BackupError, exportBackup, parseBackup, previewMerge, readLibrary } from "@/lib/library-backup";
 import { scheduleDesktopLibrarySave } from "@/lib/desktop-library";
+import { SourceHealthCard } from "@/components/source-health-card";
 import type { AccentPreset } from "@/lib/types";
 
 const ACCENTS: { id: AccentPreset; label: string; color: string }[] = [
@@ -278,6 +279,9 @@ export function SettingsView({
             )}
           </div>
         </section>
+
+        {/* 2.5 音源健康诊断（仅桌面端） */}
+        <SourceHealthCard />
 
         {/* 3. 本地音乐与离线下载目录 */}
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">

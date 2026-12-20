@@ -54,6 +54,19 @@ export interface ResolvedAudio {
   source: MusicPlatform;
 }
 
+export interface PlatformHealthSnapshot {
+  platform: MusicPlatform;
+  score: number;
+  resolveOk: number;
+  resolveFail: number;
+  playOk: number;
+  playFail: number;
+  avgLatencyMs: number;
+  consecutiveFailures: number;
+  circuitOpen: boolean;
+  circuitRemainingSecs: number;
+}
+
 export interface SourcesConfig {
   neteaseCookie: string;
   qqCookie: string;

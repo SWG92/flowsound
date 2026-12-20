@@ -1,5 +1,42 @@
 # FlowSound 复工审查与迭代记录
 
+2026-12-20 · **2.10.0** 落实外部架构审查 P0 / 关键 P1 建议，保留 Tauri 2 (Rust) + Vite + React 19 主架构，聚焦音源响应引擎重构、双端数据一致性加固、开发规范更新与独立专项测试基线。
+
+## 2.10.0 架构优化与性能/音源实测基准
+
+### 已落地改动
+
+| 领域 | 模块 | 核心改动 |
+| --- | --- | --- |
+| 开发规范 | [AGENTS.md](AGENTS.md) | 全面更新为 Tauri 2 + Rust + Vite + React 19 规范，明确 `1420` / `3000` 端口、模块化、双端同步与版本升级约定 |
+| 音源健康引擎 | [source_health.rs](src-tauri/src/source_health.rs) | 独立模块实现动态健康评分（解析 45% + 起播 55% − 延迟/连败惩罚）、4 连败 45s 软熔断、动态领先窗口（550/240/0ms）、备选健康排序、`InFlightResolve` 并发单飞复用及 `TaskGuard`（RAII `AbortOnDrop`） |
+| 音源竞速修复 | [providers.rs](src-tauri/src/providers.rs) | 重写 `resolve_audio_fast`：自动模式原平台仅发起**一次**请求，领先窗口超时后不取消也不重发，胜出或超时立即 `abort_all()` 取消其余在途任务 |
+| 起播反馈与诊断 | [audio-player.ts](src/lib/audio-player.ts) · [source-health-card.tsx](src/components/source-health-card.tsx) | 上报真实起播成功率与延迟至 Rust；设置页新增桌面端音源健康诊断卡片（评分、解析/起播率、延迟、熔断状态与重置） |
+| 双端数据一致性 | [library-sync.ts](src/lib/library-sync.ts) · [desktop-library.ts](src/lib/desktop-library.ts) · [config.rs](src-tauri/src/config.rs) | 新增 `flowsound_library_meta`（`updatedAt` + `revision`）对账、磁盘更新防覆写、缺少 meta 时无损增量合并（兼容 `bilibili`）及 `library.bak.json` 滚动备份 |
+| 独立专项测试 | [library-sync.test.mjs](tests/library-sync.test.mjs) · [providers.test.mjs](tests/live/providers.test.mjs) · [rapid-switch.spec.ts](e2e/rapid-switch.spec.ts) | 新增双端对账单测、真实音源在线冒烟耗时基准（`npm.cmd run test:live`）及 Playwright 连续快切稳定性测试 |
+
+### 实测基线数据（2026-12-20）
+
+- **构建产物体积**：Vite 主 JS 包 `502.20 kB`（gzip `143.17 kB`），CSS `79.65 kB`（gzip `13.02 kB`）；Windows x64 NSIS 安装包 `FlowSound-Setup-latest.exe` 为 `4,181,037` 字节（约 `3.99 MiB`）。
+- **自动化测试通过数**：Node 单元测试 **30/30**、Rust 单元测试 **7/7**（0.28s）、Playwright E2E **2/2**（`app.spec.ts` 13.3s + `rapid-switch.spec.ts` 1.4s）。
+- **真实音源冒烟基准（`npm.cmd run test:live`，搜索「周杰伦 晴天」）**：
+
+| 探测项 | HTTP | 搜索/榜单耗时 | 命中数 | 取址成功 | 取址耗时 | 实际来源 |
+| --- | --- | ---: | ---: | --- | ---: | --- |
+| `playlist/hot` | 200 | 2843 ms | 36 | — | — | 样本「两 难」 |
+| `search+netease` | 200 | 794 ms | 5 | `true` | 241 ms | `netease` |
+| `search+kugou` | 200 | 1636 ms | 5 | `true` | 3934 ms | `bilibili` 兜底 |
+| `search+qq` | 200 | 1946 ms | 4 | `true` | 5413 ms | `bilibili` 兜底 |
+| `search+bilibili` | 200 | 679 ms | 5 | `true` | 0 ms | `bilibili` |
+
+- **后续路线**：
+  1. **2.11.0（P0）**：参考 YesPlayMusic / SPlayer / MoeKoeMusic / Cider 深度打磨 UI 细节与交互一致性，并按功能拆分 `full-player.tsx` / `player-bar.tsx` / `library-view.tsx`；
+  2. **2.12.0（P1）**：按音源平台拆分 `providers.rs`、拆分 `store.ts` 与 `lib.rs`；
+  3. **2.13.0（P1）**：评估并推进桌面音乐库 SQLite 统一存储与平滑迁移；
+  4. **3.0.0（P2）**：在实测内存/CPU/首响基线之上评估原生 Rust 音频引擎（WASAPI / 精确无缝切歌）。
+
+---
+
 2026-12-17 · 从 `261d03b` 开始审查。保留原有玻璃主题、三平台匿名接入、本地音乐库和 Windows 桌面壳。优先解决搜索不可用、播放意图丢失和本地数据被覆盖的问题。
 
 ## 1.3.0 复查与后续优先级

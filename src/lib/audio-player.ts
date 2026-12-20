@@ -1,7 +1,7 @@
 import { LYRIC_LEAD_SEC, lyricIndex } from "./lyric-time";
 import { songKey, isBlocked } from "./song-list";
 import { playbackStep } from "./playback-order";
-import { resolveSongAudio } from "./backend";
+import { reportPlaybackOutcome, resolveSongAudio } from "./backend";
 import { usePlayerStore } from "./store";
 import { useToastStore } from "./toast-store";
 import { useEQStore } from "./eq-store";
@@ -64,6 +64,8 @@ class AudioPlayer {
   private pendingSeek = 0;
   private playToken = 0;
   private fadeFrame = 0;
+  private loadStartAt = 0;
+  private outcomeReportedToken = -1;
 
   private fadeOutAndDispose(slot: TrackSlot) {
     const startVol = slot.el.volume;
@@ -290,8 +292,22 @@ class AudioPlayer {
     el.volume = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
     el.playbackRate = this.lastSpeed;
 
+    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    this.loadStartAt = nowMs();
+    this.outcomeReportedToken = -1;
+    const currentPlaybackPlatform = () => {
+      const s = usePlayerStore.getState();
+      return s.audioSource?.platform || s.currentSong?.platform;
+    };
+    const reportOnce = (ok: boolean) => {
+      if (this.outcomeReportedToken === playToken) return;
+      this.outcomeReportedToken = playToken;
+      reportPlaybackOutcome(currentPlaybackPlatform(), ok, nowMs() - this.loadStartAt);
+    };
+
     const failFast = () => {
       if (!isCurrent()) return;
+      reportOnce(false);
       this.clearLoadWatchdog();
       const pos = this.pendingSeek || this.getCurrentTime();
       this.reset();
@@ -328,6 +344,7 @@ class AudioPlayer {
         this.pause();
         return;
       }
+      reportOnce(true);
       this.startTimeUpdate();
       this.notifyPlayState(true);
       this.notifySongStart();

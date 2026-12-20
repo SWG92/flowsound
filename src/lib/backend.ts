@@ -3,6 +3,7 @@ import type {
   DownloadsSummary,
   LyricLine,
   MusicPlatform,
+  PlatformHealthSnapshot,
   ResolvedAudio,
   SearchResult,
   Song,
@@ -432,6 +433,22 @@ export async function fetchSongComments(song: Song): Promise<{ hotComments: unkn
   if (!res.ok) return { hotComments: [], comments: [] };
   const data = await res.json();
   return { hotComments: data?.hotComments ?? [], comments: data?.comments ?? [] };
+}
+
+export function reportPlaybackOutcome(platform: MusicPlatform | undefined, ok: boolean, latencyMs?: number): void {
+  if (!isTauri() || !platform || platform === "local") return;
+  const rounded = typeof latencyMs === "number" && Number.isFinite(latencyMs) ? Math.max(0, Math.round(latencyMs)) : null;
+  void tauriInvoke<void>("report_playback_outcome", { platform, ok, latencyMs: rounded }).catch(() => {});
+}
+
+export async function getSourceHealth(): Promise<PlatformHealthSnapshot[]> {
+  if (!isTauri()) return [];
+  return tauriInvoke<PlatformHealthSnapshot[]>("get_source_health").catch(() => []);
+}
+
+export async function resetSourceHealth(): Promise<PlatformHealthSnapshot[]> {
+  if (!isTauri()) return [];
+  return tauriInvoke<PlatformHealthSnapshot[]>("reset_source_health").catch(() => []);
 }
 
 export function clearMemoryCaches() {
