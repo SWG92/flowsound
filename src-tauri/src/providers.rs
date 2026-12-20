@@ -471,13 +471,12 @@ pub async fn netease_search(
     })
 }
 
-pub async fn netease_song_url(
+async fn netease_song_url_with_br(
     client: &reqwest::Client,
     song_id: &str,
-    quality: &str,
+    br: &str,
     cfg: &SourcesConfig,
 ) -> Result<String, String> {
-    let br = bitrate_for(quality);
     let url = format!(
         "https://music.163.com/api/song/enhance/player/url?ids=[{song_id}]&br={br}"
     );
@@ -489,7 +488,7 @@ pub async fn netease_song_url(
     let Some(item) = item else {
         return Ok(String::new());
     };
-    // 明确返回试听片段时直接秒弃（不再白等重试）
+    // 明确返回试听片段时视为当前码率不可用
     if item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false) {
         return Ok(String::new());
     }
@@ -498,6 +497,28 @@ pub async fn netease_song_url(
         .and_then(|u| u.as_str())
         .map(clean_https)
         .unwrap_or_default())
+}
+
+pub async fn netease_song_url(
+    client: &reqwest::Client,
+    song_id: &str,
+    quality: &str,
+    cfg: &SourcesConfig,
+) -> Result<String, String> {
+    let br = bitrate_for(quality);
+    let url = netease_song_url_with_br(client, song_id, br, cfg).await?;
+    if !url.is_empty() {
+        return Ok(url);
+    }
+    // 网易云 fee=8 曲目在无会员时 320K/无损返回试听或空，降级到 128K 标准音质常可播放完整曲目
+    if br != "128000" {
+        if let Ok(fallback_url) = netease_song_url_with_br(client, song_id, "128000", cfg).await {
+            if !fallback_url.is_empty() {
+                return Ok(fallback_url);
+            }
+        }
+    }
+    Ok(String::new())
 }
 
 pub async fn netease_lyrics(client: &reqwest::Client, song_id: &str, cfg: &SourcesConfig) -> Result<Vec<LyricLine>, String> {
@@ -1256,7 +1277,7 @@ pub async fn resolve_audio_fast(
     }
     drop(tx);
 
-    let winner = tokio::time::timeout(Duration::from_millis(2600), rx.recv())
+    let winner = tokio::time::timeout(Duration::from_millis(3200), rx.recv())
         .await
         .ok()
         .flatten()?;

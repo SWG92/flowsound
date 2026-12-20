@@ -64,7 +64,9 @@ async function setupRoutes(page: Page) {
     if (fn === "lyric") {
       return route.fulfill({
         json: [
-          { time: 0, text: "联合出品：海口玩音" },
+          { time: 0, text: "作词：Fanko冯思源" },
+          { time: 0.4, text: "作曲：Fanko冯思源" },
+          { time: 0.7, text: "制作人：马也_Crabbit" },
           { time: 1, text: "今年的第一场雪你没陪我看" },
           { time: 3, text: "落单的恋人最害怕圣诞节" },
           { time: 6, text: "还记得你陪我转在楼下的公园" },

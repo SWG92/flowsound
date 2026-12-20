@@ -1,6 +1,6 @@
 [package]
 name = "flowsound"
-version = "2.0.0"
+version = "2.0.1"
 description = "FlowSound — 极简沉浸桌面音乐播放器"
 authors = ["SWG92"]
 edition = "2021"
@@ -33,6 +33,6 @@ uuid = { version = "1", features = ["v4"] }
 [profile.release]
 panic = "abort"
 codegen-units = 1
-lto = true
-opt-level = "s"
-strip = true
+lto = "thin"
+opt-level = 3
+strip = "debuginfo"

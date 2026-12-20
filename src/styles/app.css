@@ -150,63 +150,101 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
 .fs-eq-bar:nth-child(2) { animation: fs-eq-2 0.78s ease-in-out infinite 0.12s; }
 .fs-eq-bar:nth-child(3) { animation: fs-eq-3 1.05s ease-in-out infinite 0.2s; }
 
-/* 沉浸全屏背景流体呼吸动画 */
-@keyframes fs-orb-drift-a {
-  0%, 100% { transform: translate(0%, 0%) scale(1); }
-  50% { transform: translate(8%, -6%) scale(1.12); }
+/* 沉浸全屏实景封面流体缓动 */
+@keyframes fs-mesh-drift-a {
+  0%, 100% { transform: scale(1.06) translate(0%, 0%) rotate(0deg); }
+  50% { transform: scale(1.16) translate(4%, -3%) rotate(6deg); }
 }
-@keyframes fs-orb-drift-b {
-  0%, 100% { transform: translate(0%, 0%) scale(1.06); }
-  50% { transform: translate(-7%, 7%) scale(0.95); }
+@keyframes fs-mesh-drift-b {
+  0%, 100% { transform: scale(1.12) translate(0%, 0%) rotate(180deg); }
+  50% { transform: scale(1.04) translate(-4%, 4%) rotate(172deg); }
 }
-.fs-orb-a { animation: fs-orb-drift-a 18s ease-in-out infinite; }
-.fs-orb-b { animation: fs-orb-drift-b 22s ease-in-out infinite; }
-.performance .fs-orb-a,
-.performance .fs-orb-b { animation: none; }
+.fs-mesh-a { animation: fs-mesh-drift-a 26s ease-in-out infinite; }
+.fs-mesh-b { animation: fs-mesh-drift-b 32s ease-in-out infinite; }
+.performance .fs-mesh-a,
+.performance .fs-mesh-b { animation: none; }
 
-/* 全屏沉浸歌词排版 */
+/* 全屏沉浸歌词排版：Apple Music 式渐进景深模糊 + 元信息弱化 */
 .fs-lyric-scroll {
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  mask-image: linear-gradient(transparent 0%, black 14%, black 84%, transparent 100%);
-  -webkit-mask-image: linear-gradient(transparent 0%, black 14%, black 84%, transparent 100%);
+  mask-image: linear-gradient(transparent 0%, black 15%, black 83%, transparent 100%);
+  -webkit-mask-image: linear-gradient(transparent 0%, black 15%, black 83%, transparent 100%);
 }
 
 .fs-lyric-line {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 13px 4px;
+  padding: 15px 6px;
   border: 0;
   background: transparent;
   cursor: pointer;
-  font-size: clamp(20px, 2.05vw, 30px);
-  font-weight: 700;
-  line-height: 1.42;
-  letter-spacing: -0.015em;
-  color: rgba(255, 255, 255, 0.38);
+  font-size: clamp(20px, 1.95vw, 29px);
+  font-weight: 600;
+  line-height: 1.48;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.44);
   transform-origin: left center;
-  transition: color 0.3s ease, opacity 0.3s ease, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease;
+  transition:
+    color 0.35s ease,
+    opacity 0.35s ease,
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.38s ease,
+    text-shadow 0.35s ease;
+}
+.fs-lyric-line[data-depth="1"] {
+  color: rgba(255, 255, 255, 0.5);
+  filter: blur(0.25px);
+}
+.fs-lyric-line[data-depth="2"] {
+  color: rgba(255, 255, 255, 0.38);
+  filter: blur(0.55px);
+}
+.fs-lyric-line[data-depth="3"],
+.fs-lyric-line[data-depth="4"] {
+  color: rgba(255, 255, 255, 0.26);
+  filter: blur(0.95px);
 }
 .fs-lyric-line[data-past="true"] {
-  color: rgba(255, 255, 255, 0.24);
+  opacity: 0.72;
+}
+.fs-lyric-line[data-credit="true"] {
+  font-size: 14px;
+  font-weight: 400;
+  padding-block: 6px;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.34);
+  filter: none;
+}
+.fs-lyric-line[data-credit="true"][aria-current="true"] {
+  transform: scale(1.02);
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: none;
+}
+.fs-lyric-scroll:hover .fs-lyric-line {
+  filter: blur(0px);
 }
 .fs-lyric-line:hover {
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.86);
+  opacity: 1;
 }
 .fs-lyric-line[aria-current="true"] {
   color: #ffffff;
-  transform: scale(1.035);
-  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.35);
+  opacity: 1;
+  filter: blur(0px);
+  font-weight: 700;
+  transform: scale(1.045);
+  text-shadow: 0 2px 26px rgba(0, 0, 0, 0.36), 0 0 22px rgba(255, 255, 255, 0.18);
 }
 .fs-lyric-trans {
   display: block;
-  margin-top: 5px;
+  margin-top: 6px;
   font-size: 0.62em;
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0;
-  opacity: 0.78;
+  opacity: 0.76;
 }
 
 .fs-karaoke i {
