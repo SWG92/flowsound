@@ -350,16 +350,25 @@ export async function resolveSongAudio(
         targetPlatform: targetPlatform ?? null,
       });
     } else {
-      // 浏览器/Playwright 兼容路径
+      // 浏览器/Playwright 兼容路径：携带歌名/歌手/时长以便服务端跨平台与 B站公共音频兜底
       const platform = targetPlatform || song.platform || "netease";
       const id = song.platformId || String(song.id);
-      const res = await fetch(
-        `/api/music?fn=song/url&platform=${platform}&id=${encodeURIComponent(id)}&br=320000`
-      );
+      const artist = (song.artists || []).map((a) => a.name).filter(Boolean).join(" / ");
+      const params = new URLSearchParams({
+        fn: "song/url",
+        platform,
+        id,
+        br: "320000",
+        ...(song.name ? { name: song.name } : {}),
+        ...(artist ? { artist } : {}),
+        ...(song.duration ? { duration: String(song.duration) } : {}),
+      });
+      const res = await fetch(`/api/music?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         const url = data?.data?.[0]?.url || data?.url || "";
-        if (url) resolved = { url, rawUrl: url, matched: song, source: platform };
+        const source = (data?.source || platform) as MusicPlatform;
+        if (url) resolved = { url, rawUrl: url, matched: song, source };
       }
     }
     if (resolved && song.platform !== "local") {

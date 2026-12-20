@@ -25,6 +25,9 @@ import {
   Disc3,
   Download,
   CheckCircle2,
+  MoreHorizontal,
+  Check,
+  Radio,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
@@ -55,9 +58,9 @@ const MODE_ICON: Record<PlayMode, typeof Repeat> = {
   shuffle: Shuffle,
 };
 
-// 识别开头「作词/作曲/编曲/制作人/混音/出品」等元信息行，自动缩小弱化，不喧宾夺主
+// 识别开头或结尾「作词/作曲/编曲/制作人/混音/录音棚/经纪公司/出品」等元信息行，自动缩小弱化，不喧宾夺主
 const CREDIT_RE =
-  /^(?:作词|作曲|编曲|制作人?|混音|母带|和声|吉他|贝斯|鼓|弦乐|录音|监制|统筹|策划|出品|联合出品|OP|SP|词|曲|唱|演唱|原唱|翻唱|录音室|混音师|母带工程师)\s*[:：/]/i;
+  /^(?:作词|作詞|作曲|填词|填詞|编曲|編曲|制作人?|製作人?|混音|母带|母帶|和声|和聲|和音|配唱|人声|人聲|吉他|贝斯|貝斯|鼓|键盘|鍵盤|钢琴|鋼琴|弦乐|弦樂|管弦|指挥|指揮|萨克斯|小提琴|大提琴|录音|錄音|监制|監製|统筹|統籌|策划|出品|联合出品|宣发|发行|發行|封面|文案|企划|企劃|经纪公司|經紀公司|版权|版權|OP|SP|词|曲|唱|演唱|原唱|翻唱|原曲|改编|改編|录音室|混音师|母带工程师)\s*[:：/]/i;
 
 function isCreditLine(text: string): boolean {
   return CREDIT_RE.test(text.trim());
@@ -86,6 +89,7 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
         for (let i = 0; i < nodes.length; i++) {
           const el = nodes[i] as HTMLElement;
           el.style.setProperty("--p", "100%");
+          el.style.setProperty("--feather", "0%");
           el.style.setProperty("--lift", "0px");
         }
         return;
@@ -105,6 +109,7 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
           const progress = Math.max(0, Math.min(1, (time - sy.time) / dur));
           const el = nodes[i] as HTMLElement;
           el.style.setProperty("--p", `${(progress * 100).toFixed(1)}%`);
+          el.style.setProperty("--feather", progress > 0 && progress < 1 ? "10%" : "0%");
           // 柔和呼吸上浮：唱到中段微抬 -1.8px，落音轻回 -0.4px
           const lift = progress <= 0 ? 0 : progress < 1 ? -1.8 * Math.sin(progress * Math.PI * 0.72) : -0.4;
           el.style.setProperty("--lift", `${lift.toFixed(2)}px`);
@@ -128,10 +133,11 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
     if (!sweepEl) return;
     if (reduced) {
       sweepEl.style.setProperty("--line-p", "100%");
+      sweepEl.style.setProperty("--feather", "0%");
       return;
     }
 
-    const lineEnd = line.endTime ?? (end !== undefined && end > line.time ? Math.min(end, line.time + 9.5) : line.time + 4.5);
+    const lineEnd = line.endTime ?? (end !== undefined && end > line.time ? Math.min(end, line.time + 7.5) : line.time + 4.2);
     const lineDur = Math.max(0.8, lineEnd - line.time);
     let frame = 0;
     const draw = () => {
@@ -141,7 +147,8 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
           ? audioPlayer.getCurrentTime() + 0.08
           : st.currentTime + 0.08;
       const p = Math.max(0, Math.min(1, (time - line.time) / lineDur));
-      sweepEl.style.setProperty("--line-p", `${(p * 112 - 12).toFixed(1)}%`);
+      sweepEl.style.setProperty("--line-p", `${(p * 100).toFixed(1)}%`);
+      sweepEl.style.setProperty("--feather", p > 0 && p < 1 ? "8%" : "0%");
       if (st.isPlaying) frame = requestAnimationFrame(draw);
     };
     draw();
@@ -159,7 +166,7 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
 
   if (syllables && syllables.length > 0) {
     return (
-      <span ref={sylWrapRef} className="fs-karaoke-syl">
+      <span key={`${line.time}-${line.text}`} ref={sylWrapRef} className="fs-karaoke-syl">
         {syllables.map((sy, i) => (
           <span
             key={i}
@@ -174,7 +181,7 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
   }
 
   return (
-    <span ref={sweepRef} className="fs-karaoke-sweep">
+    <span key={`${line.time}-${line.text}`} ref={sweepRef} className="fs-karaoke-sweep">
       {line.text}
     </span>
   );
@@ -316,7 +323,8 @@ export function FullPlayer({
   const [draggingTime, setDraggingTime] = useState<number | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [mobileTab, setMobileTab] = useState<"cover" | "lyrics">("lyrics");
-  const [sourceMenu, setSourceMenu] = useState(false);
+  const [moreMenu, setMoreMenu] = useState(false);
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [headerIdle, setHeaderIdle] = useState(false);
   const [vinylMode, setVinylMode] = useState(() => {
@@ -324,7 +332,6 @@ export function FullPlayer({
   });
 
   const viewportRef = useRef<HTMLDivElement>(null);
-  const auraRef = useRef<HTMLDivElement>(null);
   const browseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const springRaf = useRef<number>(0);
   const springVel = useRef<number>(0);
@@ -345,7 +352,8 @@ export function FullPlayer({
   const currentKey = currentSong ? songKey(currentSong) : "";
   useEffect(() => {
     setBrowsing(false);
-    setSourceMenu(false);
+    setMoreMenu(false);
+    setVolumeOpen(false);
   }, [currentKey]);
 
   useEffect(() => {
@@ -357,7 +365,9 @@ export function FullPlayer({
       const el = e.target as HTMLElement | null;
       const inInput = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
       if (e.key === "Escape") {
-        if (zenMode) setZenMode(false);
+        if (moreMenu) setMoreMenu(false);
+        else if (volumeOpen) setVolumeOpen(false);
+        else if (zenMode) setZenMode(false);
         else if (usePlayerStore.getState().showQueue) setShowQueue(false);
         else setOpen(false);
         return;
@@ -374,7 +384,7 @@ export function FullPlayer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, zenMode, setOpen, setShowQueue]);
+  }, [open, moreMenu, volumeOpen, zenMode, setOpen, setShowQueue]);
 
   // 弹簧物理平滑滚动：切行带真实惯性与柔和减速，彻底告别浏览器默认 smooth 的生硬顿挫
   useEffect(() => {
@@ -531,10 +541,10 @@ export function FullPlayer({
       )}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_24%_46%,rgba(255,255,255,0.05),rgba(0,0,0,0.28)_68%,rgba(0,0,0,0.58)_100%)]" />
 
-      {/* Liquid Glass 极简通透顶栏（播放静置 3.5s 后自动柔隐，悬停/移鼠即刻唤醒） */}
+      {/* 极简静谧顶栏（播放静置 3.5s 后自动柔隐，悬停/移鼠即刻唤醒） */}
       <header
         className={`relative z-20 h-14 shrink-0 flex items-center justify-between px-6 transition-opacity duration-500 hover:opacity-100 ${
-          inZen ? "opacity-0 hover:opacity-100" : headerIdle ? "opacity-35" : "opacity-100"
+          inZen ? "opacity-0 hover:opacity-100" : headerIdle ? "opacity-30" : "opacity-100"
         }`}
         onMouseDown={(e) => {
           if (!desktop) return;
@@ -548,15 +558,15 @@ export function FullPlayer({
         <button
           type="button"
           title="收起全屏"
-          onClick={() => { setShowQueue(false); setOpen(false); }}
-          className="size-9 rounded-full grid place-items-center bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white/85 hover:text-white backdrop-blur-2xl transition-colors cursor-pointer"
+          onClick={() => { setShowQueue(false); setMoreMenu(false); setVolumeOpen(false); setOpen(false); }}
+          className="size-8 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
         >
           <ChevronDown className="size-5" />
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0">
           {hasLyrics && (
-            <div className="flex md:hidden items-center bg-white/10 rounded-full p-0.5 text-xs backdrop-blur-md">
+            <div className="flex lg:hidden items-center bg-white/10 rounded-full p-0.5 text-xs backdrop-blur-md">
               <button
                 type="button"
                 onClick={() => setMobileTab("cover")}
@@ -573,24 +583,24 @@ export function FullPlayer({
               </button>
             </div>
           )}
-          <span className="hidden md:inline-block text-[11px] font-medium tracking-[0.14em] uppercase text-white/45 truncate max-w-sm">
+          <span className="hidden lg:inline-block text-[11px] font-medium tracking-[0.14em] uppercase text-white/38 truncate max-w-sm">
             {currentSong.album?.name || "NOW PLAYING"}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 relative">
+        <div className="flex items-center gap-1 relative shrink-0">
           {!inZen && (
             <button
               type="button"
               onClick={toggleVinyl}
               title={vinylMode ? "切换经典封面 (V)" : "切换黑胶唱片模式 (V)"}
+              aria-label={vinylMode ? "切换经典封面" : "切换黑胶唱片模式"}
               aria-pressed={vinylMode}
-              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
-                vinylMode ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/75 hover:text-white hover:bg-white/[0.16]"
+              className={`size-8 rounded-full grid place-items-center cursor-pointer transition-colors ${
+                vinylMode ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
               }`}
             >
-              <Disc3 className={`size-3.5 ${vinylMode && isPlaying ? "animate-spin" : ""}`} style={{ animationDuration: "6s" }} />
-              <span className="hidden sm:inline">{vinylMode ? "黑胶" : "封面"}</span>
+              <Disc3 className={`size-4 ${vinylMode && isPlaying ? "animate-spin" : ""}`} style={{ animationDuration: "6s" }} />
             </button>
           )}
           {hasLyrics && (
@@ -598,13 +608,13 @@ export function FullPlayer({
               type="button"
               onClick={() => setZenMode((v) => !v)}
               title={inZen ? "退出纯净模式 (Z)" : "纯净歌词模式 (Z)"}
+              aria-label={inZen ? "退出纯净模式" : "纯净歌词模式"}
               aria-pressed={inZen}
-              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
-                inZen ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/75 hover:text-white hover:bg-white/[0.16]"
+              className={`size-8 rounded-full grid place-items-center cursor-pointer transition-colors ${
+                inZen ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
               }`}
             >
-              <Sparkles className="size-3.5" />
-              <span className="hidden sm:inline">{inZen ? "退出纯净" : "纯净"}</span>
+              <Sparkles className="size-4" />
             </button>
           )}
           {hasLyrics && hasTrans && (
@@ -612,8 +622,8 @@ export function FullPlayer({
               type="button"
               onClick={() => setLyricTrans(!lyricTrans)}
               title={lyricTrans ? "隐藏译文" : "显示译文"}
-              className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
-                lyricTrans ? "bg-white/20 border-white/24 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/65 hover:text-white hover:bg-white/[0.16]"
+              className={`size-8 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-colors ${
+                lyricTrans ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
               }`}
             >
               译
@@ -627,8 +637,8 @@ export function FullPlayer({
               if (onToggleFloatingLyrics) onToggleFloatingLyrics();
               else if (desktop) void toggleDesktopLyrics();
             }}
-            className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
-              floatingLyricsOn ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/75 hover:text-white hover:bg-white/[0.16]"
+            className={`size-8 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-colors ${
+              floatingLyricsOn ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
             }`}
           >
             词
@@ -638,20 +648,20 @@ export function FullPlayer({
             aria-label="播放队列"
             title="播放队列"
             onClick={() => setShowQueue(!showQueue)}
-            className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors backdrop-blur-2xl border ${
-              showQueue ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/80 hover:text-white hover:bg-white/[0.16]"
+            className={`size-8 rounded-full grid place-items-center cursor-pointer transition-colors ${
+              showQueue ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
             }`}
           >
             <ListMusic className="size-4" />
           </button>
 
           {desktop && (
-            <div className="flex items-center gap-0.5 ml-2 pl-2 border-l border-white/12">
+            <div className="flex items-center gap-0.5 ml-2 pl-2 border-l border-white/10">
               <button
                 type="button"
                 title="迷你播放器"
                 onClick={() => void setMiniMode(true).then(setMiniStore)}
-                className="size-8 rounded-md grid place-items-center text-white/65 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
               >
                 <PictureInPicture2 className="size-3.5" />
               </button>
@@ -659,7 +669,7 @@ export function FullPlayer({
                 type="button"
                 title="最小化"
                 onClick={() => void windowMinimize()}
-                className="size-8 rounded-md grid place-items-center text-white/65 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
               >
                 <Minus className="size-3.5" />
               </button>
@@ -667,7 +677,7 @@ export function FullPlayer({
                 type="button"
                 title="最大化"
                 onClick={() => void windowToggleMax()}
-                className="size-8 rounded-md grid place-items-center text-white/65 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
               >
                 <Square className="size-3" />
               </button>
@@ -675,7 +685,7 @@ export function FullPlayer({
                 type="button"
                 title="关闭"
                 onClick={() => void windowClose()}
-                className="size-8 rounded-md grid place-items-center text-white/65 hover:text-white hover:bg-rose-600 cursor-pointer"
+                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-rose-600 cursor-pointer"
               >
                 <X className="size-4" />
               </button>
@@ -685,29 +695,28 @@ export function FullPlayer({
       </header>
 
       {/* 主舞台 */}
-      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-6 md:px-14 pb-8">
+      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-6 lg:px-14 pb-8 overflow-hidden">
         <div
-          className={`w-full h-full grid items-center ${
+          className={`w-full h-full grid items-center min-w-0 ${
             inZen
               ? "max-w-[820px] grid-cols-1"
               : hasLyrics
-                ? "max-w-[1160px] grid-cols-1 md:grid-cols-[minmax(280px,368px)_minmax(360px,1fr)] gap-10 lg:gap-20"
-                : "max-w-[1160px] grid-cols-1 place-items-center"
+                ? "max-w-[1120px] grid-cols-1 lg:grid-cols-[minmax(290px,344px)_minmax(380px,1fr)] gap-10 xl:gap-20"
+                : "max-w-[1120px] grid-cols-1 place-items-center"
           }`}
         >
-          {/* 左栏：呼吸封面 + 实时流光声波 + 玻璃感细腻播控 */}
+          {/* 左栏：极简四大留白区块（封面/黑胶 → 标题+收藏/更多 → 进度条 → 单行对称播控） */}
           {!inZen && (
           <div
-            className={`w-full max-w-[368px] mx-auto flex flex-col ${
-              hasLyrics && mobileTab === "lyrics" ? "hidden md:flex" : "flex"
+            className={`w-full max-w-[344px] mx-auto flex flex-col min-w-0 ${
+              hasLyrics && mobileTab === "lyrics" ? "hidden lg:flex" : "flex"
             }`}
           >
             <div className="relative">
               {coverUrl && (
                 <div
-                  ref={auraRef}
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-4 w-[calc(100%-2rem)] h-[calc(100%-2rem)] rounded-full overflow-hidden blur-3xl opacity-50 transition-opacity duration-300"
+                  className="pointer-events-none absolute inset-6 w-[calc(100%-3rem)] h-[calc(100%-3rem)] rounded-full overflow-hidden blur-3xl opacity-30 transition-opacity duration-500"
                 >
                   <img
                     src={coverUrl}
@@ -774,104 +783,113 @@ export function FullPlayer({
               )}
             </div>
 
-            {/* 歌名 + 歌手 + 收藏/评论 */}
+            {/* 歌名 + 歌手 + 收藏/更多 */}
             <div className="mt-7 flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <h2 className="text-[21px] font-semibold tracking-tight text-white truncate">
+                <h2 className="text-[20px] font-semibold tracking-tight text-white truncate">
                   {currentSong.name}
                 </h2>
-                <div className="flex items-center gap-2 mt-1 relative">
-                  {currentSong.platform !== "local" ? (
-                    <button
-                      type="button"
-                      onClick={() => setSourceMenu((v) => !v)}
-                      className="shrink-0 text-[10px] leading-none px-1.5 py-1 rounded-md bg-white/[0.11] hover:bg-white/[0.2] text-white/85 backdrop-blur-sm cursor-pointer transition-colors"
-                    >
-                      {PLATFORMS[activePlat]?.short ?? activePlat}
-                    </button>
-                  ) : (
-                    <span className="shrink-0 text-[10px] leading-none px-1.5 py-1 rounded-md bg-white/15 text-white/90">
-                      {currentSong.format || "本地"}
-                    </span>
-                  )}
-                  <span className="text-[13.5px] text-white/65 truncate">
-                    {currentSong.artists?.map((a) => a.name).join(" / ")}
-                  </span>
-
-                  {sourceMenu && (
-                    <>
-                      <div className="fixed inset-0 z-30" onClick={() => setSourceMenu(false)} />
-                      <div className="absolute left-0 bottom-full mb-2 w-32 rounded-xl border border-white/15 bg-[#181822]/92 backdrop-blur-2xl shadow-2xl p-1 z-40">
-                        {sourceChoices.map((p) => (
-                          <button
-                            key={p}
-                            type="button"
-                            onClick={() => { setSourceMenu(false); void switchSource(p); }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                              activePlat === p ? "bg-white/20 text-white font-medium" : "text-white/75 hover:bg-white/10"
-                            }`}
-                          >
-                            {PLATFORMS[p].name}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+                <p className="text-[13.5px] text-white/60 truncate mt-1">
+                  {currentSong.artists?.map((a) => a.name).join(" / ")}
+                </p>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 shrink-0 relative">
                 <button
                   type="button"
                   title={fav ? "取消收藏" : "收藏"}
                   onClick={() => toggleFavorite(currentSong)}
                   className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors ${
-                    fav ? "text-rose-400 bg-white/12" : "text-white/65 hover:text-white hover:bg-white/10"
+                    fav ? "text-rose-400 bg-white/12" : "text-white/60 hover:text-white hover:bg-white/10"
                   }`}
                 >
                   <Heart className={`size-[18px] ${fav ? "fill-current" : ""}`} />
                 </button>
-                {currentSong.platform !== "local" && (
-                  <button
-                    type="button"
-                    disabled={isDownloading}
-                    title={isDownloaded ? "已离线下载（断网可播）" : isDownloading ? "正在下载…" : "下载到本地离线听"}
-                    onClick={() => void downloadSong(currentSong)}
-                    className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors ${
-                      isDownloaded
-                        ? "text-emerald-400 bg-white/12"
-                        : "text-white/65 hover:text-white hover:bg-white/10"
-                    }`}
-                  >
-                    {isDownloading ? (
-                      <Loader2 className="size-[17px] animate-spin" />
-                    ) : isDownloaded ? (
-                      <CheckCircle2 className="size-[18px]" />
-                    ) : (
-                      <Download className="size-[17px]" />
-                    )}
-                  </button>
-                )}
-                {currentSong.platform !== "local" && onOpenComments && (
-                  <button
-                    type="button"
-                    title="评论"
-                    onClick={onOpenComments}
-                    className="size-9 rounded-full grid place-items-center text-white/65 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
-                  >
-                    <MessageCircle className="size-[18px]" />
-                  </button>
+                <button
+                  type="button"
+                  title="更多操作"
+                  aria-label="更多操作"
+                  aria-expanded={moreMenu}
+                  onClick={() => { setVolumeOpen(false); setMoreMenu((v) => !v); }}
+                  className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors ${
+                    moreMenu ? "bg-white/16 text-white" : "text-white/60 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  <MoreHorizontal className="size-[18px]" />
+                </button>
+
+                {moreMenu && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setMoreMenu(false)} />
+                    <div className="absolute right-0 bottom-full mb-2 w-48 rounded-2xl border border-white/12 bg-[#14151e]/92 backdrop-blur-2xl shadow-2xl p-1.5 z-40 text-[13px]">
+                      {currentSong.platform !== "local" && (
+                        <>
+                          <div className="px-2.5 pt-1.5 pb-1 text-[11px] text-white/40 flex items-center gap-1.5">
+                            <Radio className="size-3" />
+                            <span>切换音源 · 当前 {PLATFORMS[activePlat]?.short ?? activePlat}</span>
+                          </div>
+                          {sourceChoices.map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => { setMoreMenu(false); void switchSource(p); }}
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                activePlat === p ? "bg-white/16 text-white font-medium" : "text-white/75 hover:bg-white/10"
+                              }`}
+                            >
+                              <span>{PLATFORMS[p].name}</span>
+                              {activePlat === p && <Check className="size-3.5 text-white/90" />}
+                            </button>
+                          ))}
+                          <div className="my-1 border-t border-white/10" />
+                        </>
+                      )}
+
+                      {currentSong.platform !== "local" && (
+                        <button
+                          type="button"
+                          disabled={isDownloading}
+                          onClick={() => { setMoreMenu(false); void downloadSong(currentSong); }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-white/85 hover:bg-white/10 disabled:opacity-50 cursor-pointer transition-colors"
+                        >
+                          {isDownloading ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : isDownloaded ? (
+                            <CheckCircle2 className="size-3.5 text-emerald-400" />
+                          ) : (
+                            <Download className="size-3.5" />
+                          )}
+                          <span>{isDownloaded ? "已离线下载" : isDownloading ? "正在下载…" : "离线下载"}</span>
+                        </button>
+                      )}
+
+                      {currentSong.platform !== "local" && onOpenComments && (
+                        <button
+                          type="button"
+                          onClick={() => { setMoreMenu(false); onOpenComments(); }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
+                        >
+                          <MessageCircle className="size-3.5" />
+                          <span>听友乐评</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => { setMoreMenu(false); onOpenEQ(); }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
+                      >
+                        <SlidersHorizontal className="size-3.5" />
+                        <span>十段均衡器</span>
+                      </button>
+                    </div>
+                  </>
                 )}
               </div>
             </div>
 
-            {/* 实时流光声波可视化 + 同步驱动封面呼吸光环 */}
-            <div className="mt-4">
-              <FluidWave playing={isPlaying} height={30} auraRef={auraRef} />
-            </div>
-
             {/* 细腻进度条 */}
-            <div className="mt-2">
+            <div className="mt-6">
               <div className="fs-range-wrap flex items-center h-4">
                 <input
                   type="range"
@@ -912,14 +930,14 @@ export function FullPlayer({
                   className="fs-range w-full h-[3.5px] rounded-full"
                 />
               </div>
-              <div className="flex justify-between text-[11px] tabular-nums text-white/45 mt-1">
+              <div className="flex justify-between text-[11px] tabular-nums text-white/42 mt-1.5">
                 <span>{fmt(displayTime)}</span>
                 <span>{fmt(duration)}</span>
               </div>
             </div>
 
-            {/* 对称柔和播控行 */}
-            <div className="mt-4 flex items-center justify-between">
+            {/* 单行对称播控行（播放模式 · 上一首/播放/下一首 · 音量弹层） */}
+            <div className="mt-5 flex items-center justify-between">
               <button
                 type="button"
                 title="切换播放模式"
@@ -964,52 +982,60 @@ export function FullPlayer({
                 </button>
               </div>
 
-              <button
-                type="button"
-                title="均衡器"
-                onClick={onOpenEQ}
-                className="size-9 rounded-full grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
-              >
-                <SlidersHorizontal className="size-4" />
-              </button>
-            </div>
+              <div className="relative">
+                <button
+                  type="button"
+                  title={volume > 0 ? "调节音量" : "已静音"}
+                  aria-label={volume > 0 ? "调节音量" : "已静音"}
+                  aria-expanded={volumeOpen}
+                  onClick={() => { setMoreMenu(false); setVolumeOpen((v) => !v); }}
+                  className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors ${
+                    volumeOpen ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  {volume > 0 ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                </button>
 
-            {/* 极简音量条 */}
-            <div className="mt-5 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={volume > 0 ? "静音" : "恢复音量"}
-                className="text-white/50 hover:text-white cursor-pointer"
-              >
-                {volume > 0 ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
-              </button>
-              <div className="fs-range-wrap flex-1 flex items-center h-4">
-                <input
-                  type="range"
-                  aria-label="全屏音量"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  style={{
-                    background: `linear-gradient(to right, rgba(255,255,255,0.82) ${volume * 100}%, rgba(255,255,255,0.16) ${volume * 100}%)`,
-                  }}
-                  className="fs-range w-full h-[3px] rounded-full"
-                />
+                {volumeOpen && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setVolumeOpen(false)} />
+                    <div className="absolute right-0 bottom-full mb-2 w-44 rounded-2xl border border-white/12 bg-[#14151e]/92 backdrop-blur-2xl shadow-2xl px-3 py-2.5 z-40 flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={toggleMute}
+                        aria-label={volume > 0 ? "静音" : "恢复音量"}
+                        className="text-white/65 hover:text-white cursor-pointer shrink-0"
+                      >
+                        {volume > 0 ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
+                      </button>
+                      <input
+                        type="range"
+                        aria-label="全屏音量"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={volume}
+                        onChange={(e) => setVolume(Number(e.target.value))}
+                        style={{
+                          background: `linear-gradient(to right, rgba(255,255,255,0.9) ${volume * 100}%, rgba(255,255,255,0.18) ${volume * 100}%)`,
+                        }}
+                        className="fs-range flex-1 h-[3px] rounded-full"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
           )}
 
-          {/* 右栏：带渐进景深模糊与元信息弱化的沉浸歌词舞台 */}
+          {/* 右栏：带渐进景深模糊与清晰进度指示的沉浸歌词舞台 */}
           {hasLyrics && (
             <div
-              className={`relative min-h-0 ${
+              className={`relative min-h-0 min-w-0 overflow-hidden ${
                 inZen
                   ? "h-[82vh] max-h-[780px] fs-zen-lyrics"
-                  : `h-[76vh] max-h-[700px] ${mobileTab === "cover" ? "hidden md:block" : "block"}`
+                  : `h-[76vh] max-h-[700px] ${mobileTab === "cover" ? "hidden lg:block" : "block"}`
               }`}
             >
               <div
@@ -1018,7 +1044,7 @@ export function FullPlayer({
                 aria-label="同步歌词"
                 onWheel={markBrowsing}
                 onTouchMove={markBrowsing}
-                className="fs-lyric-scroll no-scrollbar px-3"
+                className="fs-lyric-scroll no-scrollbar pl-6 pr-3"
               >
                 <div className="h-[30%]" />
                 {introGap && (
@@ -1034,7 +1060,7 @@ export function FullPlayer({
                       active={lyricIdx === i}
                       distance={lyricIdx >= 0 ? Math.abs(i - lyricIdx) : i}
                       past={lyricIdx > i}
-                      credit={i < 8 && isCreditLine(line.text)}
+                      credit={isCreditLine(line.text)}
                       showTrans={lyricTrans}
                     />
                     {interludeGap && lyricIdx === i && (

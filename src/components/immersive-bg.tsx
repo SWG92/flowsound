@@ -15,17 +15,6 @@ interface BlobState {
   phase: number;
 }
 
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  alpha: number;
-  twinklePhase: number;
-  twinkleSpeed: number;
-}
-
 const DEFAULT_PALETTE: [RGB, RGB, RGB, RGB] = [
   [36, 48, 128],
   [92, 46, 138],
@@ -187,32 +176,15 @@ function extractPaletteFromImage(url: string): Promise<[RGB, RGB, RGB, RGB]> {
   });
 }
 
-function makeParticles(count: number): Particle[] {
-  return Array.from({ length: count }, (_, i) => {
-    const seed = (i * 9301 + 49297) % 233280;
-    const r = (n: number) => ((seed * (n + 1) * 16807) % 2147483647) / 2147483647;
-    return {
-      x: r(1),
-      y: r(2),
-      vx: (r(3) - 0.5) * 0.00018,
-      vy: -(0.00012 + r(4) * 0.00024),
-      radius: 1.4 + r(5) * 3.8,
-      alpha: 0.14 + r(6) * 0.34,
-      twinklePhase: r(7) * Math.PI * 2,
-      twinkleSpeed: 0.012 + r(8) * 0.02,
-    };
-  });
-}
-
 interface ImmersiveBgProps {
   coverUrl: string | null;
   playing: boolean;
 }
 
 /**
- * MineRadio / AMLL 风格的流体极光 + 柔光浮光粒子 Canvas 背景：
+ * 沉静流体极光 Canvas 背景：
  * - 从专辑封面自动提取 4 组主色并在切歌时 60fps 平滑插值过渡；
- * - 跟随音频低频能量轻柔呼吸，纯色封面也能呈现丰富层次；
+ * - 跟随音频低频能量轻柔呼吸，去除干扰阅读的漂浮光斑粒子；
  * - 性能模式或减少动态偏好下自动渲染单帧静态极光。
  */
 export function ImmersiveBg({ coverUrl, playing }: ImmersiveBgProps) {
@@ -254,7 +226,6 @@ export function ImmersiveBg({ coverUrl, playing }: ImmersiveBgProps) {
       { color: [...init[2]], target: init[2], baseX: 0.68, baseY: 0.76, rx: 0.58, ry: 0.62, speedX: 0.00018, speedY: -0.00020, phase: 3.4 },
       { color: [...init[3]], target: init[3], baseX: 0.28, baseY: 0.78, rx: 0.56, ry: 0.58, speedX: -0.00016, speedY: -0.00022, phase: 4.9 },
     ];
-    const particles = makeParticles(24);
     let freqBuf: Uint8Array<ArrayBuffer> | null = null;
     let smoothBass = 0.2;
     let t = 0;
@@ -332,35 +303,6 @@ export function ImmersiveBg({ coverUrl, playing }: ImmersiveBgProps) {
         g.addColorStop(1, `rgba(${r}, ${gr}, ${bl}, 0)`);
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, w, h);
-      }
-
-      // 柔光浮光粒子（MineRadio 氛围点缀）
-      ctx.globalCompositeOperation = "lighter";
-      for (const p of particles) {
-        if (!reducedMotion) {
-          const speedScale = isPlaying ? 1.0 + smoothBass * 0.8 : 0.35;
-          p.x += p.vx * speedScale;
-          p.y += p.vy * speedScale;
-          p.twinklePhase += p.twinkleSpeed;
-          if (p.y < -0.04) {
-            p.y = 1.04;
-            p.x = (p.x + 0.37) % 1;
-          }
-          if (p.x < -0.04) p.x = 1.04;
-          else if (p.x > 1.04) p.x = -0.04;
-        }
-        const px = p.x * w;
-        const py = p.y * h;
-        const twinkle = 0.55 + 0.45 * Math.sin(p.twinklePhase);
-        const a = p.alpha * twinkle * (0.7 + smoothBass * 0.55);
-        const pr = p.radius * (1 + smoothBass * 0.3);
-        const pg = ctx.createRadialGradient(px, py, 0, px, py, pr * 2.2);
-        pg.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.65, a).toFixed(3)})`);
-        pg.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = pg;
-        ctx.beginPath();
-        ctx.arc(px, py, pr * 2.2, 0, Math.PI * 2);
-        ctx.fill();
       }
 
       ctx.globalCompositeOperation = "source-over";

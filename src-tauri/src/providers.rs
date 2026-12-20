@@ -205,6 +205,63 @@ fn parse_timestamp(tag: &str) -> Option<f64> {
     Some(mins * 60.0 + secs)
 }
 
+fn is_meta_or_credit_line(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t == "//" {
+        return true;
+    }
+    const META_PREFIXES: &[&str] = &[
+        "网易云音乐特别企划",
+        "本歌曲来自",
+        "本歌曲出自",
+    ];
+    if META_PREFIXES.iter().any(|p| t.starts_with(p)) {
+        return true;
+    }
+    if t == "纯音乐，请欣赏" || t == "纯音乐,请欣赏" {
+        return true;
+    }
+    let lower = t.to_ascii_lowercase();
+    for en in [
+        "lyrics by ",
+        "composed by ",
+        "written by ",
+        "produced by ",
+        "arranged by ",
+        "mixed by ",
+        "mastered by ",
+        "programmed by ",
+    ] {
+        if lower.starts_with(en) {
+            return true;
+        }
+    }
+    // 中文 credits：必须同时满足「角色词开头」且「含中/英文冒号」，避免误伤正常歌词（如“吉他轻轻响起”“封面上的微笑”）
+    if !(t.contains('：') || t.contains(':')) {
+        return false;
+    }
+    const CREDIT_ROLES: &[&str] = &[
+        "作词", "作詞", "作曲", "填词", "填詞", "编曲", "編曲",
+        "制作", "製作", "监制", "監製", "混音", "母带", "母帶",
+        "录音", "錄音", "人声", "人聲", "和声", "和聲", "和音",
+        "配唱", "吉他", "贝斯", "貝斯", "鼓", "键盘", "鍵盤",
+        "钢琴", "鋼琴", "弦乐", "弦樂", "管弦", "指挥", "指揮",
+        "萨克斯", "小提琴", "大提琴", "出品", "联合出品", "策划",
+        "宣发", "发行", "發行", "统筹", "統籌", "封面", "文案",
+        "企划", "企劃", "经纪公司", "經紀公司", "版权", "版權",
+        "原唱", "翻唱", "演唱", "原曲", "改编", "改編",
+        "OP", "SP", "Lyrics", "Composed", "Written", "Produced",
+        "Arranged", "Mixed", "Mastered", "Programmed", "Drums",
+        "Bass", "Guitar", "Piano", "Strings", "Backing",
+    ];
+    CREDIT_ROLES.iter().any(|role| {
+        if t.starts_with(role) {
+            return true;
+        }
+        lower.starts_with(&role.to_ascii_lowercase())
+    })
+}
+
 pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
     // 自动解析标准 LRC [offset:±ms] 标签（正值表示歌词整体提前），无需用户手动校准
     let mut offset_sec: f64 = 0.0;
@@ -298,7 +355,7 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
         }
 
         let text = plain.trim().to_string();
-        if text.is_empty() || text == "//" {
+        if is_meta_or_credit_line(&text) {
             continue;
         }
 
@@ -422,7 +479,7 @@ pub fn parse_yrc(yrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
         }
 
         let trimmed = full_text.trim().to_string();
-        if trimmed.is_empty() || trimmed == "//" {
+        if is_meta_or_credit_line(&trimmed) {
             continue;
         }
         let sec = (line_start_ms / 1000.0).max(0.0);
@@ -694,6 +751,84 @@ async fn filter_and_warm_netease(
     kept
 }
 
+/// 搜索专用批量预热重排：
+/// 1. 一次 HTTP 校验免费直链并写入 verified_netease_urls 预热表（免费曲目 <1ms 秒播）；
+/// 2. 不丢弃 VIP/版权曲目，而是排在免费曲目之后保留（fee=0），播放时自动走跨平台 / B站音频兜底。
+async fn warm_and_prioritize_netease(
+    client: &reqwest::Client,
+    tracks: Vec<Song>,
+    cfg: &SourcesConfig,
+) -> Vec<Song> {
+    if tracks.is_empty() {
+        return tracks;
+    }
+    if !cfg.custom_source_url.trim().is_empty() {
+        return tracks;
+    }
+
+    let has_cookie = !cfg.netease_cookie.trim().is_empty();
+    let br = if has_cookie { "320000" } else { "128000" };
+    let mut verified_map: HashMap<i64, String> = HashMap::new();
+
+    for chunk in tracks.chunks(200) {
+        let ids: Vec<String> = chunk.iter().map(|s| s.id.to_string()).collect();
+        let url = format!(
+            "https://music.163.com/api/song/enhance/player/url?ids=[{}]&br={br}",
+            ids.join(",")
+        );
+        let resp = tokio::time::timeout(
+            Duration::from_millis(2400),
+            fetch_netease(client, &url, &cfg.netease_cookie),
+        )
+        .await;
+        let Ok(Ok(data)) = resp else {
+            continue;
+        };
+        let Some(arr) = data.get("data").and_then(|d| d.as_array()) else {
+            continue;
+        };
+        for item in arr {
+            let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+                continue;
+            };
+            let is_trial = item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false);
+            if is_trial {
+                continue;
+            }
+            if let Some(u) = item.get("url").and_then(|u| u.as_str()) {
+                if !u.is_empty() {
+                    verified_map.insert(id, clean_https(u));
+                }
+            }
+        }
+    }
+
+    let mut ready = Vec::with_capacity(tracks.len());
+    let mut fallback = Vec::new();
+    for mut s in tracks {
+        s.fee = Some(0);
+        if verified_map.contains_key(&s.id) {
+            ready.push(s);
+        } else {
+            fallback.push(s);
+        }
+    }
+    ready.extend(fallback);
+
+    if !verified_map.is_empty() {
+        let now = Instant::now();
+        let mut cache = verified_netease_urls().write().await;
+        if cache.len() > 800 {
+            cache.retain(|_, (at, _)| at.elapsed() < VERIFIED_URL_TTL);
+        }
+        for (id, u) in &verified_map {
+            cache.insert(*id, (now, u.clone()));
+        }
+    }
+
+    ready
+}
+
 pub async fn netease_search(
     client: &reqwest::Client,
     keywords: &str,
@@ -711,17 +846,17 @@ pub async fn netease_search(
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
     let result = data.get("result").ok_or("Invalid NetEase search")?;
     let total = result.get("songCount").and_then(|v| v.as_i64()).unwrap_or(0);
-    let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
+    // 搜索结果保留全量曲目（fee 置为 0，避免热门歌手如孙燕姿/周杰伦搜出 0 首），免费直链曲目排最前并预热缓存
     let raw_songs: Vec<Song> = result
         .get("songs")
         .and_then(|s| s.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|v| parse_netease_track(v, allow_vip))
+                .filter_map(|v| parse_netease_track(v, true))
                 .collect()
         })
         .unwrap_or_default();
-    let songs = filter_and_warm_netease(client, raw_songs, cfg).await;
+    let songs = warm_and_prioritize_netease(client, raw_songs, cfg).await;
     Ok(SearchResult {
         songs,
         total,
@@ -923,58 +1058,57 @@ pub async fn qq_search(
     if let Ok(Ok(data)) = primary {
         if let Some(song_obj) = data.get("data").and_then(|d| d.get("song")) {
             let total = song_obj.get("totalnum").and_then(|t| t.as_i64()).unwrap_or(0);
-            let songs = song_obj
-                .get("list")
-                .and_then(|l| l.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|item| {
-                            let mid = item.get("songmid")?.as_str()?;
-                            let name = item.get("songname")?.as_str()?;
-                            let pay = item.get("pay").and_then(|p| p.get("payplay")).and_then(|x| x.as_i64()).unwrap_or(0);
-                            if !allow_vip && pay == 1 {
-                                return None;
-                            }
-                            let artists = item
-                                .get("singer")
-                                .and_then(|s| s.as_array())
-                                .map(|a| {
-                                    a.iter()
-                                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
-                                        .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            let album_mid = item.get("albummid").and_then(|s| s.as_str()).unwrap_or("");
-                            let pic_url = if album_mid.is_empty() {
-                                String::new()
-                            } else {
-                                format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
-                            };
-                            Some(Song {
-                                id: hash_mid(mid),
-                                name: name.to_string(),
-                                artists,
-                                album: Album {
-                                    id: 0,
-                                    name: item.get("albumname").and_then(|s| s.as_str()).unwrap_or("").to_string(),
-                                    pic_url,
-                                },
-                                duration: item.get("interval").and_then(|i| i.as_i64()).unwrap_or(0) * 1000,
-                                fee: Some(if allow_vip { 0 } else { pay }),
-                                url: None,
-                                platform: Some("qq".to_string()),
-                                platform_id: Some(mid.to_string()),
-                                qualities: None,
-                                local_path: None,
-                                format: None,
-                            })
+            let mut free_songs = Vec::new();
+            let mut catalog_songs = Vec::new();
+            if let Some(arr) = song_obj.get("list").and_then(|l| l.as_array()) {
+                for item in arr {
+                    let Some(mid) = item.get("songmid").and_then(|s| s.as_str()) else { continue };
+                    let Some(name) = item.get("songname").and_then(|s| s.as_str()) else { continue };
+                    let pay = item.get("pay").and_then(|p| p.get("payplay")).and_then(|x| x.as_i64()).unwrap_or(0);
+                    let artists = item
+                        .get("singer")
+                        .and_then(|s| s.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                                .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
+                                .collect()
                         })
-                        .collect()
-                })
-                .unwrap_or_default();
+                        .unwrap_or_default();
+                    let album_mid = item.get("albummid").and_then(|s| s.as_str()).unwrap_or("");
+                    let pic_url = if album_mid.is_empty() {
+                        String::new()
+                    } else {
+                        format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
+                    };
+                    let song = Song {
+                        id: hash_mid(mid),
+                        name: name.to_string(),
+                        artists,
+                        album: Album {
+                            id: 0,
+                            name: item.get("albumname").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                            pic_url,
+                        },
+                        duration: item.get("interval").and_then(|i| i.as_i64()).unwrap_or(0) * 1000,
+                        fee: Some(0),
+                        url: None,
+                        platform: Some("qq".to_string()),
+                        platform_id: Some(mid.to_string()),
+                        qualities: None,
+                        local_path: None,
+                        format: None,
+                    };
+                    if pay == 0 || allow_vip {
+                        free_songs.push(song);
+                    } else {
+                        catalog_songs.push(song);
+                    }
+                }
+            }
+            free_songs.extend(catalog_songs);
             return Ok(SearchResult {
-                songs,
+                songs: free_songs,
                 total,
                 has_more: page * limit < total,
                 limited: Some(false),
@@ -1014,58 +1148,57 @@ pub async fn qq_search(
         mids.join(",")
     );
     let detail = fetch_qq(client, &detail_url, &cfg.qq_cookie).await?;
-    let songs: Vec<Song> = detail
-        .get("data")
-        .and_then(|d| d.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let mid = item.get("mid")?.as_str()?;
-                    let name = item.get("name")?.as_str()?;
-                    let pay = item.get("pay").and_then(|p| p.get("pay_play")).and_then(|x| x.as_i64()).unwrap_or(0);
-                    if !allow_vip && pay != 0 {
-                        return None;
-                    }
-                    let artists = item
-                        .get("singer")
-                        .and_then(|s| s.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
-                                .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let album_mid = item.get("album").and_then(|a| a.get("mid")).and_then(|s| s.as_str()).unwrap_or("");
-                    let pic_url = if album_mid.is_empty() {
-                        String::new()
-                    } else {
-                        format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
-                    };
-                    Some(Song {
-                        id: hash_mid(mid),
-                        name: name.to_string(),
-                        artists,
-                        album: Album {
-                            id: 0,
-                            name: item.get("album").and_then(|a| a.get("name")).and_then(|s| s.as_str()).unwrap_or("").to_string(),
-                            pic_url,
-                        },
-                        duration: item.get("interval").and_then(|i| i.as_i64()).unwrap_or(0) * 1000,
-                        fee: Some(if allow_vip { 0 } else { pay }),
-                        url: None,
-                        platform: Some("qq".to_string()),
-                        platform_id: Some(mid.to_string()),
-                        qualities: None,
-                        local_path: None,
-                        format: None,
-                    })
+    let mut free_songs = Vec::new();
+    let mut catalog_songs = Vec::new();
+    if let Some(arr) = detail.get("data").and_then(|d| d.as_array()) {
+        for item in arr {
+            let Some(mid) = item.get("mid").and_then(|s| s.as_str()) else { continue };
+            let Some(name) = item.get("name").and_then(|s| s.as_str()) else { continue };
+            let pay = item.get("pay").and_then(|p| p.get("pay_play")).and_then(|x| x.as_i64()).unwrap_or(0);
+            let artists = item
+                .get("singer")
+                .and_then(|s| s.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                        .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
+                        .collect()
                 })
-                .collect()
-        })
-        .unwrap_or_default();
-    let total = songs.len() as i64;
-    Ok(SearchResult { songs, total, has_more: false, limited: Some(true) })
+                .unwrap_or_default();
+            let album_mid = item.get("album").and_then(|a| a.get("mid")).and_then(|s| s.as_str()).unwrap_or("");
+            let pic_url = if album_mid.is_empty() {
+                String::new()
+            } else {
+                format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
+            };
+            let song = Song {
+                id: hash_mid(mid),
+                name: name.to_string(),
+                artists,
+                album: Album {
+                    id: 0,
+                    name: item.get("album").and_then(|a| a.get("name")).and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                    pic_url,
+                },
+                duration: item.get("interval").and_then(|i| i.as_i64()).unwrap_or(0) * 1000,
+                fee: Some(0),
+                url: None,
+                platform: Some("qq".to_string()),
+                platform_id: Some(mid.to_string()),
+                qualities: None,
+                local_path: None,
+                format: None,
+            };
+            if pay == 0 || allow_vip {
+                free_songs.push(song);
+            } else {
+                catalog_songs.push(song);
+            }
+        }
+    }
+    free_songs.extend(catalog_songs);
+    let total = free_songs.len() as i64;
+    Ok(SearchResult { songs: free_songs, total, has_more: false, limited: Some(true) })
 }
 
 pub async fn qq_song_url(client: &reqwest::Client, songmid: &str, cfg: &SourcesConfig) -> Result<String, String> {
@@ -1173,57 +1306,56 @@ pub async fn kugou_search(
     }
     let body = data.get("data").ok_or("Missing KuGou data")?;
     let total = body.get("total").and_then(|t| t.as_i64()).unwrap_or(0);
-    let songs = body
-        .get("info")
-        .and_then(|i| i.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let hash = item.get("hash")?.as_str()?;
-                    let name = item.get("songname")?.as_str()?;
-                    let pay = item.get("pay_type").and_then(|p| p.as_i64()).unwrap_or(0);
-                    let priv_val = item.get("privilege").and_then(|p| p.as_i64()).unwrap_or(0);
-                    if !allow_vip && (pay == 3 || priv_val >= 8) {
-                        return None;
-                    }
-                    let singer = item.get("singername").and_then(|s| s.as_str()).unwrap_or("");
-                    let artists: Vec<Artist> = singer
-                        .split(&['、', ',', '，', '/', '／', '&'][..])
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty())
-                        .take(5)
-                        .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
-                        .collect();
-                    let pic = item
-                        .get("trans_param")
-                        .and_then(|t| t.get("union_cover"))
-                        .and_then(|s| s.as_str())
-                        .map(|u| clean_https(u).replace("{size}", "400"))
-                        .unwrap_or_default();
-                    Some(Song {
-                        id: hash_kugou(hash),
-                        name: name.to_string(),
-                        artists,
-                        album: Album {
-                            id: 0,
-                            name: item.get("album_name").and_then(|s| s.as_str()).unwrap_or("").to_string(),
-                            pic_url: pic,
-                        },
-                        duration: item.get("duration").and_then(|d| d.as_i64()).unwrap_or(0) * 1000,
-                        fee: Some(0),
-                        url: None,
-                        platform: Some("kugou".to_string()),
-                        platform_id: Some(hash.to_string()),
-                        qualities: None,
-                        local_path: None,
-                        format: None,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut free_songs = Vec::new();
+    let mut catalog_songs = Vec::new();
+    if let Some(arr) = body.get("info").and_then(|i| i.as_array()) {
+        for item in arr {
+            let Some(hash) = item.get("hash").and_then(|s| s.as_str()) else { continue };
+            let Some(name) = item.get("songname").and_then(|s| s.as_str()) else { continue };
+            let pay = item.get("pay_type").and_then(|p| p.as_i64()).unwrap_or(0);
+            let priv_val = item.get("privilege").and_then(|p| p.as_i64()).unwrap_or(0);
+            let singer = item.get("singername").and_then(|s| s.as_str()).unwrap_or("");
+            let artists: Vec<Artist> = singer
+                .split(&['、', ',', '，', '/', '／', '&'][..])
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .take(5)
+                .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
+                .collect();
+            let pic = item
+                .get("trans_param")
+                .and_then(|t| t.get("union_cover"))
+                .and_then(|s| s.as_str())
+                .map(|u| clean_https(u).replace("{size}", "400"))
+                .unwrap_or_default();
+            let song = Song {
+                id: hash_kugou(hash),
+                name: name.to_string(),
+                artists,
+                album: Album {
+                    id: 0,
+                    name: item.get("album_name").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                    pic_url: pic,
+                },
+                duration: item.get("duration").and_then(|d| d.as_i64()).unwrap_or(0) * 1000,
+                fee: Some(0),
+                url: None,
+                platform: Some("kugou".to_string()),
+                platform_id: Some(hash.to_string()),
+                qualities: None,
+                local_path: None,
+                format: None,
+            };
+            if allow_vip || (pay != 3 && priv_val < 8) {
+                free_songs.push(song);
+            } else {
+                catalog_songs.push(song);
+            }
+        }
+    }
+    free_songs.extend(catalog_songs);
     Ok(SearchResult {
-        songs,
+        songs: free_songs,
         total,
         has_more: page * limit < total,
         limited: None,
@@ -1276,7 +1408,7 @@ pub async fn kugou_lyrics(client: &reqwest::Client, hash: &str) -> Result<Vec<Ly
                             }
                         }
                         let clean = text.trim();
-                        if !clean.is_empty() && clean != "//" {
+                        if !is_meta_or_credit_line(clean) {
                             krc_lines.push(LyricLine {
                                 time: ms / 1000.0,
                                 end_time: if dur_ms > 0.0 {
@@ -1738,25 +1870,29 @@ async fn try_platform_fallback(
     }
     .ok()?;
 
-    let best = search
+    let mut candidates: Vec<(i32, Song)> = search
         .songs
         .into_iter()
         .map(|cand| (score_recording(song, &cand), cand))
         .filter(|(score, _)| *score >= 55)
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, cand)| cand)?;
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
 
-    let pid = best.platform_id.clone().unwrap_or_else(|| best.id.to_string());
-    let url = match other {
-        "netease" => netease_song_url(client, &pid, quality, cfg).await.ok()?,
-        "qq" => qq_song_url(client, &pid, cfg).await.ok()?,
-        "kugou" => kugou_song_url(client, &pid).await.ok()?,
-        _ => return None,
-    };
-    if url.is_empty() {
-        return None;
+    for (_, best) in candidates.into_iter().take(3) {
+        let pid = best.platform_id.clone().unwrap_or_else(|| best.id.to_string());
+        let url_res = match other {
+            "netease" => netease_song_url(client, &pid, quality, cfg).await,
+            "qq" => qq_song_url(client, &pid, cfg).await,
+            "kugou" => kugou_song_url(client, &pid).await,
+            _ => return None,
+        };
+        if let Ok(url) = url_res {
+            if !url.is_empty() {
+                return Some((url, best, other.to_string()));
+            }
+        }
     }
-    Some((url, best, other.to_string()))
+    None
 }
 
 /// 快切防卡死并行解析：本地文件 <1ms；命中 6 分钟热缓存 <1ms；
@@ -2026,4 +2162,34 @@ pub async fn resolve_audio_fast(
 
     let (raw_url, matched, source) = winner;
     Some(cache_and_wrap(raw_url, matched, source).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_trailing_credits_without_dropping_lyrics() {
+        assert!(is_meta_or_credit_line("人声录音师：Cy.s"));
+        assert!(is_meta_or_credit_line("人声录音棚：QuarkStudio成都"));
+        assert!(is_meta_or_credit_line("弦乐编写：赵建飞"));
+        assert!(is_meta_or_credit_line("混音：178ky"));
+        assert!(is_meta_or_credit_line("封面：郑润泽"));
+        assert!(is_meta_or_credit_line("经纪公司：武汉青桔音乐"));
+        assert!(is_meta_or_credit_line("网易云音乐特别企划"));
+        assert!(is_meta_or_credit_line("Lyrics by John Doe"));
+        assert!(!is_meta_or_credit_line("吉他轻轻响起"));
+        assert!(!is_meta_or_credit_line("封面上的微笑依然清晰"));
+        assert!(!is_meta_or_credit_line("今年的第一场雪你没陪我看"));
+    }
+
+    #[test]
+    fn parse_yrc_strips_credit_lines() {
+        let yrc = "[1000,1000](1000,500,0)作词：(1500,500,0)张三\n\
+                   [5000,2000](5000,1000,0)你(6000,1000,0)好\n\
+                   [240000,1000](240000,500,0)人声录音棚：(240500,500,0)Quark";
+        let lines = parse_yrc(yrc, None);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "你好");
+    }
 }

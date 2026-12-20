@@ -197,22 +197,22 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
 }
 .fs-lyric-line[data-depth="1"] {
   --stagger: 28ms;
-  color: rgba(255, 255, 255, 0.48);
-  filter: blur(0.5px);
+  color: rgba(255, 255, 255, 0.36);
+  filter: blur(0.4px);
 }
 .fs-lyric-line[data-depth="2"] {
   --stagger: 56ms;
-  color: rgba(255, 255, 255, 0.34);
-  filter: blur(1.2px);
+  color: rgba(255, 255, 255, 0.24);
+  filter: blur(0.9px);
 }
 .fs-lyric-line[data-depth="3"],
 .fs-lyric-line[data-depth="4"] {
   --stagger: 84ms;
-  color: rgba(255, 255, 255, 0.22);
-  filter: blur(2.1px);
+  color: rgba(255, 255, 255, 0.14);
+  filter: blur(1.5px);
 }
 .fs-lyric-line[data-past="true"] {
-  opacity: 0.64;
+  opacity: 0.56;
 }
 .fs-lyric-line[data-credit="true"] {
   font-size: 14px;
@@ -236,11 +236,27 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
 }
 .fs-lyric-line[aria-current="true"] {
   --stagger: 0ms;
+  position: relative;
   color: #ffffff;
   opacity: 1;
   filter: blur(0px);
   font-weight: 800;
   transform: scale(1.038);
+}
+.fs-lyric-line[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 0.72em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
+}
+.fs-lyric-line[data-credit="true"][aria-current="true"]::before {
+  display: none;
 }
 .fs-lyric-trans {
   display: block;
@@ -257,6 +273,7 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
 }
 .fs-syl {
   --p: 0%;
+  --feather: 0%;
   --lift: 0px;
   display: inline-block;
   white-space: pre-wrap;
@@ -264,8 +281,8 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
     to right,
     #ffffff 0%,
     #ffffff var(--p),
-    rgba(255, 255, 255, 0.36) calc(var(--p) + 18%),
-    rgba(255, 255, 255, 0.36) 100%
+    rgba(255, 255, 255, 0.26) calc(var(--p) + var(--feather)),
+    rgba(255, 255, 255, 0.26) 100%
   );
   background-clip: text;
   -webkit-background-clip: text;
@@ -278,22 +295,23 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   filter: drop-shadow(0 0 12px rgba(255, 255, 255, 0.34));
 }
 
-/* 普通逐行 LRC 连续液态扫光（杜绝假逐字一顿一顿跳变） */
+/* 普通逐行 LRC 连续液态扫光（高对比度，未起唱/已唱完无白边伪影） */
 .fs-karaoke-sweep {
   --line-p: 0%;
+  --feather: 0%;
   display: inline;
   background-image: linear-gradient(
     to right,
     #ffffff 0%,
     #ffffff var(--line-p),
-    rgba(255, 255, 255, 0.54) calc(var(--line-p) + 26%),
-    rgba(255, 255, 255, 0.48) 100%
+    rgba(255, 255, 255, 0.26) calc(var(--line-p) + var(--feather)),
+    rgba(255, 255, 255, 0.26) 100%
   );
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 2px 18px rgba(0, 0, 0, 0.32));
+  filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.22));
 }
 
 /* 间奏呼吸三点 */
@@ -319,6 +337,9 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   transform-origin: center center;
   font-size: clamp(26px, 2.75vw, 40px);
   padding-block: 20px;
+}
+.fs-zen-lyrics .fs-lyric-line[aria-current="true"]::before {
+  display: none;
 }
 .fs-zen-lyrics .fs-lyric-line[data-credit="true"] {
   font-size: 14px;
@@ -364,11 +385,14 @@ html.fs-lyrics-win #root {
   overflow: hidden !important;
 }
 
-@media (max-width: 859px) {
+@media (max-width: 1023px) {
   .fs-lyric-line {
     text-align: center;
     transform-origin: center center;
     font-size: clamp(19px, 5vw, 24px);
+  }
+  .fs-lyric-line[aria-current="true"]::before {
+    display: none;
   }
 }
 

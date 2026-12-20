@@ -320,3 +320,59 @@ test("parseYRC 兼容网易云绝对毫秒与相对毫秒逐字格式并匹配�
   assert.equal(lyricIndex(parsed, 20.05), 1);
   assert.equal(lyricIndex([], 10), -1);
 });
+
+test("parseLRC 与 parseYRC 彻底过滤末尾制作人名单且不误伤正常歌词", async () => {
+  const { parseYRC } = await import("@/lib/parse-lrc");
+  const lrc = [
+    "[00:01.00]作词：张三",
+    "[00:05.00]吉他轻轻响起在耳边",
+    "[00:10.00]封面上的微笑依然清晰",
+    "[04:08.00]人声录音师：Cy.s",
+    "[04:09.00]人声录音棚：QuarkStudio成都",
+    "[04:10.00]弦乐编写：赵建飞",
+    "[04:11.00]混音：178ky",
+    "[04:12.00]封面：郑润泽",
+    "[04:13.00]经纪公司：武汉青桔音乐传媒",
+    "[04:14.00]网易云音乐特别企划",
+  ].join("\n");
+  const parsedLrc = parseLRC(lrc);
+  assert.deepEqual(
+    parsedLrc.map((l) => l.text),
+    ["吉他轻轻响起在耳边", "封面上的微笑依然清晰"]
+  );
+
+  const yrc = [
+    "[1000,1000](1000,500,0)人声(1500,500,0)录音棚：QuarkStudio",
+    "[5000,2000](5000,1000,0)风吹(6000,1000,0)过街角",
+    "[240000,1000](240000,500,0)经纪(240500,500,0)公司：某某传媒",
+  ].join("\n");
+  const parsedYrc = parseYRC(yrc);
+  assert.deepEqual(parsedYrc.map((l) => l.text), ["风吹过街角"]);
+});
+
+test("server/web-api.mjs 支持 B站/stream 安全校验且拦截非法 bvid", async () => {
+  const { handleWebApiRequest } = await import("../server/web-api.mjs");
+  let statusCode = 200;
+  let body = "";
+  const res = {
+    set statusCode(v) { statusCode = v; },
+    get statusCode() { return statusCode; },
+    setHeader() {},
+    end(str) { body = str || ""; },
+  };
+  await handleWebApiRequest({ method: "GET", url: "/api/music?fn=stream&bvid=http://evil.test" }, res);
+  assert.equal(statusCode, 400);
+  assert.match(body, /Invalid bvid/);
+
+  let urlStatus = 200;
+  let urlBody = "";
+  const urlRes = {
+    set statusCode(v) { urlStatus = v; },
+    get statusCode() { return urlStatus; },
+    setHeader() {},
+    end(str) { urlBody = str || ""; },
+  };
+  await handleWebApiRequest({ method: "GET", url: "/api/music?fn=song/url&platform=bilibili&id=bad" }, urlRes);
+  assert.equal(urlStatus, 400);
+  assert.match(urlBody, /Invalid bvid/);
+});

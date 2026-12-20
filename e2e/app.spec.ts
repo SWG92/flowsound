@@ -194,13 +194,22 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
 
   // 切换黑胶唱片唱针模式（V 键）
   await page.keyboard.press("v");
-  await expect(page.getByRole("button", { name: "黑胶" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "切换经典封面" })).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("full-player-vinyl.png") });
   await page.keyboard.press("v");
 
+  // 验证极简左侧「更多操作」菜单与音量弹层均正常可用
+  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await expect(page.getByRole("button", { name: "听友乐评" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "十段均衡器" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "调节音量", exact: true }).click();
+  await expect(page.getByRole("slider", { name: "全屏音量" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
   // 验证纯净禅意歌词模式（Z 键），确认已删除多余的手动歌词校准按钮
   await page.keyboard.press("z");
-  await expect(page.getByText(/退出纯净模式/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "退出纯净模式" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("full-player-zen.png") });
   await page.keyboard.press("z");
   await expect(page.getByTitle("校准歌词时间偏移")).toHaveCount(0);
@@ -292,6 +301,15 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(page.locator('[role="tab"][data-chart="rising"]')).toHaveAttribute("aria-selected", "true");
   await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("home-light-rising.png") });
+
+  // 验证搜索热门歌手能展示结果（含多平台标签）
+  const searchInput = page.getByPlaceholder(/搜索歌曲/);
+  await searchInput.fill("孙燕姿");
+  await searchInput.press("Enter");
+  await expect(page.getByRole("heading", { name: "「孙燕姿」" })).toBeVisible();
+  await expect(page.getByText("落单恋人").first()).toBeVisible();
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: info.outputPath("search-sunyanzi.png") });
 
   // 验证独立桌面歌词窗页面路由 (?window=lyrics) 配色选择器、字号选择器与锁定/解锁闭环（无毛玻璃底框开关、无拖动字样）
   await page.setViewportSize({ width: 800, height: 184 });
