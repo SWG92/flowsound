@@ -268,6 +268,45 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   padding-block: 6px;
 }
 
+/* 旋转黑胶唱片精细纹理 */
+@keyframes fs-vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.fs-vinyl-disc {
+  background:
+    radial-gradient(circle at center, transparent 31%, rgba(255, 255, 255, 0.04) 31.6%, transparent 32.5%),
+    repeating-radial-gradient(
+      circle at center,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 1px,
+      rgba(12, 13, 18, 0.96) 2px,
+      rgba(12, 13, 18, 0.96) 4.5px
+    ),
+    conic-gradient(
+      from 30deg,
+      rgba(255, 255, 255, 0.09) 0deg,
+      transparent 48deg,
+      transparent 165deg,
+      rgba(255, 255, 255, 0.07) 210deg,
+      transparent 265deg,
+      rgba(255, 255, 255, 0.09) 360deg
+    ),
+    #0e0f14;
+  animation: fs-vinyl-spin 22s linear infinite;
+}
+.performance .fs-vinyl-disc {
+  animation: none !important;
+}
+
+/* 桌面独立悬浮歌词透明窗口 */
+html.fs-lyrics-win,
+html.fs-lyrics-win body,
+html.fs-lyrics-win #root {
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
 @media (max-width: 859px) {
   .fs-lyric-line {
     text-align: center;

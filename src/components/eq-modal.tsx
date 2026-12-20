@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { X, RotateCcw } from "lucide-react";
 import { useEQStore, type EQPresetName } from "@/lib/eq-store";
 
@@ -19,6 +20,17 @@ export function EQModal({ onClose }: { onClose: () => void }) {
   const setBand = useEQStore((s) => s.setBand);
   const setPreset = useEQStore((s) => s.setPreset);
   const resetBands = useEQStore((s) => s.resetBands);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
 
   return (
     <div

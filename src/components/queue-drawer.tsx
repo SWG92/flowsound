@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { X, Trash2, Search, Play, Music2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { X, Trash2, Search, Play, Music2, ArrowUp } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { songKey } from "@/lib/song-list";
 import { coverImage, fallbackCover } from "@/lib/utils";
@@ -12,9 +12,32 @@ export function QueueDrawer() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playSong = usePlayerStore((s) => s.playSong);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+  const reorderQueue = usePlayerStore((s) => s.reorderQueue);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
 
   const [query, setQuery] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    const t = setTimeout(() => {
+      listRef.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({
+        block: "center",
+        behavior: "smooth",
+      });
+    }, 60);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      clearTimeout(t);
+    };
+  }, [open, setOpen]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return queue.map((song, idx) => ({ song, idx }));
@@ -76,7 +99,7 @@ export function QueueDrawer() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+        <div ref={listRef} className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
           {filtered.map(({ song, idx }) => {
             const active = !!currentSong && songKey(currentSong) === songKey(song);
             return (
@@ -117,14 +140,27 @@ export function QueueDrawer() {
                     <span className="fs-eq-bar" />
                   </span>
                 ) : !active ? (
-                  <button
-                    type="button"
-                    aria-label={`移除 ${song.name}`}
-                    onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
-                    className="size-6 rounded grid place-items-center text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-rose-400 cursor-pointer"
-                  >
-                    <X className="size-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 shrink-0">
+                    {!query.trim() && idx > 0 && (
+                      <button
+                        type="button"
+                        title="上移一位"
+                        aria-label={`上移 ${song.name}`}
+                        onClick={(e) => { e.stopPropagation(); reorderQueue(idx, idx - 1); }}
+                        className="size-6 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <ArrowUp className="size-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`移除 ${song.name}`}
+                      onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
+                      className="size-6 rounded grid place-items-center text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
                 ) : (
                   <Play className="size-3.5 text-[var(--accent)] shrink-0" />
                 )}

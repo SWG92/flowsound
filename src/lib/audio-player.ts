@@ -62,6 +62,42 @@ class AudioPlayer {
   private lastSpeed = 1;
   private pendingSeek = 0;
   private playToken = 0;
+  private fadeFrame = 0;
+
+  private cancelFade() {
+    if (this.fadeFrame) {
+      cancelAnimationFrame(this.fadeFrame);
+      this.fadeFrame = 0;
+    }
+  }
+
+  /** 90ms 极柔起播淡入，消除耳机切歌/恢复播放时的「咔哒」爆音 */
+  private rampIn(el: HTMLAudioElement) {
+    this.cancelFade();
+    const target = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
+    if (target <= 0.01 || typeof requestAnimationFrame !== "function") {
+      el.volume = target;
+      return;
+    }
+    const start = performance.now();
+    const durationMs = 95;
+    el.volume = 0;
+    const step = (now: number) => {
+      if (this.active?.el !== el || el.paused) {
+        this.fadeFrame = 0;
+        return;
+      }
+      const p = Math.min(1, (now - start) / durationMs);
+      const ease = p * (2 - p);
+      el.volume = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain * ease));
+      if (p < 1) {
+        this.fadeFrame = requestAnimationFrame(step);
+      } else {
+        this.fadeFrame = 0;
+      }
+    };
+    this.fadeFrame = requestAnimationFrame(step);
+  }
 
   private constructor() {}
 
@@ -436,6 +472,7 @@ class AudioPlayer {
   }
 
   pause() {
+    this.cancelFade();
     this.clearLoadWatchdog();
     this.discardStandby();
     this.handingOff = false;
@@ -454,6 +491,7 @@ class AudioPlayer {
     const el = this.active?.el;
     if (!el || !this.loaded || !el.paused) return;
     const token = this.playToken;
+    this.rampIn(el);
     const result = el.play();
     if (result && typeof result.catch === "function") {
       result.catch((err: unknown) => {
@@ -484,6 +522,7 @@ class AudioPlayer {
   }
 
   setVolume(volume: number) {
+    this.cancelFade();
     this.lastVolume = volume;
     if (this.active) {
       this.active.el.volume = Math.max(0, Math.min(1, volume * this.sleepGain));
@@ -503,6 +542,7 @@ class AudioPlayer {
   }
 
   private stopInternal() {
+    this.cancelFade();
     this.stopEQWatchdog();
     if (this.endTimeout) {
       clearTimeout(this.endTimeout);

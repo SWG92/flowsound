@@ -57,6 +57,10 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 const { usePlayerStore, flushPlaybackSnapshot, clearDeadTracks, isTrackDead } = await import("@/lib/store");
+const { clearMemoryCaches, parseNeteasePlaylistId, getCachedResolvedAudio } = await import("@/lib/backend");
+const { isSongKey } = await import("@/lib/song-list");
+const { RECOMMEND_PLAYLISTS } = await import("@/lib/constants");
+const { ROAMING_GENRES } = await import("@/lib/roaming");
 const { audioPlayer } = await import("@/lib/audio-player");
 const state = usePlayerStore.getState;
 
@@ -82,6 +86,7 @@ beforeEach((t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   saved.clear();
   clearDeadTracks();
+  clearMemoryCaches();
   respond = ({ fn, id }) => {
     if (fn === "song/url") return { data: [{ url: `https://example.test/${id}.mp3` }] };
     if (fn === "lyric") return [{ time: 1, text: `歌词${id}` }];
@@ -150,4 +155,52 @@ test("睡眠渐弱独立于用户音量，静音恢复保持原值", async () =>
   assert.equal(state().volume, 0.25);
   audioPlayer.setSleepGain(1);
   assert.equal(el.volume, 0.25);
+});
+
+test("播放起播后自动预解析队列下一首并写入内存缓存，点下一首零网络延迟命中", async (t) => {
+  let urlCalls = 0;
+  respond = ({ fn, id }) => {
+    if (fn === "song/url") {
+      urlCalls++;
+      return { data: [{ url: `https://example.test/${id}.mp3` }] };
+    }
+    if (fn === "lyric") return [{ time: 1, text: `歌词${id}` }];
+    return { songs: [] };
+  };
+  const queue = [song(201), song(202), song(203)];
+  await state().playSong(queue[0], queue, queue);
+  assert.equal(urlCalls, 1);
+
+  // 触发 450ms 后的后台预解析
+  t.mock.timers.tick(500);
+  await setImmediate();
+  assert.ok(getCachedResolvedAudio(queue[1], state().audioQuality));
+
+  const callsBeforeNext = urlCalls;
+  await state().playSong(queue[1], queue, queue);
+  assert.equal(urlCalls, callsBeforeNext);
+});
+
+test("网易云歌单链接解析、B站组合键、推荐歌单与歌词偏移校准均正常", () => {
+  assert.equal(parseNeteasePlaylistId("3778678"), "3778678");
+  assert.equal(parseNeteasePlaylistId("https://music.163.com/#/playlist?id=19723756&uct=1"), "19723756");
+  assert.equal(parseNeteasePlaylistId("https://y.music.163.com/m/playlist/2884035"), "2884035");
+  assert.equal(parseNeteasePlaylistId("invalid-link"), null);
+
+  assert.equal(isSongKey("bilibili:BV1BZbSzZEGT"), true);
+  assert.equal(RECOMMEND_PLAYLISTS.includes("3776523"), false);
+  assert.ok(RECOMMEND_PLAYLISTS.length >= 5);
+  assert.ok(ROAMING_GENRES.length >= 10);
+
+  state().setLyrics([
+    { time: 2, text: "第一句" },
+    { time: 5, text: "第二句" },
+  ]);
+  state().setCurrentTime(4.7);
+  assert.equal(state().currentLyricIndex, 0);
+  state().setLyricOffset(0.5);
+  assert.equal(state().lyricOffset, 0.5);
+  assert.equal(state().currentLyricIndex, 1);
+  state().setLyricOffset(99);
+  assert.equal(state().lyricOffset, 10);
 });

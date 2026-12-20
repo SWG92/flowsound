@@ -23,6 +23,7 @@ import {
   X,
   Sparkles,
   Clock,
+  Disc3,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
@@ -191,9 +192,21 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
   const [sourceMenu, setSourceMenu] = useState(false);
   const [offsetMenu, setOffsetMenu] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [vinylMode, setVinylMode] = useState(() => {
+    try { return localStorage.getItem("flowsound_vinyl_mode") === "1"; } catch { return false; }
+  });
 
   const viewportRef = useRef<HTMLDivElement>(null);
+  const auraRef = useRef<HTMLDivElement>(null);
   const browseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const toggleVinyl = () => {
+    setVinylMode((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("flowsound_vinyl_mode", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   const coverUrl = currentSong
     ? (currentSong.platform === "local" ? currentSong.album?.picUrl : coverImage(currentSong, 640))
@@ -227,6 +240,9 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
           e.preventDefault();
           setZenMode((v) => !v);
         }
+      } else if (!inInput && e.key.toLowerCase() === "v" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleVinyl();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -339,6 +355,20 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
         </div>
 
         <div className="flex items-center gap-1.5 relative">
+          {!inZen && (
+            <button
+              type="button"
+              onClick={toggleVinyl}
+              title={vinylMode ? "切换经典封面 (V)" : "切换黑胶唱片模式 (V)"}
+              aria-pressed={vinylMode}
+              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
+                vinylMode ? "bg-white/24 text-white" : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.14]"
+              }`}
+            >
+              <Disc3 className={`size-3.5 ${vinylMode && isPlaying ? "animate-spin" : ""}`} style={{ animationDuration: "6s" }} />
+              <span className="hidden sm:inline">{vinylMode ? "黑胶" : "封面"}</span>
+            </button>
+          )}
           {hasLyrics && (
             <button
               type="button"
@@ -491,26 +521,74 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
           >
             <div className="relative">
               {coverUrl && (
-                <img
-                  src={coverUrl}
-                  alt=""
+                <div
+                  ref={auraRef}
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-4 w-[calc(100%-2rem)] h-[calc(100%-2rem)] rounded-2xl object-cover blur-3xl opacity-55 translate-y-4 scale-105"
-                />
+                  className="pointer-events-none absolute inset-4 w-[calc(100%-2rem)] h-[calc(100%-2rem)] rounded-full overflow-hidden blur-3xl opacity-50 transition-opacity duration-300"
+                >
+                  <img
+                    src={coverUrl}
+                    alt=""
+                    className="w-full h-full object-cover scale-110"
+                  />
+                </div>
               )}
-              <div
-                className={`relative w-full aspect-square rounded-[20px] overflow-hidden bg-white/5 shadow-[0_32px_80px_rgba(0,0,0,0.62)] ring-1 ring-white/15 transition-transform duration-700 ease-out ${
-                  isPlaying ? "scale-100" : "scale-[0.93]"
-                }`}
-              >
-                {coverUrl ? (
-                  <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full grid place-items-center text-white/30">
-                    <Music2 className="size-16" />
+
+              {vinylMode ? (
+                <button
+                  type="button"
+                  onClick={toggleVinyl}
+                  title="点击切换经典封面 (V)"
+                  className="relative w-full aspect-square grid place-items-center cursor-pointer group"
+                >
+                  {/* 金属质感唱针：播放落针、暂停优雅抬起 */}
+                  <svg
+                    viewBox="0 0 120 140"
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -top-3 right-2 z-20 w-[30%] drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)] origin-[78%_14%] transition-transform duration-700 ease-out ${
+                      isPlaying ? "rotate-[6deg]" : "-rotate-[22deg]"
+                    }`}
+                  >
+                    <circle cx="94" cy="20" r="14" fill="#2a2b34" stroke="rgba(255,255,255,0.28)" strokeWidth="2" />
+                    <circle cx="94" cy="20" r="6" fill="#d4d4dc" />
+                    <path d="M92 26 L76 86 L46 116" fill="none" stroke="#e4e4ec" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+                    <rect x="35" y="109" width="18" height="10" rx="3" transform="rotate(-44 44 114)" fill="#f4f4f8" />
+                  </svg>
+
+                  {/* 旋转黑胶盘面（暂停时平滑停在当前角度，不回跳） */}
+                  <div
+                    className="fs-vinyl-disc relative w-[92%] aspect-square rounded-full grid place-items-center shadow-[0_28px_72px_rgba(0,0,0,0.72)] ring-1 ring-white/15"
+                    style={{ animationPlayState: isPlaying ? "running" : "paused" }}
+                  >
+                    <div className="w-[62%] aspect-square rounded-full overflow-hidden ring-4 ring-[#101016] shadow-inner bg-[#0c0d14]">
+                      {coverUrl ? (
+                        <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full grid place-items-center text-white/30">
+                          <Music2 className="size-14" />
+                        </div>
+                      )}
+                    </div>
+                    <span className="pointer-events-none absolute size-3.5 rounded-full bg-[#121218] ring-2 ring-white/25" />
                   </div>
-                )}
-              </div>
+                </button>
+              ) : (
+                <div
+                  onDoubleClick={toggleVinyl}
+                  title="双击切换黑胶唱片模式 (V)"
+                  className={`relative w-full aspect-square rounded-[20px] overflow-hidden bg-white/5 shadow-[0_32px_80px_rgba(0,0,0,0.62)] ring-1 ring-white/15 transition-transform duration-700 ease-out cursor-pointer ${
+                    isPlaying ? "scale-100" : "scale-[0.93]"
+                  }`}
+                >
+                  {coverUrl ? (
+                    <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full grid place-items-center text-white/30">
+                      <Music2 className="size-16" />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 歌名 + 歌手 + 收藏/评论 */}
@@ -583,9 +661,9 @@ export function FullPlayer({ onOpenEQ }: FullPlayerProps) {
               </div>
             </div>
 
-            {/* 实时流光声波可视化 */}
+            {/* 实时流光声波可视化 + 同步驱动封面呼吸光环 */}
             <div className="mt-4">
-              <FluidWave playing={isPlaying} height={28} />
+              <FluidWave playing={isPlaying} height={30} auraRef={auraRef} />
             </div>
 
             {/* 细腻进度条 */}

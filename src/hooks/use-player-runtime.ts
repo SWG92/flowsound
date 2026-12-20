@@ -2,15 +2,18 @@ import { useEffect, useRef } from "react";
 import { audioPlayer } from "@/lib/audio-player";
 import { flushPlaybackSnapshot, markTrackUnplayable, usePlayerStore } from "@/lib/store";
 import { flushDesktopLibrarySave, initDesktopLibrarySync } from "@/lib/desktop-library";
-import { fetchLyrics, subscribeMediaCommands } from "@/lib/backend";
+import { fetchLyrics, pushDesktopLyrics, subscribeMediaCommands } from "@/lib/backend";
 import { PERFORMANCE_KEY } from "@/lib/constants";
 
-export function usePlayerRuntime(onFocusSearch: () => void) {
+export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: () => void) {
   const currentSong = usePlayerStore((s) => s.currentSong);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const volume = usePlayerStore((s) => s.volume);
   const speed = usePlayerStore((s) => s.speed);
   const replayNonce = usePlayerStore((s) => s.replayNonce);
+  const lyrics = usePlayerStore((s) => s.lyrics);
+  const currentLyricIndex = usePlayerStore((s) => s.currentLyricIndex);
+  const lyricTrans = usePlayerStore((s) => s.lyricTrans);
   const theme = usePlayerStore((s) => s.theme);
   const accent = usePlayerStore((s) => s.accent);
   const handledNonce = useRef(0);
@@ -51,6 +54,18 @@ export function usePlayerRuntime(onFocusSearch: () => void) {
       if (cmd === "playpause") s.togglePlay();
       else if (cmd === "next") s.nextSong();
       else if (cmd === "prev") s.prevSong();
+      else if (cmd === "sync-lyrics") {
+        const cur = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex] : undefined;
+        const nxt = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex + 1] : s.lyrics[0];
+        pushDesktopLyrics({
+          songName: s.currentSong?.name ?? "",
+          artist: s.currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
+          playing: s.isPlaying,
+          line: cur?.text ?? "",
+          trans: s.lyricTrans ? (cur?.transText ?? "") : "",
+          nextLine: nxt?.text ?? "",
+        });
+      }
     }).then((fn) => { unsubMedia = fn; });
 
     return () => {
@@ -124,6 +139,20 @@ export function usePlayerRuntime(onFocusSearch: () => void) {
     });
   }, []);
 
+  // 同步当前行到独立桌面悬浮歌词窗
+  useEffect(() => {
+    const cur = currentLyricIndex >= 0 ? lyrics[currentLyricIndex] : undefined;
+    const nxt = currentLyricIndex >= 0 ? lyrics[currentLyricIndex + 1] : lyrics[0];
+    pushDesktopLyrics({
+      songName: currentSong?.name ?? "",
+      artist: currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
+      playing: isPlaying,
+      line: cur?.text ?? "",
+      trans: lyricTrans ? (cur?.transText ?? "") : "",
+      nextLine: nxt?.text ?? "",
+    });
+  }, [currentSong, isPlaying, lyrics, currentLyricIndex, lyricTrans]);
+
   // 文档标题与系统 MediaSession
   useEffect(() => {
     document.title = currentSong
@@ -191,9 +220,12 @@ export function usePlayerRuntime(onFocusSearch: () => void) {
       } else if (e.key.toLowerCase() === "q" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         s.setShowQueue(!s.showQueue);
+      } else if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        onToggleShortcuts?.();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onFocusSearch]);
+  }, [onFocusSearch, onToggleShortcuts]);
 }

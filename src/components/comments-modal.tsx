@@ -12,10 +12,23 @@ interface CommentRow {
 }
 
 export function CommentsModal({ song, onClose }: { song: Song; onClose: () => void }) {
-  const [loading, setLoading] = useState(true);
+  const unsupported = !!song.platform && song.platform !== "netease";
+  const [loading, setLoading] = useState(!unsupported);
   const [items, setItems] = useState<CommentRow[]>([]);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (unsupported) return;
     let active = true;
     void fetchSongComments(song)
       .then((res) => {
@@ -29,7 +42,7 @@ export function CommentsModal({ song, onClose }: { song: Song; onClose: () => vo
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [song]);
+  }, [song, unsupported]);
 
   return (
     <div
@@ -61,7 +74,9 @@ export function CommentsModal({ song, onClose }: { song: Song; onClose: () => vo
               <Loader2 className="size-5 animate-spin" />
             </div>
           ) : items.length === 0 ? (
-            <p className="text-center text-xs text-white/50 py-12">暂无评论</p>
+            <p className="text-center text-xs text-white/50 py-12">
+              {unsupported ? "当前仅支持查看网易云来源歌曲的精彩乐评" : "暂无评论"}
+            </p>
           ) : (
             items.map((c) => (
               <div key={c.commentId} className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.06] space-y-1.5">

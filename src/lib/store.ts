@@ -26,6 +26,8 @@ import {
   fetchLyrics,
   getLocalMusic,
   getSourcesConfig,
+  invalidateResolvedAudio,
+  prefetchSongAudio,
   resolveSongAudio,
   saveSourcesConfig,
   scanLocalMusic,
@@ -40,6 +42,7 @@ const deadTracks = new Map<string, number>();
 
 export function markTrackUnplayable(song: Song) {
   deadTracks.set(songKey(song), Date.now());
+  invalidateResolvedAudio(song);
 }
 
 export function isTrackDead(song: Song): boolean {
@@ -151,6 +154,44 @@ function loadSnapshot(): Snapshot | null {
 
 const initSnap = loadSnapshot();
 let playGeneration = 0;
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 切歌稳定 450ms 后在后台静默预解析后续 2 首 + 上 1 首，点击下一首直接命中缓存瞬切 */
+function schedulePrefetchUpcoming() {
+  if (prefetchTimer) clearTimeout(prefetchTimer);
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null;
+    const state = usePlayerStore.getState();
+    if (!state.currentSong || state.isLoading) return;
+    const candidates: Song[] = [];
+    const next1 = playbackStep(state, 1, false)?.song;
+    if (next1 && !isTrackDead(next1)) candidates.push(next1);
+
+    const list = state.queue.length > 1 ? state.queue : state.sourceList;
+    if (list.length > 1) {
+      const curIdx = list.findIndex((s) => songKey(s) === songKey(state.currentSong!));
+      if (curIdx >= 0) {
+        const next2 = list[(curIdx + 2) % list.length];
+        const prev1 = list[(curIdx - 1 + list.length) % list.length];
+        for (const s of [next2, prev1]) {
+          if (
+            s &&
+            songKey(s) !== songKey(state.currentSong) &&
+            !isBlocked(s, state.blacklist) &&
+            !isTrackDead(s) &&
+            !candidates.some((c) => songKey(c) === songKey(s))
+          ) {
+            candidates.push(s);
+          }
+        }
+      }
+    }
+
+    for (const s of candidates.slice(0, 3)) {
+      prefetchSongAudio(s, state.audioQuality);
+    }
+  }, 450);
+}
 let lastAudibleVolume = initVolume > 0 ? initVolume : 0.8;
 let volumeSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -410,32 +451,38 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     let chosen: Song = song;
     let resolved = (!opts?.skipDeadCheck && isTrackDead(song))
       ? null
-      : await resolveSongAudio(song, quality).catch(() => null);
+      : await resolveSongAudio(song, quality, undefined, { bypassCache: opts?.freshUrl }).catch(() => null);
 
     if (gen !== playGeneration) return;
 
     if (!resolved) {
       markTrackUnplayable(song);
-      const alternatives = opts?.alternatives ?? [
+      const rawAlts = opts?.alternatives ?? [
         ...newQueue.slice(index + 1),
         ...newQueue.slice(0, index),
       ];
-      let tried = 0;
-      for (const candidate of alternatives) {
+      const eligible = rawAlts
+        .filter((c) => c.fee !== 1 && !isBlocked(c, get().blacklist) && !isTrackDead(c))
+        .slice(0, 4);
+      // 每次并发探测 2 首备选，避免 4 次串行等待
+      for (let i = 0; i < eligible.length && !resolved; i += 2) {
         if (gen !== playGeneration) return;
-        if (candidate.fee === 1 || isBlocked(candidate, get().blacklist) || isTrackDead(candidate)) {
-          continue;
-        }
-        tried++;
-        resolved = await resolveSongAudio(candidate, quality).catch(() => null);
+        const batch = eligible.slice(i, i + 2);
+        const results = await Promise.all(
+          batch.map((c) => resolveSongAudio(c, quality).catch(() => null).then((r) => ({ c, r })))
+        );
         if (gen !== playGeneration) return;
-        if (resolved) {
-          chosen = candidate;
+        const hit = results.find((x) => x.r);
+        if (hit?.r) {
+          resolved = hit.r;
+          chosen = hit.c;
           if (newQueue.length === 1) newQueue = [chosen];
+          for (const miss of results) {
+            if (!miss.r) markTrackUnplayable(miss.c);
+          }
           break;
         }
-        markTrackUnplayable(candidate);
-        if (tried >= 4) break; // 最多连跳 4 首，绝不无限死等
+        for (const miss of results) markTrackUnplayable(miss.c);
       }
     }
 
@@ -483,6 +530,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
 
     setTrayState(true, chosen.name);
+    schedulePrefetchUpcoming();
 
     // 异步拉取歌词，不阻塞出声（若音频由 B 站或自定义源兜底，优先保留原曲平台的官方同步歌词）
     void (async () => {

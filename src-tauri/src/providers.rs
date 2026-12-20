@@ -1,10 +1,11 @@
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use reqwest::header::{COOKIE, REFERER, USER_AGENT};
 use serde_json::Value;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, RwLock};
 
 use crate::models::{
     Album, Artist, LyricLine, ResolvedAudio, SearchResult, Song, SourcesConfig, SuggestArtist,
@@ -14,6 +15,16 @@ use crate::stream_proxy::{RemoteStream, StreamProxy};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 static BILI_BUVID: OnceCell<String> = OnceCell::const_new();
+static RESOLVE_CACHE: OnceLock<RwLock<HashMap<String, (Instant, ResolvedAudio)>>> = OnceLock::new();
+const RESOLVE_CACHE_TTL: Duration = Duration::from_secs(360);
+
+fn resolve_cache() -> &'static RwLock<HashMap<String, (Instant, ResolvedAudio)>> {
+    RESOLVE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub async fn clear_resolve_cache() {
+    resolve_cache().write().await.clear();
+}
 
 pub fn build_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -488,7 +499,7 @@ async fn netease_song_url_with_br(
     song_id: &str,
     br: &str,
     cfg: &SourcesConfig,
-) -> Result<String, String> {
+) -> Result<(String, Option<i64>, bool), String> {
     let url = format!(
         "https://music.163.com/api/song/enhance/player/url?ids=[{song_id}]&br={br}"
     );
@@ -498,17 +509,20 @@ async fn netease_song_url_with_br(
         .and_then(|d| d.as_array())
         .and_then(|a| a.first());
     let Some(item) = item else {
-        return Ok(String::new());
+        return Ok((String::new(), None, false));
     };
+    let fee = item.get("fee").and_then(|f| f.as_i64());
+    let is_trial = item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false);
     // 明确返回试听片段时视为当前码率不可用
-    if item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false) {
-        return Ok(String::new());
+    if is_trial {
+        return Ok((String::new(), fee, true));
     }
-    Ok(item
+    let u = item
         .get("url")
         .and_then(|u| u.as_str())
         .map(clean_https)
-        .unwrap_or_default())
+        .unwrap_or_default();
+    Ok((u, fee, false))
 }
 
 pub async fn netease_song_url(
@@ -518,13 +532,15 @@ pub async fn netease_song_url(
     cfg: &SourcesConfig,
 ) -> Result<String, String> {
     let br = bitrate_for(quality);
-    let url = netease_song_url_with_br(client, song_id, br, cfg).await?;
+    let (url, fee, is_trial) = netease_song_url_with_br(client, song_id, br, cfg).await?;
     if !url.is_empty() {
         return Ok(url);
     }
-    // 网易云 fee=8 曲目在无会员时 320K/无损返回试听或空，降级到 128K 标准音质常可播放完整曲目
-    if br != "128000" {
-        if let Ok(fallback_url) = netease_song_url_with_br(client, song_id, "128000", cfg).await {
+    // 仅对 fee=8（高音质 VIP / 128K 免费）尝试 128K 降级；对 fee=1/4（纯付费）且无 Cookie 直接秒弃，省掉一次无效网络往返
+    let worth_downgrade = br != "128000"
+        && (fee == Some(8) || (fee == Some(0) && !is_trial) || !cfg.netease_cookie.trim().is_empty());
+    if worth_downgrade {
+        if let Ok((fallback_url, _, _)) = netease_song_url_with_br(client, song_id, "128000", cfg).await {
             if !fallback_url.is_empty() {
                 return Ok(fallback_url);
             }
@@ -549,11 +565,25 @@ pub async fn netease_lyrics(client: &reqwest::Client, song_id: &str, cfg: &Sourc
 }
 
 pub async fn netease_playlist(client: &reqwest::Client, list_id: &str, cfg: &SourcesConfig) -> Result<Vec<Song>, String> {
+    let (_, tracks) = netease_playlist_with_meta(client, list_id, cfg).await?;
+    Ok(tracks)
+}
+
+pub async fn netease_playlist_with_meta(
+    client: &reqwest::Client,
+    list_id: &str,
+    cfg: &SourcesConfig,
+) -> Result<(String, Vec<Song>), String> {
     let url = format!("https://music.163.com/api/v6/playlist/detail?id={list_id}&n=1000");
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
     let allow_vip = true;
-    let tracks = data
-        .get("playlist")
+    let playlist = data.get("playlist");
+    let name = playlist
+        .and_then(|p| p.get("name"))
+        .and_then(|n| n.as_str())
+        .unwrap_or("导入歌单")
+        .to_string();
+    let tracks = playlist
         .and_then(|p| p.get("tracks"))
         .and_then(|t| t.as_array())
         .map(|arr| {
@@ -562,7 +592,7 @@ pub async fn netease_playlist(client: &reqwest::Client, list_id: &str, cfg: &Sou
                 .collect()
         })
         .unwrap_or_default();
-    Ok(tracks)
+    Ok((name, tracks))
 }
 
 pub async fn netease_comments(client: &reqwest::Client, song_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
@@ -1432,8 +1462,9 @@ async fn try_platform_fallback(
     Some((url, best, other.to_string()))
 }
 
-/// 快切防卡死并行解析：本地文件 <1ms；在线歌曲先给原平台 750ms 领先，
-/// 失败或超时立即全平台 + 自定义音源并行竞速，单曲严格 3.0s 硬超时。
+/// 快切防卡死并行解析：本地文件 <1ms；命中 6 分钟热缓存 <1ms；
+/// 原平台 550ms 领先，失败或超时立即全平台 + 自定义源 + B站 0ms 零延迟同步开跑，
+/// 官方源优先，三大平台全空时零额外等待瞬间放出已就绪的 B站流。
 pub async fn resolve_audio_fast(
     client: &reqwest::Client,
     proxy: &StreamProxy,
@@ -1455,6 +1486,50 @@ pub async fn resolve_audio_fast(
             source: "local".to_string(),
         });
     }
+
+    let pid_key = song.platform_id.clone().unwrap_or_else(|| song.id.to_string());
+    let cache_key = format!(
+        "{}:{}:{}:{}",
+        origin_platform,
+        pid_key,
+        quality,
+        target_platform.unwrap_or("auto")
+    );
+    {
+        let map = resolve_cache().read().await;
+        if let Some((at, cached)) = map.get(&cache_key) {
+            if at.elapsed() < RESOLVE_CACHE_TTL {
+                return Some(cached.clone());
+            }
+        }
+    }
+
+    let cache_and_wrap = |raw_url: String, matched: Song, source: String| async move {
+        let proxied = proxy
+            .register_remote(RemoteStream {
+                url: raw_url.clone(),
+                referer: referer_for_platform(&source),
+                cookie: cookie_for_platform(&source, cfg),
+            })
+            .await;
+        let result = ResolvedAudio {
+            url: proxied,
+            raw_url,
+            matched,
+            source,
+        };
+        {
+            let mut map = resolve_cache().write().await;
+            if map.len() > 160 {
+                map.retain(|_, (at, _)| at.elapsed() < RESOLVE_CACHE_TTL);
+                if map.len() > 160 {
+                    map.clear();
+                }
+            }
+            map.insert(cache_key.clone(), (Instant::now(), result.clone()));
+        }
+        result
+    };
 
     // 2. 手动指定目标平台：严格只查该平台（2.8s 超时）
     if let Some(target) = target_platform {
@@ -1487,67 +1562,50 @@ pub async fn resolve_audio_fast(
         .flatten()?;
 
         let (raw_url, matched, source) = hit;
-        let proxied = proxy
-            .register_remote(RemoteStream {
-                url: raw_url.clone(),
-                referer: referer_for_platform(&source),
-                cookie: cookie_for_platform(&source, cfg),
-            })
-            .await;
-        return Some(ResolvedAudio {
-            url: proxied,
-            raw_url,
-            matched,
-            source,
-        });
+        return Some(cache_and_wrap(raw_url, matched, source).await);
     }
 
-    // 3. 自动模式：原平台先跑 750ms，失败或超时立即拉起备用平台 + 自定义外部音源并发竞速（总硬超时 3.0s）
+    // 3. 自动模式：原平台先跑 550ms，命中即瞬出；否则全平台 + B站 0ms 零延迟同步竞速
     let primary_hit = tokio::time::timeout(
-        Duration::from_millis(750),
+        Duration::from_millis(550),
         try_platform_direct(client, song, origin_platform, quality, cfg),
     )
     .await;
 
     if let Ok(Some((raw_url, matched, source))) = primary_hit {
-        let proxied = proxy
-            .register_remote(RemoteStream {
-                url: raw_url.clone(),
-                referer: referer_for_platform(&source),
-                cookie: cookie_for_platform(&source, cfg),
-            })
-            .await;
-        return Some(ResolvedAudio {
-            url: proxied,
-            raw_url,
-            matched,
-            source,
-        });
+        return Some(cache_and_wrap(raw_url, matched, source).await);
     }
 
-    // 并发竞速所有候选源（优先取第一个最快返回的可用流）
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Song, String)>(8);
+    enum RaceMsg {
+        Preferred(Option<(String, Song, String)>),
+        Bili(Option<(String, Song, String)>),
+    }
 
-    // 如果配置了自定义音源，优先并行发起
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<RaceMsg>(12);
+    let mut preferred_pending: usize = 0;
+
     if !cfg.custom_source_url.trim().is_empty() {
+        preferred_pending += 1;
         let c = client.clone();
         let s = song.clone();
         let q = quality.to_string();
         let tpl = cfg.custom_source_url.clone();
         let tx_c = tx.clone();
         tokio::spawn(async move {
-            if let Ok(u) = custom_source_url(&c, &s, &q, &tpl).await {
-                if !u.is_empty() {
+            let hit = match custom_source_url(&c, &s, &q, &tpl).await {
+                Ok(u) if !u.is_empty() => {
                     let mut m = s.clone();
                     m.platform = Some("custom".to_string());
-                    let _ = tx_c.send((u, m, "custom".to_string())).await;
+                    Some((u, m, "custom".to_string()))
                 }
-            }
+                _ => None,
+            };
+            let _ = tx_c.send(RaceMsg::Preferred(hit)).await;
         });
     }
 
-    // 如果主平台是因为 750ms 超时而不是返回空，继续让它在后台参与竞速
     if primary_hit.is_err() {
+        preferred_pending += 1;
         let c = client.clone();
         let s = song.clone();
         let p = origin_platform.to_string();
@@ -1555,9 +1613,8 @@ pub async fn resolve_audio_fast(
         let cfg_c = cfg.clone();
         let tx_p = tx.clone();
         tokio::spawn(async move {
-            if let Some(hit) = try_platform_direct(&c, &s, &p, &q, &cfg_c).await {
-                let _ = tx_p.send(hit).await;
-            }
+            let hit = try_platform_direct(&c, &s, &p, &q, &cfg_c).await;
+            let _ = tx_p.send(RaceMsg::Preferred(hit)).await;
         });
     }
 
@@ -1565,6 +1622,7 @@ pub async fn resolve_audio_fast(
         if other == origin_platform {
             continue;
         }
+        preferred_pending += 1;
         let c = client.clone();
         let s = song.clone();
         let o = other.to_string();
@@ -1572,44 +1630,56 @@ pub async fn resolve_audio_fast(
         let cfg_c = cfg.clone();
         let tx_o = tx.clone();
         tokio::spawn(async move {
-            if let Some(hit) = try_platform_fallback(&c, &s, &o, &q, &cfg_c).await {
-                let _ = tx_o.send(hit).await;
-            }
+            let hit = try_platform_fallback(&c, &s, &o, &q, &cfg_c).await;
+            let _ = tx_o.send(RaceMsg::Preferred(hit)).await;
         });
     }
 
-    // B 站公开音频流作为公共补位兜底：让三大官方音乐平台先领先 850ms，无免费版权时自动无缝接管
+    // 取消 850ms 人工休眠：B站同步开跑，拿到结果后最多仅等官方源 280ms（若官方源已全军覆没则 0ms 秒出）
     if origin_platform != "bilibili" {
         let c = client.clone();
         let s = song.clone();
         let tx_b = tx.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(850)).await;
-            if let Some(hit) = try_bilibili_fallback(&c, &s).await {
-                let _ = tx_b.send(hit).await;
-            }
+            let hit = try_bilibili_fallback(&c, &s).await;
+            let _ = tx_b.send(RaceMsg::Bili(hit)).await;
         });
     }
     drop(tx);
 
-    let winner = tokio::time::timeout(Duration::from_millis(4200), rx.recv())
-        .await
-        .ok()
-        .flatten()?;
+    let hard_deadline = tokio::time::Instant::now() + Duration::from_millis(3200);
+    let mut bili_ready: Option<(String, Song, String)> = None;
+    let mut bili_grace: Option<tokio::time::Instant> = None;
+
+    let winner = loop {
+        if bili_ready.is_some() && preferred_pending == 0 {
+            break bili_ready.take();
+        }
+        let next_deadline = match bili_grace {
+            Some(g) => g.min(hard_deadline),
+            None => hard_deadline,
+        };
+        match tokio::time::timeout_at(next_deadline, rx.recv()).await {
+            Ok(Some(RaceMsg::Preferred(Some(hit)))) => break Some(hit),
+            Ok(Some(RaceMsg::Preferred(None))) => {
+                preferred_pending = preferred_pending.saturating_sub(1);
+                if preferred_pending == 0 && bili_ready.is_some() {
+                    break bili_ready.take();
+                }
+            }
+            Ok(Some(RaceMsg::Bili(Some(hit)))) => {
+                if preferred_pending == 0 {
+                    break Some(hit);
+                }
+                bili_ready = Some(hit);
+                bili_grace = Some(tokio::time::Instant::now() + Duration::from_millis(280));
+            }
+            Ok(Some(RaceMsg::Bili(None))) => {}
+            Ok(None) => break bili_ready.take(),
+            Err(_) => break bili_ready.take(),
+        }
+    }?;
 
     let (raw_url, matched, source) = winner;
-    let proxied = proxy
-        .register_remote(RemoteStream {
-            url: raw_url.clone(),
-            referer: referer_for_platform(&source),
-            cookie: cookie_for_platform(&source, cfg),
-        })
-        .await;
-
-    Some(ResolvedAudio {
-        url: proxied,
-        raw_url,
-        matched,
-        source,
-    })
+    Some(cache_and_wrap(raw_url, matched, source).await)
 }

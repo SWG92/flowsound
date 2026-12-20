@@ -1,46 +1,91 @@
-import { useEffect, useMemo, useState } from "react";
-import { Play, Shuffle, Trash2, Radio, RefreshCw, Pencil, Music2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Play, Shuffle, Trash2, Radio, RefreshCw, Pencil, Music2, Heart, SkipForward, Ban, Maximize2, Search, Link2, Loader2 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
-import { fetchPlaylistSongs } from "@/lib/backend";
-import { RECOMMEND_PLAYLISTS } from "@/lib/constants";
-import { getPlayCount, songKey } from "@/lib/song-list";
-import { shuffle } from "@/lib/roaming";
+import { fetchPlaylistSongs, fetchPlaylistWithMeta, searchPlatform } from "@/lib/backend";
+import { RECOMMEND_PLAYLISTS, STORAGE_KEYS } from "@/lib/constants";
+import { getPlayCount, mergeSongs, playableSongs, songKey } from "@/lib/song-list";
+import { durationLabel, libraryView, type Order } from "@/lib/library-tracks";
+import { buildRoamingPool, getCachedRoamingPool, ROAMING_GENRES, shuffle, type RoamingGenre } from "@/lib/roaming";
 import { coverImage, fallbackCover } from "@/lib/utils";
 import { TrackTable } from "@/components/track-table";
 import type { Song } from "@/lib/types";
 
+const SORT_OPTIONS: { id: Order; label: string }[] = [
+  { id: "original", label: "默认顺序" },
+  { id: "title", label: "按歌名" },
+  { id: "artist", label: "按歌手" },
+  { id: "duration", label: "按时长" },
+];
+
 export function FavoritesView() {
   const songs = usePlayerStore((s) => s.favoriteSongs);
+  const blacklist = usePlayerStore((s) => s.blacklist);
+  const playCounts = usePlayerStore((s) => s.playCounts);
   const playSong = usePlayerStore((s) => s.playSong);
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState<Order>("original");
+
+  const { tracks } = useMemo(
+    () => libraryView(songs, blacklist, query, "all", order, playCounts),
+    [songs, blacklist, query, order, playCounts]
+  );
+  const dur = useMemo(() => durationLabel(tracks), [tracks]);
 
   return (
     <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
-      <div className="flex items-center justify-between shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">我喜欢的</h1>
-          <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">{songs.length} 首收藏</p>
+          <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
+            {songs.length} 首收藏{dur ? ` · ${dur}` : ""}
+          </p>
         </div>
         {songs.length > 0 && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-44">
+              <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="筛选收藏…"
+                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+              />
+            </div>
+            <select
+              aria-label="排序方式"
+              value={order}
+              onChange={(e) => setOrder(e.target.value as Order)}
+              className="h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] outline-none cursor-pointer"
+            >
+              {SORT_OPTIONS.map((o) => (
+                <option key={o.id} value={o.id}>{o.label}</option>
+              ))}
+            </select>
             <button
               type="button"
-              onClick={() => void playSong(songs[0], songs, songs)}
-              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+              disabled={!tracks.length}
+              onClick={() => tracks.length && void playSong(tracks[0], tracks, tracks)}
+              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
             >
               <Play className="size-3.5 fill-current" />播放全部
             </button>
             <button
               type="button"
-              onClick={() => { const q = shuffle(songs); void playSong(q[0], q, q); }}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+              disabled={!tracks.length}
+              onClick={() => { if (!tracks.length) return; const q = shuffle(tracks); void playSong(q[0], q, q); }}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
             >
               <Shuffle className="size-3.5" />随机
             </button>
           </div>
         )}
       </div>
-      <TrackTable songs={songs} emptyText="还没有收藏歌曲，点击曲目右侧心形即可加入" />
+      <TrackTable
+        songs={tracks}
+        emptyText={query.trim() ? "没有匹配的收藏歌曲" : "还没有收藏歌曲，点击曲目右侧心形即可加入"}
+      />
     </div>
   );
 }
@@ -100,112 +145,399 @@ export function HistoryView() {
   );
 }
 
+const DAILY_ARTISTS = [
+  "周杰伦", "邓紫棋", "林俊杰", "孙燕姿", "陈奕迅",
+  "薛之谦", "毛不易", "告五人", "五月天", "李荣浩",
+  "许嵩", "张韶涵", "Taylor Swift", "陶喆", "方大同",
+];
+
+function todayKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function readDailyCache(): Song[] | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.dailyRecommend);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { date?: string; songs?: Song[] };
+    if (parsed?.date === todayKey() && Array.isArray(parsed.songs) && parsed.songs.length > 0) {
+      return parsed.songs;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function writeDailyCache(songs: Song[]) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.dailyRecommend, JSON.stringify({ date: todayKey(), songs }));
+  } catch { /* ignore */ }
+}
+
 export function DailyView() {
-  const [songs, setSongs] = useState<Song[] | null>(null);
+  const [songs, setSongs] = useState<Song[] | null>(() => readDailyCache());
+  const [refreshing, setRefreshing] = useState(false);
   const playSong = usePlayerStore((s) => s.playSong);
+  const blacklist = usePlayerStore((s) => s.blacklist);
+  const favorites = usePlayerStore((s) => s.favoriteSongs);
+  const showToast = useToastStore((s) => s.showToast);
+  const batchRef = useRef(0);
 
-  const load = () => {
-    setSongs(null);
-    const seed = new Date().toISOString().slice(0, 10);
-    const idx = seed.split("").reduce((n, ch) => n + ch.charCodeAt(0), 0) % RECOMMEND_PLAYLISTS.length;
-    void fetchPlaylistSongs(RECOMMEND_PLAYLISTS[idx])
-      .then((list) => setSongs(shuffle(list).slice(0, 30)))
-      .catch(() => setSongs([]));
-  };
+  const load = useCallback(async (force = false) => {
+    if (!force) {
+      const cached = readDailyCache();
+      if (cached && playableSongs(cached, blacklist).length > 0) {
+        setSongs(cached);
+        return;
+      }
+    }
+    setRefreshing(true);
+    if (!songs) setSongs(null);
 
-  useEffect(() => { load(); }, []);
+    try {
+      const batch = ++batchRef.current;
+      const daySeed = todayKey().split("").reduce((n, ch) => n + ch.charCodeAt(0), 0);
+      const start = (daySeed + batch * 2) % RECOMMEND_PLAYLISTS.length;
+      const primaryId = RECOMMEND_PLAYLISTS[start];
+      const secondaryId = RECOMMEND_PLAYLISTS[(start + 1) % RECOMMEND_PLAYLISTS.length];
+      const fallbackId = RECOMMEND_PLAYLISTS[0];
+
+      // 融入收藏歌手口味 + 轮换热门歌手跨平台推荐
+      const favArtist = favorites.length
+        ? favorites[(daySeed + batch) % favorites.length]?.artists?.[0]?.name
+        : undefined;
+      const artistA = favArtist || DAILY_ARTISTS[(daySeed + batch * 3) % DAILY_ARTISTS.length];
+      const artistB = DAILY_ARTISTS[(daySeed + batch * 5 + 4) % DAILY_ARTISTS.length];
+
+      const pools = await Promise.all([
+        fetchPlaylistSongs(primaryId, force).catch(() => []),
+        fetchPlaylistSongs(secondaryId).catch(() => []),
+        searchPlatform("qq", artistA, 1, 6).then((r) => r.songs || []).catch(() => []),
+        searchPlatform("kugou", artistB, 1, 6).then((r) => r.songs || []).catch(() => []),
+      ]);
+
+      let merged = shuffle(playableSongs(mergeSongs(...pools), blacklist)).slice(0, 30);
+      if (merged.length === 0) {
+        const rescue = await fetchPlaylistSongs(fallbackId, true).catch(() => []);
+        merged = shuffle(playableSongs(rescue, blacklist)).slice(0, 30);
+      }
+
+      if (merged.length > 0) {
+        setSongs(merged);
+        writeDailyCache(merged);
+      } else {
+        setSongs([]);
+        showToast("推荐歌单拉取失败，请检查网络后重试", "warning");
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [blacklist, favorites, showToast, songs]);
+
+  useEffect(() => {
+    if (!songs) void load(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const visible = useMemo(() => (songs ? playableSongs(songs, blacklist) : songs), [songs, blacklist]);
+  const hero = visible?.[0];
+  const dateLabel = new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "short" });
 
   return (
     <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
-      <div className="flex items-center justify-between shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">每日推荐</h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">为你精选的今日歌单</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="size-16 rounded-2xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-md relative">
+            {hero?.album?.picUrl ? (
+              <img src={coverImage(hero, 200)} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full grid place-items-center text-[var(--accent)] bg-[var(--accent-soft)]">
+                <Music2 className="size-6" />
+              </div>
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight">每日推荐</h1>
+              <span className="text-xs text-[var(--text-muted)]">{dateLabel}</span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-1 truncate">
+              根据全网热榜、跨平台精选与你的收藏口味每日动态生成 · 共 {visible?.length ?? 0} 首
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={load}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+            disabled={refreshing}
+            onClick={() => void load(true)}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer"
           >
-            <RefreshCw className="size-3.5" />换一批
+            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />换一批
           </button>
           <button
             type="button"
-            disabled={!songs?.length}
-            onClick={() => songs?.length && void playSong(songs[0], songs, songs)}
+            disabled={!visible?.length}
+            onClick={() => visible?.length && void playSong(visible[0], visible, visible)}
             className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
           >
             <Play className="size-3.5 fill-current" />播放全部
           </button>
         </div>
       </div>
-      {songs === null ? (
+      {visible === null ? (
         <div className="flex-1 space-y-2 py-2">
-          {Array.from({ length: 7 }, (_, i) => <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />)}
+          {Array.from({ length: 8 }, (_, i) => <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />)}
         </div>
       ) : (
-        <TrackTable songs={songs} emptyText="暂时无法加载每日推荐" />
+        <TrackTable songs={visible} emptyText="暂时无法加载每日推荐，点击右上角「换一批」重试" />
       )}
     </div>
   );
 }
 
+const ROAMING_KEY = "flowsound_roaming_genre";
+
 export function RoamingView() {
   const favorites = usePlayerStore((s) => s.favoriteSongs);
   const localSongs = usePlayerStore((s) => s.localSongs);
+  const blacklist = usePlayerStore((s) => s.blacklist);
+  const currentSong = usePlayerStore((s) => s.currentSong);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playSong = usePlayerStore((s) => s.playSong);
-  const [starting, setStarting] = useState(false);
+  const nextSong = usePlayerStore((s) => s.nextSong);
+  const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
+  const addToBlacklist = usePlayerStore((s) => s.addToBlacklist);
+  const setShowFullPlayer = usePlayerStore((s) => s.setShowFullPlayer);
+  const favoriteKeys = usePlayerStore((s) => s.favoriteKeys);
+  const showToast = useToastStore((s) => s.showToast);
 
-  const startRoaming = async (mode: "mixed" | "library") => {
-    setStarting(true);
+  const [genreId, setGenreId] = useState<string>(() => {
     try {
-      let pool: Song[] = [];
-      if (mode === "library") {
-        pool = shuffle([...favorites, ...localSongs]);
-      } else {
-        const hot = await fetchPlaylistSongs(RECOMMEND_PLAYLISTS[0]).catch(() => []);
-        pool = shuffle([...hot, ...favorites, ...localSongs]);
-      }
-      if (pool.length > 0) {
-        await playSong(pool[0], pool.slice(0, 60), pool.slice(0, 60));
-      }
-    } finally {
-      setStarting(false);
+      const saved = localStorage.getItem(ROAMING_KEY);
+      if (saved && (saved === "library" || ROAMING_GENRES.some((g) => g.id === saved))) return saved;
+    } catch { /* ignore */ }
+    return ROAMING_GENRES[0].id;
+  });
+
+  const activeGenre: RoamingGenre | null = useMemo(
+    () => ROAMING_GENRES.find((g) => g.id === genreId) ?? null,
+    [genreId]
+  );
+
+  const [pool, setPool] = useState<Song[] | null>(() =>
+    genreId === "library" ? shuffle([...favorites, ...localSongs]) : (getCachedRoamingPool(genreId) ?? null)
+  );
+  const [loading, setLoading] = useState(false);
+  const reqRef = useRef(0);
+
+  const loadGenre = useCallback(async (id: string, force = false) => {
+    const reqId = ++reqRef.current;
+    if (id === "library") {
+      setLoading(false);
+      setPool(shuffle(playableSongs([...favorites, ...localSongs], blacklist)));
+      return;
     }
+    const target = ROAMING_GENRES.find((g) => g.id === id) ?? ROAMING_GENRES[0];
+    const cached = !force ? getCachedRoamingPool(target.id) : undefined;
+    if (cached && cached.length > 0) {
+      setPool(cached);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setPool(null);
+    const list = await buildRoamingPool(target, force);
+    if (reqId !== reqRef.current) return;
+    setPool(list);
+    setLoading(false);
+    if (list.length === 0) {
+      showToast("当前频道暂不可用，请换个流派重试", "warning");
+    }
+  }, [favorites, localSongs, blacklist, showToast]);
+
+  useEffect(() => {
+    void loadGenre(genreId, false);
+  }, [genreId, loadGenre]);
+
+  const selectGenre = (id: string) => {
+    setGenreId(id);
+    try { localStorage.setItem(ROAMING_KEY, id); } catch { /* ignore */ }
+  };
+
+  const visiblePool = useMemo(() => (pool ? playableSongs(pool, blacklist) : pool), [pool, blacklist]);
+  const coverTrack = currentSong && visiblePool?.some((s) => songKey(s) === songKey(currentSong))
+    ? currentSong
+    : visiblePool?.[0];
+  const curFav = currentSong ? favoriteKeys.includes(songKey(currentSong)) : false;
+
+  const startRoaming = (doShuffle = false) => {
+    if (!visiblePool?.length) return;
+    const queue = doShuffle ? shuffle(visiblePool) : visiblePool;
+    void playSong(queue[0], queue, queue);
   };
 
   return (
-    <div className="h-full flex flex-col items-center justify-center px-6 text-center gap-5">
-      <div className="size-16 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] grid place-items-center">
-        <Radio className="size-8" />
+    <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
+      {/* 顶部标题 + 流派胶囊矩阵 */}
+      <div className="shrink-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+              漫游电台
+              <Radio className="size-5 text-[var(--accent)]" />
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              选一个流派频道，持续不断地为你精选好歌
+            </p>
+          </div>
+          {currentSong && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs">
+              <span className={`size-1.5 rounded-full ${isPlaying ? "bg-emerald-400 animate-pulse" : "bg-[var(--text-muted)]"}`} />
+              <span className="max-w-[140px] truncate font-medium">{currentSong.name}</span>
+              <button
+                type="button"
+                title={curFav ? "取消喜欢" : "喜欢这首"}
+                onClick={() => toggleFavorite(currentSong)}
+                className={`size-6 rounded-md grid place-items-center cursor-pointer ${curFav ? "text-rose-400" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"}`}
+              >
+                <Heart className={`size-3.5 ${curFav ? "fill-current" : ""}`} />
+              </button>
+              <button
+                type="button"
+                title="不喜欢并切下一首"
+                onClick={() => {
+                  addToBlacklist(currentSong);
+                  showToast("已拉黑并切至下一首", "info");
+                  nextSong(false);
+                }}
+                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+              >
+                <Ban className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title="下一首"
+                onClick={() => nextSong(false)}
+                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <SkipForward className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title="沉浸全屏歌词"
+                onClick={() => setShowFullPlayer(true)}
+                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <Maximize2 className="size-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ROAMING_GENRES.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => selectGenre(g.id)}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
+                genreId === g.id
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40 shadow-sm"
+                  : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              {g.label}
+            </button>
+          ))}
+          {(favorites.length > 0 || localSongs.length > 0) && (
+            <button
+              type="button"
+              onClick={() => selectGenre("library")}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
+                genreId === "library"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40 shadow-sm"
+                  : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              收藏与本地
+            </button>
+          )}
+        </div>
       </div>
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">漫游电台</h1>
-        <p className="text-sm text-[var(--text-secondary)] mt-1.5 max-w-md">
-          打乱发现曲库、你的收藏与本地无损曲目，持续不断地为你随机播放。
-        </p>
+
+      {/* 沉浸 FM 频道 Hero 卡片 */}
+      <div className={`relative shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-gradient-to-r ${activeGenre?.accent ?? "from-violet-500/20 via-rose-500/10 to-transparent"} bg-[var(--bg-surface)] p-4 flex items-center gap-4 overflow-hidden`}>
+        <div className="size-20 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-lg">
+          {coverTrack?.album?.picUrl ? (
+            <img
+              src={coverTrack.platform === "local" ? coverTrack.album.picUrl : coverImage(coverTrack, 240)}
+              onError={fallbackCover}
+              alt=""
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full grid place-items-center text-[var(--accent)]">
+              <Radio className="size-7 opacity-70" />
+            </div>
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="text-lg font-bold tracking-tight">
+              {activeGenre ? `${activeGenre.label} FM` : "私人收藏与本地 FM"}
+            </h2>
+            <span className="text-xs text-[var(--text-muted)] tabular-nums">
+              {loading ? "调频中…" : `${visiblePool?.length ?? 0} 首曲池`}
+            </span>
+          </div>
+          <p className="text-xs text-[var(--text-secondary)] mt-1 truncate">
+            {activeGenre ? activeGenre.desc : "打乱你的红心收藏与本地无损曲目，循环漫游"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <button
+              type="button"
+              disabled={!visiblePool?.length || loading}
+              onClick={() => startRoaming(false)}
+              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+            >
+              <Play className="size-3.5 fill-current" />开始漫游
+            </button>
+            <button
+              type="button"
+              disabled={!visiblePool?.length || loading}
+              onClick={() => startRoaming(true)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+            >
+              <Shuffle className="size-3.5" />洗牌直播
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadGenre(genreId, true)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />换一批
+            </button>
+          </div>
+        </div>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-3">
-        <button
-          type="button"
-          disabled={starting}
-          onClick={() => void startRoaming("mixed")}
-          className="inline-flex items-center gap-2 h-10 px-6 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
-        >
-          <Play className="size-4 fill-current" />{starting ? "正在调频…" : "开启全库漫游"}
-        </button>
-        {(favorites.length > 0 || localSongs.length > 0) && (
-          <button
-            type="button"
-            disabled={starting}
-            onClick={() => void startRoaming("library")}
-            className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <Shuffle className="size-4" />只播收藏与本地
-          </button>
-        )}
-      </div>
+
+      {/* 流派实时曲池列表 */}
+      {visiblePool === null || loading ? (
+        <div className="flex-1 space-y-2 py-1 overflow-hidden">
+          {Array.from({ length: 7 }, (_, i) => (
+            <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <TrackTable
+          songs={visiblePool}
+          showSource
+          emptyText="当前频道暂无可播放曲目，试试切换其他流派"
+        />
+      )}
     </div>
   );
 }
@@ -213,7 +545,11 @@ export function RoamingView() {
 export function PlaylistView() {
   const playlists = usePlayerStore((s) => s.playlists);
   const activeId = usePlayerStore((s) => s.activePlaylistId);
+  const blacklist = usePlayerStore((s) => s.blacklist);
+  const playCounts = usePlayerStore((s) => s.playCounts);
   const navigate = usePlayerStore((s) => s.navigate);
+  const createPlaylist = usePlayerStore((s) => s.createPlaylist);
+  const addSongsToPlaylist = usePlayerStore((s) => s.addSongsToPlaylist);
   const deletePlaylist = usePlayerStore((s) => s.deletePlaylist);
   const renamePlaylist = usePlayerStore((s) => s.renamePlaylist);
   const playSong = usePlayerStore((s) => s.playSong);
@@ -221,7 +557,44 @@ export function PlaylistView() {
 
   const [renaming, setRenaming] = useState(false);
   const [nameInput, setNameInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState<Order>("original");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importInput, setImportInput] = useState("");
+  const [importing, setImporting] = useState(false);
+
   const current = playlists.find((p) => p.id === activeId);
+
+  const { tracks: filteredTracks } = useMemo(
+    () => libraryView(current?.songs ?? [], blacklist, query, "all", order, playCounts),
+    [current, blacklist, query, order, playCounts]
+  );
+  const dur = useMemo(() => durationLabel(filteredTracks), [filteredTracks]);
+
+  const handleImportExternal = async () => {
+    const raw = importInput.trim();
+    if (!raw) return;
+    setImporting(true);
+    try {
+      const { name, tracks } = await fetchPlaylistWithMeta(raw);
+      if (!tracks.length) {
+        showToast("该歌单暂无可导入歌曲或未公开", "warning");
+        return;
+      }
+      const existing = usePlayerStore.getState().playlists.find((p) => p.name === name);
+      const target = existing ?? createPlaylist(name) ?? createPlaylist(`${name} (${Date.now().toString().slice(-4)})`);
+      if (!target) return;
+      const added = addSongsToPlaylist(target.id, tracks);
+      setImportOpen(false);
+      setImportInput("");
+      navigate("playlist", { playlistId: target.id });
+      showToast(`已导入「${target.name}」共 ${added} 首歌曲`, "success");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "导入歌单失败，请检查链接或网络", "error");
+    } finally {
+      setImporting(false);
+    }
+  };
 
   if (current) {
     return (
@@ -235,9 +608,13 @@ export function PlaylistView() {
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && renamePlaylist(current.id, nameInput)) {
-                      setRenaming(false);
-                      showToast("已重命名", "success");
+                    if (e.key === "Enter") {
+                      if (renamePlaylist(current.id, nameInput)) {
+                        setRenaming(false);
+                        showToast("已重命名", "success");
+                      } else {
+                        showToast("歌单名称不能为空或与已有歌单重复", "warning");
+                      }
                     }
                     if (e.key === "Escape") setRenaming(false);
                   }}
@@ -249,6 +626,8 @@ export function PlaylistView() {
                     if (renamePlaylist(current.id, nameInput)) {
                       setRenaming(false);
                       showToast("已重命名", "success");
+                    } else {
+                      showToast("歌单名称不能为空或与已有歌单重复", "warning");
                     }
                   }}
                   className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs cursor-pointer"
@@ -259,18 +638,43 @@ export function PlaylistView() {
             ) : (
               <h1 className="text-2xl font-bold tracking-tight truncate">{current.name}</h1>
             )}
-            <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">{current.songs.length} 首歌曲</p>
+            <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
+              {current.songs.length} 首歌曲{dur ? ` · ${dur}` : ""}
+            </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {current.songs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void playSong(current.songs[0], current.songs, current.songs)}
-                className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
-              >
-                <Play className="size-3.5 fill-current" />播放全部
-              </button>
+              <>
+                <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-40">
+                  <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="筛选歌单…"
+                    className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+                  />
+                </div>
+                <select
+                  aria-label="歌单排序"
+                  value={order}
+                  onChange={(e) => setOrder(e.target.value as Order)}
+                  className="h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] outline-none cursor-pointer"
+                >
+                  {SORT_OPTIONS.map((o) => (
+                    <option key={o.id} value={o.id}>{o.label}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!filteredTracks.length}
+                  onClick={() => filteredTracks.length && void playSong(filteredTracks[0], filteredTracks, filteredTracks)}
+                  className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+                >
+                  <Play className="size-3.5 fill-current" />播放全部
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -294,17 +698,69 @@ export function PlaylistView() {
           </div>
         </div>
 
-        <TrackTable songs={current.songs} playlistId={current.id} emptyText="歌单还是空的，可在任意列表右键添加歌曲" />
+        <TrackTable
+          songs={filteredTracks}
+          playlistId={current.id}
+          emptyText={query.trim() ? "没有匹配的歌单歌曲" : "歌单还是空的，可在任意列表右键添加歌曲"}
+        />
       </div>
     );
   }
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5 space-y-5">
-      <h1 className="text-2xl font-bold tracking-tight">我的歌单</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">我的歌单</h1>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            支持本机自建或粘贴网易云公开歌单链接一键导入
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setImportOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+        >
+          <Link2 className="size-3.5" />导入网易云歌单
+        </button>
+      </div>
+
+      {importOpen && (
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center gap-2.5">
+          <input
+            autoFocus
+            type="text"
+            value={importInput}
+            onChange={(e) => setImportInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) void handleImportExternal();
+              if (e.key === "Escape") setImportOpen(false);
+            }}
+            placeholder="粘贴网易云公开歌单链接或数字 ID（如 3778678）…"
+            className="flex-1 min-w-[240px] h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs outline-none focus:border-[var(--border-strong)]"
+          />
+          <button
+            type="button"
+            disabled={importing || !importInput.trim()}
+            onClick={() => void handleImportExternal()}
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+          >
+            {importing && <Loader2 className="size-3.5 animate-spin" />}
+            {importing ? "导入中…" : "确认导入"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(false)}
+            className="h-9 px-3 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            取消
+          </button>
+        </div>
+      )}
+
       {playlists.length === 0 ? (
         <div className="py-20 text-center text-[var(--text-muted)] text-sm">
-          还没有自建歌单，点击左侧栏「+」即可创建
+          还没有自建歌单，点击左侧栏「+」新建或点击右上角一键导入外部歌单
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">

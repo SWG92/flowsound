@@ -10,8 +10,12 @@ import {
   Copy,
   Disc3,
   UserRound,
+  Clock,
+  Flame,
+  Trash2,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
+import { MAX_SEARCH_HISTORY, STORAGE_KEYS } from "@/lib/constants";
 import {
   isTauri,
   setMiniMode,
@@ -23,6 +27,24 @@ import {
   windowToggleMax,
 } from "@/lib/backend";
 import type { SuggestResult } from "@/lib/types";
+
+const HOT_CHIPS = ["周杰伦", "孙燕姿", "林俊杰", "邓紫棋", "陈奕迅", "告五人", "轻音乐"];
+
+function loadSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.searchHistory);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((s): s is string => typeof s === "string").slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSearchHistory(list: string[]) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.searchHistory, JSON.stringify(list.slice(0, MAX_SEARCH_HISTORY)));
+  } catch { /* ignore */ }
+}
 
 interface TitleBarProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -39,6 +61,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
 
   const [input, setInput] = useState(searchQuery);
   const [focused, setFocused] = useState(false);
+  const [history, setHistory] = useState<string[]>(() => loadSearchHistory());
   const [suggest, setSuggest] = useState<SuggestResult>({ artists: [], songs: [] });
   const [maximized, setMaximized] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -92,7 +115,15 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
     if (!q) return;
     setInput(q);
     setFocused(false);
+    const nextHist = [q, ...history.filter((h) => h !== q)].slice(0, 10);
+    setHistory(nextHist);
+    saveSearchHistory(nextHist);
     navigate("search", { query: q });
+  };
+
+  const clearHistory = () => {
+    setHistory([]);
+    saveSearchHistory([]);
   };
 
   const handleToggleMax = async () => {
@@ -106,6 +137,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
   };
 
   const hasSuggest = focused && (suggest.songs.length > 0 || suggest.artists.length > 0);
+  const showQuickDrop = focused && !input.trim();
 
   return (
     <header
@@ -180,6 +212,54 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             </kbd>
           )}
         </div>
+
+        {showQuickDrop && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-3 space-y-3 z-50">
+            {history.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1"><Clock className="size-3" />最近搜索</span>
+                  <button
+                    type="button"
+                    onClick={clearHistory}
+                    className="inline-flex items-center gap-0.5 hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="size-3" />清空
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {history.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => submit(h)}
+                      className="px-2.5 py-1 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      {h}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <p className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                <Flame className="size-3 text-[var(--accent)]" />热门探索
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {HOT_CHIPS.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => submit(kw)}
+                    className="px-2.5 py-1 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer transition-colors"
+                  >
+                    {kw}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         {hasSuggest && (
           <div className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1.5 z-50">

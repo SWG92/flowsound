@@ -10,7 +10,10 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::RwLock;
 
@@ -73,6 +76,7 @@ async fn save_sources_config(
         let mut guard = state.sources.write().await;
         *guard = cfg.clone();
     }
+    providers::clear_resolve_cache().await;
     Ok(cfg)
 }
 
@@ -165,6 +169,19 @@ async fn music_search(
 async fn music_playlist(state: State<'_, AppState>, id: String) -> Result<Vec<Song>, String> {
     let cfg = state.sources.read().await.clone();
     providers::netease_playlist(&state.client, &id, &cfg).await
+}
+
+#[derive(Serialize)]
+struct PlaylistMetaResp {
+    name: String,
+    tracks: Vec<Song>,
+}
+
+#[tauri::command]
+async fn music_playlist_meta(state: State<'_, AppState>, id: String) -> Result<PlaylistMetaResp, String> {
+    let cfg = state.sources.read().await.clone();
+    let (name, tracks) = providers::netease_playlist_with_meta(&state.client, &id, &cfg).await?;
+    Ok(PlaylistMetaResp { name, tracks })
 }
 
 #[tauri::command]
@@ -280,6 +297,90 @@ fn set_mini_mode(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> R
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopLyricsPayload {
+    song_name: String,
+    artist: String,
+    playing: bool,
+    line: String,
+    trans: String,
+    next_line: String,
+}
+
+#[tauri::command]
+fn toggle_desktop_lyrics(app: AppHandle) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("desktop-lyrics") {
+        let visible = win.is_visible().unwrap_or(false);
+        if visible {
+            let _ = win.hide();
+            return Ok(false);
+        }
+        let _ = win.set_ignore_cursor_events(false);
+        let _ = win.show();
+        return Ok(true);
+    }
+
+    let win = WebviewWindowBuilder::new(
+        &app,
+        "desktop-lyrics",
+        WebviewUrl::App("index.html?window=lyrics".into()),
+    )
+    .title("FlowSound 桌面歌词")
+    .inner_size(760.0, 124.0)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    if let Ok(Some(monitor)) = win.current_monitor() {
+        let work = monitor.work_area();
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let w = (760.0 * scale).round() as i32;
+        let h = (124.0 * scale).round() as i32;
+        let x = work.position.x + (work.size.width as i32 - w) / 2;
+        let y = work.position.y + work.size.height as i32 - h - (36.0 * scale).round() as i32;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+
+    Ok(true)
+}
+
+#[tauri::command]
+fn set_desktop_lyrics_lock(app: AppHandle, locked: bool) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("desktop-lyrics") {
+        win.set_ignore_cursor_events(locked).map_err(|e| e.to_string())?;
+        let _ = app.emit("desktop-lyrics-lock", locked);
+        return Ok(locked);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+fn emit_desktop_lyrics(app: AppHandle, payload: DesktopLyricsPayload) {
+    if let Some(win) = app.get_webview_window("desktop-lyrics") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.emit("desktop-lyrics-update", payload);
+        }
+    }
+}
+
+#[tauri::command]
+fn desktop_lyrics_command(app: AppHandle, cmd: String) {
+    if cmd == "close" {
+        if let Some(win) = app.get_webview_window("desktop-lyrics") {
+            let _ = win.hide();
+        }
+        let _ = app.emit("desktop-lyrics-visible", false);
+        return;
+    }
+    let _ = app.emit("media-command", cmd);
+}
+
 #[tauri::command]
 fn set_tray_state(app: AppHandle, playing: bool, title: String) {
     if let Some(tray) = app.tray_by_id("main-tray") {
@@ -388,8 +489,10 @@ pub fn run() {
             let show_i = MenuItem::with_id(app, "show", "显示主界面", true, None::<&str>)?;
             let play_i = MenuItem::with_id(app, "playpause", "播放 / 暂停", true, None::<&str>)?;
             let next_i = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
+            let lyrics_i = MenuItem::with_id(app, "lyrics", "显示 / 隐藏桌面歌词", true, None::<&str>)?;
+            let unlock_lyrics_i = MenuItem::with_id(app, "unlock-lyrics", "解锁桌面歌词", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "退出 FlowSound", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &play_i, &next_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &play_i, &next_i, &lyrics_i, &unlock_lyrics_i, &quit_i])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
@@ -401,6 +504,14 @@ pub fn run() {
                     }
                     "next" => {
                         let _ = app.emit("media-command", "next");
+                    }
+                    "lyrics" => {
+                        if let Ok(vis) = toggle_desktop_lyrics(app.clone()) {
+                            let _ = app.emit("desktop-lyrics-visible", vis);
+                        }
+                    }
+                    "unlock-lyrics" => {
+                        let _ = set_desktop_lyrics_lock(app.clone(), false);
                     }
                     "quit" => {
                         if let Some(st) = app.try_state::<AppState>() {
@@ -499,6 +610,7 @@ pub fn run() {
             music_suggest,
             music_search,
             music_playlist,
+            music_playlist_meta,
             music_lyric,
             music_resolve_audio,
             music_comments,
@@ -507,6 +619,10 @@ pub fn run() {
             set_mini_mode,
             set_tray_state,
             window_close_action,
+            toggle_desktop_lyrics,
+            set_desktop_lyrics_lock,
+            emit_desktop_lyrics,
+            desktop_lyrics_command,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FlowSound");

@@ -23,6 +23,7 @@ import { audioPlayer } from "@/lib/audio-player";
 import { songKey } from "@/lib/song-list";
 import { PLATFORMS } from "@/lib/platforms/types";
 import { AUDIO_QUALITY, type AudioQuality } from "@/lib/constants";
+import { isTauri, subscribeDesktopLyricsVisible, toggleDesktopLyrics } from "@/lib/backend";
 import { coverImage, fallbackCover } from "@/lib/utils";
 import { useSleepTimer } from "@/hooks/use-sleep-timer";
 import type { MusicPlatform, PlayMode } from "@/lib/types";
@@ -88,7 +89,16 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
   const { minutes: sleepMinutes, choose: chooseSleep } = useSleepTimer();
   const [popover, setPopover] = useState<"source" | "quality" | "tools" | null>(null);
   const [draggingTime, setDraggingTime] = useState<number | null>(null);
+  const [desktopLyricsOn, setDesktopLyricsOn] = useState(false);
   const popRef = useRef<HTMLDivElement>(null);
+  const desktop = isTauri();
+
+  useEffect(() => {
+    if (!desktop) return;
+    let unsub: (() => void) | undefined;
+    void subscribeDesktopLyricsVisible(setDesktopLyricsOn).then((fn) => { unsub = fn; });
+    return () => { unsub?.(); };
+  }, [desktop]);
 
   useEffect(() => {
     if (!popover) return;
@@ -369,6 +379,22 @@ export function PlayerBar({ onOpenEQ }: PlayerBarProps) {
             </div>
           )}
         </div>
+
+        {desktop && (
+          <button
+            type="button"
+            title={desktopLyricsOn ? "隐藏桌面悬浮歌词" : "开启桌面悬浮歌词"}
+            aria-pressed={desktopLyricsOn}
+            onClick={() => void toggleDesktopLyrics().then(setDesktopLyricsOn)}
+            className={`size-7 rounded-md grid place-items-center text-[11px] font-semibold cursor-pointer transition-colors ${
+              desktopLyricsOn
+                ? "text-[var(--accent)] bg-[var(--accent-soft)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            词
+          </button>
+        )}
 
         <button
           type="button"

@@ -8,6 +8,7 @@ import { FullPlayer } from "@/components/full-player";
 import { MiniPlayer } from "@/components/mini-player";
 import { QueueDrawer } from "@/components/queue-drawer";
 import { EQModal } from "@/components/eq-modal";
+import { ShortcutsModal } from "@/components/shortcuts-modal";
 import { ToastViewport } from "@/components/toast";
 import { DiscoverView } from "@/views/discover-view";
 import { SearchView } from "@/views/search-view";
@@ -26,6 +27,7 @@ export function App() {
   const route = usePlayerStore((s) => s.route);
   const miniMode = usePlayerStore((s) => s.miniMode);
   const [eqOpen, setEqOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const focusSearch = useCallback(() => {
@@ -33,7 +35,11 @@ export function App() {
     searchRef.current?.select();
   }, []);
 
-  usePlayerRuntime(focusSearch);
+  const toggleShortcuts = useCallback(() => {
+    setShortcutsOpen((v) => !v);
+  }, []);
+
+  usePlayerRuntime(focusSearch, toggleShortcuts);
 
   if (miniMode) {
     return (
@@ -73,6 +79,7 @@ export function App() {
       <FullPlayer onOpenEQ={() => setEqOpen(true)} />
       <QueueDrawer />
       {eqOpen && <EQModal onClose={() => setEqOpen(false)} />}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       <ToastViewport />
     </div>
   );

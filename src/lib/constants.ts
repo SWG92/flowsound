@@ -5,11 +5,12 @@ export const DEFAULT_PLAYLIST_IDS = {
 } as const;
 
 export const RECOMMEND_PLAYLISTS = [
-  "3778678",
-  "19723756",
-  "3779629",
-  "2884035",
-  "3776523",
+  "3778678",    // 热歌榜
+  "19723756",   // 飙升榜
+  "3779629",    // 新歌榜
+  "2884035",    // 原创榜
+  "2809513713", // 欧美热歌榜
+  "2250011882", // 抖音排行榜
 ] as const;
 
 export const AUDIO_QUALITY = {
@@ -48,6 +49,6 @@ export const MAX_SEARCH_HISTORY = 20;
 
 export const APP_INFO = {
   name: "FlowSound",
-  version: "2.1.0",
+  version: "2.2.0",
   tech: "Tauri v2 (Rust) + Vite + React 19",
 } as const;

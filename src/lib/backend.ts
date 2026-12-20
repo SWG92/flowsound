@@ -66,6 +66,42 @@ export function setTrayState(playing: boolean, title: string): void {
   void tauriInvoke<void>("set_tray_state", { playing, title }).catch(() => {});
 }
 
+export interface DesktopLyricsPayload {
+  songName: string;
+  artist: string;
+  playing: boolean;
+  line: string;
+  trans: string;
+  nextLine: string;
+}
+
+export async function toggleDesktopLyrics(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return tauriInvoke<boolean>("toggle_desktop_lyrics");
+}
+
+export async function setDesktopLyricsLock(locked: boolean): Promise<boolean> {
+  if (!isTauri()) return false;
+  return tauriInvoke<boolean>("set_desktop_lyrics_lock", { locked });
+}
+
+export function pushDesktopLyrics(payload: DesktopLyricsPayload): void {
+  if (!isTauri()) return;
+  void tauriInvoke<void>("emit_desktop_lyrics", { payload }).catch(() => {});
+}
+
+export function sendDesktopLyricsCommand(cmd: string): void {
+  if (!isTauri()) return;
+  void tauriInvoke<void>("desktop_lyrics_command", { cmd }).catch(() => {});
+}
+
+export async function subscribeDesktopLyricsVisible(cb: (visible: boolean) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<boolean>("desktop-lyrics-visible", (ev) => cb(ev.payload));
+  return () => unlisten();
+}
+
 export async function subscribeMediaCommands(cb: (cmd: string) => void): Promise<() => void> {
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
@@ -154,6 +190,30 @@ export async function scanLocalMusic(): Promise<Song[]> {
 
 const chartCache = new Map<string, { data: Song[]; at: number }>();
 const lyricCache = new Map<string, LyricLine[]>();
+const resolvedCache = new Map<string, { data: ResolvedAudio; at: number }>();
+const inFlightResolve = new Map<string, Promise<ResolvedAudio | null>>();
+const RESOLVED_TTL_MS = 5 * 60 * 1000;
+
+function resolveKey(song: Song, quality: AudioQuality, targetPlatform?: MusicPlatform): string {
+  return `${song.platform || "netease"}:${song.platformId || song.id}:${quality}:${targetPlatform || "auto"}`;
+}
+
+export function getCachedResolvedAudio(
+  song: Song,
+  quality: AudioQuality,
+  targetPlatform?: MusicPlatform
+): ResolvedAudio | null {
+  const hit = resolvedCache.get(resolveKey(song, quality, targetPlatform));
+  if (hit && Date.now() - hit.at < RESOLVED_TTL_MS) return hit.data;
+  return null;
+}
+
+export function invalidateResolvedAudio(song: Song) {
+  const prefix = `${song.platform || "netease"}:${song.platformId || song.id}:`;
+  for (const k of resolvedCache.keys()) {
+    if (k.startsWith(prefix)) resolvedCache.delete(k);
+  }
+}
 
 export async function suggestMusic(keywords: string): Promise<SuggestResult> {
   const q = keywords.trim();
@@ -235,30 +295,91 @@ export async function fetchLyrics(song: Song): Promise<LyricLine[]> {
 export async function resolveSongAudio(
   song: Song,
   quality: AudioQuality,
-  targetPlatform?: MusicPlatform
+  targetPlatform?: MusicPlatform,
+  opts?: { bypassCache?: boolean }
 ): Promise<ResolvedAudio | null> {
-  if (isTauri()) {
-    return tauriInvoke<ResolvedAudio | null>("music_resolve_audio", {
-      song,
-      quality,
-      targetPlatform: targetPlatform ?? null,
-    });
+  const key = resolveKey(song, quality, targetPlatform);
+  if (!opts?.bypassCache && song.platform !== "local") {
+    const cached = getCachedResolvedAudio(song, quality, targetPlatform);
+    if (cached) return cached;
   }
-  // 浏览器/Playwright 兼容路径
-  const platform = targetPlatform || song.platform || "netease";
-  const id = song.platformId || String(song.id);
-  const res = await fetch(
-    `/api/music?fn=song/url&platform=${platform}&id=${encodeURIComponent(id)}&br=320000`
-  );
-  if (!res.ok) return null;
+  const existing = inFlightResolve.get(key);
+  if (existing) return existing;
+
+  const task = (async (): Promise<ResolvedAudio | null> => {
+    let resolved: ResolvedAudio | null = null;
+    if (isTauri()) {
+      resolved = await tauriInvoke<ResolvedAudio | null>("music_resolve_audio", {
+        song,
+        quality,
+        targetPlatform: targetPlatform ?? null,
+      });
+    } else {
+      // 浏览器/Playwright 兼容路径
+      const platform = targetPlatform || song.platform || "netease";
+      const id = song.platformId || String(song.id);
+      const res = await fetch(
+        `/api/music?fn=song/url&platform=${platform}&id=${encodeURIComponent(id)}&br=320000`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const url = data?.data?.[0]?.url || data?.url || "";
+        if (url) resolved = { url, rawUrl: url, matched: song, source: platform };
+      }
+    }
+    if (resolved && song.platform !== "local") {
+      if (resolvedCache.size > 100) {
+        const now = Date.now();
+        for (const [k, v] of resolvedCache) {
+          if (now - v.at >= RESOLVED_TTL_MS) resolvedCache.delete(k);
+        }
+      }
+      resolvedCache.set(key, { data: resolved, at: Date.now() });
+    }
+    return resolved;
+  })().finally(() => {
+    inFlightResolve.delete(key);
+  });
+
+  inFlightResolve.set(key, task);
+  return task;
+}
+
+/** 静默预解析队列中即将播放的歌曲与歌词，点击下一首时直接命中缓存 <100ms 瞬切 */
+export function prefetchSongAudio(song: Song, quality: AudioQuality): void {
+  if (!song || song.platform === "local" || song.fee === 1) return;
+  if (getCachedResolvedAudio(song, quality)) return;
+  void resolveSongAudio(song, quality).catch(() => null);
+  void fetchLyrics(song).catch(() => []);
+}
+
+export function parseNeteasePlaylistId(raw: string): string | null {
+  const s = raw.trim();
+  if (/^\d{4,16}$/.test(s)) return s;
+  const m = s.match(/[?&]id=(\d{4,16})/) ?? s.match(/playlist\/(\d{4,16})/);
+  return m ? m[1] : null;
+}
+
+export async function fetchPlaylistWithMeta(rawInput: string): Promise<{ name: string; tracks: Song[] }> {
+  const id = parseNeteasePlaylistId(rawInput);
+  if (!id) throw new Error("请输入有效的网易云歌单链接或数字 ID");
+  if (isTauri()) {
+    return tauriInvoke<{ name: string; tracks: Song[] }>("music_playlist_meta", { id });
+  }
+  const res = await fetch(`/api/music?fn=playlist/detail&id=${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`Playlist HTTP ${res.status}`);
   const data = await res.json();
-  const url = data?.data?.[0]?.url || data?.url || "";
-  if (!url) return null;
-  return { url, rawUrl: url, matched: song, source: platform };
+  return {
+    name: data?.playlist?.name || `导入歌单 ${id}`,
+    tracks: data?.playlist?.tracks ?? data?.tracks ?? [],
+  };
 }
 
 export async function fetchSongComments(song: Song): Promise<{ hotComments: unknown[]; comments: unknown[] }> {
-  const id = String(song.id);
+  if (song.platform && song.platform !== "netease") {
+    return { hotComments: [], comments: [] };
+  }
+  const id = song.platformId || String(song.id);
   if (isTauri()) {
     const data = await tauriInvoke<{ hotComments?: unknown[]; comments?: unknown[] }>("music_comments", { id });
     return { hotComments: data?.hotComments ?? [], comments: data?.comments ?? [] };
@@ -272,4 +393,5 @@ export async function fetchSongComments(song: Song): Promise<{ hotComments: unkn
 export function clearMemoryCaches() {
   chartCache.clear();
   lyricCache.clear();
+  resolvedCache.clear();
 }

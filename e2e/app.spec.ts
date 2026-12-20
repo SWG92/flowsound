@@ -56,7 +56,7 @@ async function setupRoutes(page: Page) {
     const fn = searchParams.get("fn");
     const id = searchParams.get("id") || "";
     if (fn === "playlist/detail") {
-      return route.fulfill({ json: { playlist: { tracks: mockTracks } } });
+      return route.fulfill({ json: { playlist: { name: "云端精选热歌", tracks: mockTracks } } });
     }
     if (fn === "song/url") {
       return route.fulfill({ json: { data: [{ url: `${origin}/fixture-${id}.wav` }] } });
@@ -99,12 +99,18 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
 
   await page.screenshot({ path: info.outputPath("home-dark.png") });
 
-  // 展开全屏沉浸页，验证对称播控、实时声波与高对比歌词
+  // 展开全屏沉浸页，验证对称播控、实时声波、黑胶模式与禅意歌词
   await bar.getByRole("button", { name: "展开全屏播放器" }).click();
   const lyrics = page.getByRole("region", { name: "同步歌词" });
   await expect(lyrics).toBeVisible();
   await expect(lyrics.locator('[aria-current="true"]')).toBeVisible();
   await page.screenshot({ path: info.outputPath("full-player.png") });
+
+  // 切换黑胶唱片唱针模式（V 键）
+  await page.keyboard.press("v");
+  await expect(page.getByRole("button", { name: "黑胶" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("full-player-vinyl.png") });
+  await page.keyboard.press("v");
 
   // 验证纯净禅意歌词模式（Z 键）与歌词偏移校准
   await page.keyboard.press("z");
@@ -124,11 +130,43 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.keyboard.press("Escape");
   await expect(lyrics).toHaveCount(0);
 
-  // 侧栏直接新建歌单
+  // 验证点下一首正常切歌
+  await bar.getByRole("button", { name: "下一首" }).click();
+  await expect(bar.getByText("晴天")).toBeVisible();
+
+  // 每日推荐：确认展示真实歌单且支持换一批
+  await page.getByRole("button", { name: "每日推荐" }).click();
+  await expect(page.getByRole("heading", { name: "每日推荐" })).toBeVisible();
+  await expect(page.getByText("落单恋人").first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath("daily-dark.png") });
+
+  // 漫游电台：确认多流派胶囊 + 实时曲池展示 + 切换流派
+  await page.getByRole("button", { name: "漫游电台" }).click();
+  await expect(page.getByRole("heading", { name: "漫游电台" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "摇滚", exact: true })).toBeVisible();
+  await expect(page.getByText("落单恋人").first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath("roaming-dark.png") });
+  await page.getByRole("button", { name: "电子", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "电子 FM" })).toBeVisible();
+
+  // 侧栏新建歌单 + 导入网易云外部歌单链接
   await page.getByTitle("新建歌单").click();
   await page.getByPlaceholder("新歌单名…").fill("深夜单曲循环");
   await page.getByRole("button", { name: "确认创建" }).click();
   await expect(page.getByRole("heading", { name: "深夜单曲循环" })).toBeVisible();
+
+  await page.getByRole("button", { name: /^歌单/ }).click();
+  await page.getByRole("button", { name: "导入网易云歌单" }).click();
+  await page.getByPlaceholder(/粘贴网易云公开歌单链接/).fill("https://music.163.com/#/playlist?id=3778678");
+  await page.getByRole("button", { name: "确认导入" }).click();
+  await expect(page.getByRole("heading", { name: "云端精选热歌" })).toBeVisible();
+
+  // 快捷键速查浮层（? 键）
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "快捷键速查" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("shortcuts-modal.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "快捷键速查" })).toHaveCount(0);
 
   // 本地音乐页
   await page.getByRole("button", { name: /本地音乐/ }).click();
@@ -144,6 +182,8 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.screenshot({ path: info.outputPath("settings-dark.png") });
 
   await page.getByRole("button", { name: "浅色", exact: true }).click();
+  await page.getByRole("button", { name: "漫游电台" }).click();
+  await page.screenshot({ path: info.outputPath("roaming-light.png") });
   await page.getByRole("button", { name: "发现", exact: true }).click();
   await page.screenshot({ path: info.outputPath("home-light.png") });
 });

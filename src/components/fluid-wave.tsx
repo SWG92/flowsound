@@ -5,6 +5,7 @@ interface FluidWaveProps {
   playing: boolean;
   className?: string;
   height?: number;
+  auraRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 /**
@@ -12,7 +13,7 @@ interface FluidWaveProps {
  * 桌面端接入本机流代理实时 FFT 频谱驱动低/中/高频能量；无分析器或静音时平滑过渡到有机微幅律动。
  * 遵循性能模式与系统减少动态偏好设置。
  */
-export function FluidWave({ playing, className = "", height = 34 }: FluidWaveProps) {
+export function FluidWave({ playing, className = "", height = 34, auraRef }: FluidWaveProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -137,6 +138,15 @@ export function FluidWave({ playing, className = "", height = 34 }: FluidWavePro
       drawRibbon(w, h, maxH * smoothMid * 0.85, 3.1, -1.25, ["#f472b6", "#818cf8", "#67e8f9"], 1.5 * dpr, 0.58);
       drawRibbon(w, h, maxH * smoothHigh * 0.72, 4.3, 1.55, ["#fda4af", "#c4b5fd", "#bae6fd"], 1.1 * dpr, 0.4);
 
+      // 零重渲染直接驱动封面背后的低频呼吸光环
+      const aura = auraRef?.current;
+      if (aura) {
+        const pulse = playing && !reducedMotion ? 1 + smoothBass * 0.085 : 0.96;
+        const glow = playing && !reducedMotion ? 0.42 + smoothBass * 0.34 : 0.25;
+        aura.style.transform = `translateY(14px) scale(${pulse.toFixed(3)})`;
+        aura.style.opacity = glow.toFixed(3);
+      }
+
       if (!reducedMotion) {
         phase += playing ? 0.042 + smoothBass * 0.025 : 0.012;
         raf = requestAnimationFrame(render);
@@ -148,7 +158,7 @@ export function FluidWave({ playing, className = "", height = 34 }: FluidWavePro
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [playing, height]);
+  }, [playing, height, auraRef]);
 
   return (
     <canvas
