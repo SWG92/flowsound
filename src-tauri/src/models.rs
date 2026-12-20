@@ -42,12 +42,16 @@ pub struct Song {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Syllable {
     pub time: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
     pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LyricLine {
     pub time: f64,
+    #[serde(rename = "endTime", skip_serializing_if = "Option::is_none")]
+    pub end_time: Option<f64>,
     pub text: String,
     #[serde(rename = "transText", skip_serializing_if = "Option::is_none")]
     pub trans_text: Option<String>,

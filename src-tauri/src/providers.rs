@@ -280,6 +280,7 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
                         if !seg.is_empty() {
                             syllables.push(Syllable {
                                 time: sec,
+                                duration: None,
                                 text: seg.to_string(),
                             });
                             plain.push_str(seg);
@@ -318,6 +319,7 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
                         .iter()
                         .map(|sy| Syllable {
                             time: (sy.time - offset_sec).max(0.0),
+                            duration: sy.duration,
                             text: sy.text.clone(),
                         })
                         .collect(),
@@ -325,11 +327,124 @@ pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
             };
             lines.push(LyricLine {
                 time: adjusted,
+                end_time: None,
                 text: text.clone(),
                 trans_text,
                 syllables: adj_syllables,
             });
         }
+    }
+
+    lines.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    lines
+}
+
+/// 解析网易云 YRC 毫秒级真实逐字歌词：`[lineStartMs,lineDurMs](sylStartMs,sylDurMs,flag)字`
+pub fn parse_yrc(yrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
+    let mut trans_map: HashMap<i64, String> = HashMap::new();
+    if let Some(t) = tlrc {
+        for raw_line in t.lines() {
+            let line = raw_line.trim();
+            let mut rest = line;
+            let mut times = Vec::new();
+            while let Some(after_open) = rest.strip_prefix('[') {
+                if let Some((tag, after)) = after_open.split_once(']') {
+                    if let Some(sec) = parse_timestamp(tag) {
+                        times.push(sec);
+                        rest = after;
+                        continue;
+                    }
+                }
+                break;
+            }
+            let text = rest.trim();
+            if !text.is_empty() {
+                for sec in times {
+                    trans_map.insert((sec * 100.0).round() as i64, text.to_string());
+                }
+            }
+        }
+    }
+
+    let mut lines = Vec::new();
+    for raw_line in yrc.lines() {
+        let line = raw_line.trim();
+        let Some(after_open) = line.strip_prefix('[') else {
+            continue;
+        };
+        let Some((header, body)) = after_open.split_once(']') else {
+            continue;
+        };
+        let Some((start_s, dur_s)) = header.split_once(',') else {
+            continue;
+        };
+        let (Ok(line_start_ms), Ok(line_dur_ms)) = (
+            start_s.trim().parse::<f64>(),
+            dur_s.trim().parse::<f64>(),
+        ) else {
+            continue;
+        };
+
+        let mut syllables: Vec<Syllable> = Vec::new();
+        let mut full_text = String::new();
+        let mut cursor = body;
+        while let Some(open_pos) = cursor.find('(') {
+            let after_p = &cursor[open_pos + 1..];
+            let Some(close_pos) = after_p.find(')') else {
+                break;
+            };
+            let meta = &after_p[..close_pos];
+            let after_meta = &after_p[close_pos + 1..];
+            let seg_end = after_meta.find('(').unwrap_or(after_meta.len());
+            let seg = &after_meta[..seg_end];
+
+            let mut parts = meta.split(',');
+            if let (Some(s_ms), Some(d_ms)) = (
+                parts.next().and_then(|v| v.trim().parse::<f64>().ok()),
+                parts.next().and_then(|v| v.trim().parse::<f64>().ok()),
+            ) {
+                if !seg.is_empty() {
+                    // 网易云 YRC 音节起点通常为绝对毫秒；若早于行起点则按相对行起点兜底
+                    let abs_start_ms = if s_ms + 5.0 >= line_start_ms {
+                        s_ms
+                    } else {
+                        line_start_ms + s_ms
+                    };
+                    syllables.push(Syllable {
+                        time: (abs_start_ms / 1000.0).max(0.0),
+                        duration: Some((d_ms.max(10.0)) / 1000.0),
+                        text: seg.to_string(),
+                    });
+                    full_text.push_str(seg);
+                }
+            }
+            cursor = &after_meta[seg_end..];
+        }
+
+        let trimmed = full_text.trim().to_string();
+        if trimmed.is_empty() || trimmed == "//" {
+            continue;
+        }
+        let sec = (line_start_ms / 1000.0).max(0.0);
+        let end_sec = ((line_start_ms + line_dur_ms.max(0.0)) / 1000.0).max(sec);
+        let key = (sec * 100.0).round() as i64;
+        let trans_text = trans_map.get(&key).cloned().or_else(|| {
+            trans_map
+                .iter()
+                .find(|(k, _)| (*k - key).abs() <= 55)
+                .map(|(_, v)| v.clone())
+        });
+        lines.push(LyricLine {
+            time: sec,
+            end_time: Some(end_sec),
+            text: trimmed,
+            trans_text,
+            syllables: if syllables.is_empty() {
+                None
+            } else {
+                Some(syllables)
+            },
+        });
     }
 
     lines.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
@@ -681,17 +796,29 @@ pub async fn netease_lyrics(client: &reqwest::Client, song_id: &str, cfg: &Sourc
     if !is_numeric_id(song_id) {
         return Ok(vec![]);
     }
-    let url = format!("https://music.163.com/api/song/lyric?lv=1&tv=-1&id={song_id}");
+    let url = format!("https://music.163.com/api/song/lyric?lv=1&tv=-1&yv=1&id={song_id}");
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let tlrc = data
+        .get("tlyric")
+        .and_then(|l| l.get("lyric"))
+        .and_then(|s| s.as_str());
+    if let Some(yrc) = data
+        .get("yrc")
+        .and_then(|l| l.get("lyric"))
+        .and_then(|s| s.as_str())
+    {
+        if !yrc.trim().is_empty() {
+            let parsed = parse_yrc(yrc, tlrc);
+            if !parsed.is_empty() {
+                return Ok(parsed);
+            }
+        }
+    }
     let lrc = data
         .get("lrc")
         .and_then(|l| l.get("lyric"))
         .and_then(|s| s.as_str())
         .unwrap_or("");
-    let tlrc = data
-        .get("tlyric")
-        .and_then(|l| l.get("lyric"))
-        .and_then(|s| s.as_str());
     Ok(parse_lrc(lrc, tlrc))
 }
 
@@ -1134,8 +1261,9 @@ pub async fn kugou_lyrics(client: &reqwest::Client, hash: &str) -> Result<Vec<Ly
     for line in trimmed.lines() {
         if let Some(after) = line.strip_prefix('[') {
             if let Some((head, body)) = after.split_once(']') {
-                if let Some((ms_s, _)) = head.split_once(',') {
+                if let Some((ms_s, dur_s)) = head.split_once(',') {
                     if let Ok(ms) = ms_s.parse::<f64>() {
+                        let dur_ms = dur_s.parse::<f64>().unwrap_or(0.0).max(0.0);
                         let mut text = String::new();
                         let mut in_tag = false;
                         for ch in body.chars() {
@@ -1151,6 +1279,11 @@ pub async fn kugou_lyrics(client: &reqwest::Client, hash: &str) -> Result<Vec<Ly
                         if !clean.is_empty() && clean != "//" {
                             krc_lines.push(LyricLine {
                                 time: ms / 1000.0,
+                                end_time: if dur_ms > 0.0 {
+                                    Some((ms + dur_ms) / 1000.0)
+                                } else {
+                                    None
+                                },
                                 text: clean.to_string(),
                                 trans_text: None,
                                 syllables: None,

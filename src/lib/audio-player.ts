@@ -629,7 +629,8 @@ class AudioPlayer {
             this.handingOff = true;
             state.nextSong();
           }
-          const index = lyricIndex(state.lyrics, time, state.currentLyricIndex);
+          // 80ms 视觉提前量，让歌词高亮与人声节拍精准同步不拖拍
+          const index = lyricIndex(state.lyrics, time + 0.08, state.currentLyricIndex);
           if (index !== state.currentLyricIndex) state.setCurrentLyricIndex(index);
         }
       } catch { /* ignore */ }

@@ -290,3 +290,33 @@ test("悬浮歌词配色与字号偏好校验、范围钳制与持久化正常",
   assert.equal(styled.style.fontSize, 34);
   assert.equal(styled.style.color, "#fde68a");
 });
+
+test("parseYRC 兼容网易云绝对毫秒与相对毫秒逐字格式并匹配译文", async () => {
+  const { parseYRC } = await import("@/lib/parse-lrc");
+  const { lyricIndex } = await import("@/lib/lyric-time");
+
+  const yrcAbs = "[10000,3200](10000,400,0)犹(10400,500,0)豫(10900,800,0)几(11700,1500,0)遍";
+  const yrcRel = "[20000,2000](0,500,0)再(500,500,0)回(1000,1000,0)到";
+  const tlrc = "[00:10.00]Hesitated several times\n[00:20.20]Return again";
+
+  const parsed = parseYRC(`${yrcAbs}\n${yrcRel}`, tlrc);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].time, 10);
+  assert.equal(parsed[0].endTime, 13.2);
+  assert.equal(parsed[0].text, "犹豫几遍");
+  assert.equal(parsed[0].transText, "Hesitated several times");
+  assert.equal(parsed[0].syllables?.length, 4);
+  assert.equal(parsed[0].syllables?.[0].time, 10);
+  assert.equal(parsed[0].syllables?.[3].duration, 1.5);
+
+  assert.equal(parsed[1].time, 20);
+  assert.equal(parsed[1].endTime, 22);
+  assert.equal(parsed[1].syllables?.[0].time, 20);
+  assert.equal(parsed[1].syllables?.[2].time, 21);
+  assert.equal(parsed[1].transText, "Return again");
+
+  assert.equal(lyricIndex(parsed, 9.9), -1);
+  assert.equal(lyricIndex(parsed, 10.08), 0);
+  assert.equal(lyricIndex(parsed, 20.05), 1);
+  assert.equal(lyricIndex([], 10), -1);
+});

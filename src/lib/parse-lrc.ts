@@ -91,3 +91,70 @@ export function parseLRC(lrc: string, tlyric?: string): LyricLine[] {
 
   return result.sort((a, b) => a.time - b.time);
 }
+
+/**
+ * 解析网易云 YRC 毫秒级真实逐字歌词：`[lineStartMs,lineDurMs](sylStartMs,sylDurMs,flag)text`。
+ * 兼容音节起点为绝对毫秒（网易云现网格式）或相对行起点毫秒两种形态。
+ */
+export function parseYRC(yrc: string, tlyric?: string): LyricLine[] {
+  if (!yrc || !yrc.trim()) return [];
+  const transMap = new Map<number, string>();
+  if (tlyric) {
+    for (const line of tlyric.split("\n")) {
+      const stamps = [...line.matchAll(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g)];
+      const text = line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "").trim();
+      if (stamps.length === 0 || !text) continue;
+      for (const m of stamps) {
+        const time = parseInt(m[1]) * 60 + parseInt(m[2]) + parseInt(m[3]) / (m[3].length === 3 ? 1000 : 100);
+        transMap.set(time, text);
+      }
+    }
+  }
+
+  const result: LyricLine[] = [];
+  for (const rawLine of yrc.split("\n")) {
+    const line = rawLine.trim();
+    const header = line.match(/^\[(\d+),(\d+)\](.*)$/);
+    if (!header) continue;
+    const lineStartMs = Number(header[1]);
+    const lineDurMs = Number(header[2]);
+    const body = header[3];
+
+    const syllables: { time: number; duration?: number; text: string }[] = [];
+    let full = "";
+    for (const m of body.matchAll(/\((\d+),(\d+),\d+\)([^(]+)/g)) {
+      const sMs = Number(m[1]);
+      const dMs = Number(m[2]);
+      const seg = m[3];
+      if (!seg) continue;
+      const absMs = sMs + 5 >= lineStartMs ? sMs : lineStartMs + sMs;
+      syllables.push({
+        time: Math.max(0, absMs / 1000),
+        duration: Math.max(0.01, dMs / 1000),
+        text: seg,
+      });
+      full += seg;
+    }
+
+    const text = full.trim();
+    if (!text || text === "//" || isMetaLine(text)) continue;
+    const time = Math.max(0, lineStartMs / 1000);
+    const endTime = Math.max(time, (lineStartMs + Math.max(0, lineDurMs)) / 1000);
+    let transText: string | undefined;
+    for (const [tTime, tText] of transMap) {
+      if (Math.abs(tTime - time) <= 0.55) {
+        transText = tText;
+        break;
+      }
+    }
+    result.push({
+      time,
+      endTime,
+      text,
+      ...(transText ? { transText } : {}),
+      ...(syllables.length ? { syllables } : {}),
+    });
+  }
+
+  return result.sort((a, b) => a.time - b.time);
+}

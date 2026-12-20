@@ -1,6 +1,6 @@
 [package]
 name = "flowsound"
-version = "2.6.0"
+version = "2.7.0"
 description = "FlowSound — 极简沉浸桌面音乐播放器"
 authors = ["SWG92"]
 edition = "2021"

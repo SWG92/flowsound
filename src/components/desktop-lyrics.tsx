@@ -7,7 +7,6 @@ import {
   SkipBack,
   SkipForward,
   X,
-  GripHorizontal,
   Palette,
   Type,
   Check,
@@ -166,9 +165,6 @@ export function DesktopLyricsWindow() {
         ) : (
           <>
             <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/35 border border-white/10">
-              <span className="inline-flex items-center gap-1 text-[10px] text-white/60 pr-1">
-                <GripHorizontal className="size-3" />拖动
-              </span>
               <button
                 type="button"
                 title="上一首"

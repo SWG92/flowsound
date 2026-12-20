@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import {
   Check,
-  GripHorizontal,
   Lock,
   LockOpen,
   Palette,
@@ -90,7 +89,7 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
         locked ? "cursor-default" : "cursor-grab active:cursor-grabbing"
       }`}
     >
-      <div className="flex items-center justify-between gap-2 mb-1 text-white/65">
+      <div className="flex items-center justify-center gap-2 mb-1 text-white/65">
         {locked ? (
           <div className="w-full flex justify-center">
             <button
@@ -104,11 +103,7 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
             </button>
           </div>
         ) : (
-          <>
-            <span className="inline-flex items-center gap-1 text-[10px]">
-              <GripHorizontal className="size-3" />悬浮歌词（可拖动）
-            </span>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1">
               <button
                 type="button"
                 title="歌词配色"
@@ -187,7 +182,6 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
                 <X className="size-3" />
               </button>
             </div>
-          </>
         )}
       </div>
 

@@ -95,15 +95,40 @@ async function setupRoutes(page: Page) {
     if (fn === "lyric") {
       return route.fulfill({
         json: [
-          { time: 0, text: "作词：Fanko冯思源" },
-          { time: 0.4, text: "作曲：Fanko冯思源" },
-          { time: 0.7, text: "制作人：马也_Crabbit" },
-          { time: 1, text: "今年的第一场雪你没陪我看" },
-          { time: 3, text: "落单的恋人最害怕圣诞节" },
-          { time: 6, text: "还记得你陪我转在楼下的公园" },
-          { time: 9, text: "你让我走慢一些" },
-          { time: 12, text: "路灯把我们的影子拉得很长" },
-          { time: 15, text: "雪花落在肩头渐渐融化" },
+          { time: 0, endTime: 0.4, text: "作词：Fanko冯思源" },
+          { time: 0.4, endTime: 0.7, text: "作曲：Fanko冯思源" },
+          { time: 0.7, endTime: 1, text: "制作人：马也_Crabbit" },
+          {
+            time: 1,
+            endTime: 3,
+            text: "今年的第一场雪你没陪我看",
+            syllables: [
+              { time: 1.0, duration: 0.25, text: "今" },
+              { time: 1.25, duration: 0.25, text: "年" },
+              { time: 1.5, duration: 0.2, text: "的" },
+              { time: 1.7, duration: 0.3, text: "第" },
+              { time: 2.0, duration: 0.25, text: "一" },
+              { time: 2.25, duration: 0.35, text: "场" },
+              { time: 2.6, duration: 0.4, text: "雪你没陪我看" },
+            ],
+          },
+          {
+            time: 3,
+            endTime: 6,
+            text: "落单的恋人最害怕圣诞节",
+            syllables: [
+              { time: 3.0, duration: 0.35, text: "落" },
+              { time: 3.35, duration: 0.35, text: "单" },
+              { time: 3.7, duration: 0.2, text: "的" },
+              { time: 3.9, duration: 0.4, text: "恋" },
+              { time: 4.3, duration: 0.4, text: "人" },
+              { time: 4.7, duration: 0.75, text: "最害怕圣诞节" },
+            ],
+          },
+          { time: 6, endTime: 9, text: "还记得你陪我转在楼下的公园" },
+          { time: 9, endTime: 12, text: "你让我走慢一些" },
+          { time: 12, endTime: 15, text: "路灯把我们的影子拉得很长" },
+          { time: 15, endTime: 18, text: "雪花落在肩头渐渐融化" },
         ],
       });
     }
@@ -159,11 +184,12 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
 
   await page.screenshot({ path: info.outputPath("home-dark.png") });
 
-  // 展开全屏沉浸页，验证对称播控、实时声波、黑胶模式与禅意歌词
+  // 展开全屏沉浸页，验证 MineRadio 极光背景、真实 YRC 逐字音节(.fs-syl)、弹簧滚动与黑胶/禅意模式
   await bar.getByRole("button", { name: "展开全屏播放器" }).click();
   const lyrics = page.getByRole("region", { name: "同步歌词" });
   await expect(lyrics).toBeVisible();
   await expect(lyrics.locator('[aria-current="true"]')).toBeVisible();
+  await page.waitForTimeout(350);
   await page.screenshot({ path: info.outputPath("full-player.png") });
 
   // 切换黑胶唱片唱针模式（V 键）
@@ -179,15 +205,20 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.keyboard.press("z");
   await expect(page.getByTitle("校准歌词时间偏移")).toHaveCount(0);
 
-  // 点击歌词跳转并按 Esc 收起
+  // 点击带 YRC 逐字时间戳的歌词行跳转，验证 .fs-syl 逐字连续渐变元素正常渲染
   await lyrics.getByRole("button", { name: /落单的恋人最害怕圣诞节/ }).click();
   await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThanOrEqual(3);
+  await expect(lyrics.locator('[aria-current="true"] .fs-syl').first()).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: info.outputPath("full-player-yrc.png") });
   await page.keyboard.press("Escape");
   await expect(lyrics).toHaveCount(0);
 
-  // 验证悬浮歌词窗（词 按钮）与磨砂玻璃评论抽屉
+  // 验证悬浮歌词窗（词 按钮）无「拖动」字样，且磨砂玻璃评论抽屉正常
   await bar.getByRole("button", { name: "词", exact: true }).click();
-  await expect(page.getByRole("region", { name: "悬浮歌词" })).toBeVisible();
+  const webLyrics = page.getByRole("region", { name: "悬浮歌词" });
+  await expect(webLyrics).toBeVisible();
+  await expect(webLyrics.getByText(/拖动/)).toHaveCount(0);
   await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("floating-lyrics.png") });
   await bar.getByRole("button", { name: "词", exact: true }).click();
@@ -262,11 +293,12 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("home-light-rising.png") });
 
-  // 验证独立桌面歌词窗页面路由 (?window=lyrics) 配色选择器、字号选择器与锁定/解锁闭环（无毛玻璃底框开关）
+  // 验证独立桌面歌词窗页面路由 (?window=lyrics) 配色选择器、字号选择器与锁定/解锁闭环（无毛玻璃底框开关、无拖动字样）
   await page.setViewportSize({ width: 800, height: 184 });
   await page.goto("/?window=lyrics");
   await expect(page.getByText("FlowSound · 流动之声")).toBeVisible();
   await expect(page.getByTitle(/毛玻璃/)).toHaveCount(0);
+  await expect(page.getByText("拖动")).toHaveCount(0);
 
   // 悬停显示控制栏 -> 点击调色盘按钮选择预设与自定义颜色
   await page.mouse.move(400, 90);

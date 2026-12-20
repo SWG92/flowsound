@@ -32,9 +32,10 @@ export interface Song {
 
 export interface LyricLine {
   time: number;
+  endTime?: number;
   text: string;
   transText?: string;
-  syllables?: { time: number; text: string }[];
+  syllables?: { time: number; duration?: number; text: string }[];
 }
 
 export interface SearchResult {

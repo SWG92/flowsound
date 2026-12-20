@@ -42,6 +42,7 @@ import {
 } from "@/lib/backend";
 import type { LyricLine, MusicPlatform, PlayMode } from "@/lib/types";
 import { FluidWave } from "./fluid-wave";
+import { ImmersiveBg } from "./immersive-bg";
 
 function fmt(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -62,32 +63,85 @@ function isCreditLine(text: string): boolean {
   return CREDIT_RE.test(text.trim());
 }
 
+/**
+ * 60fps 丝滑卡拉 OK 渲染器：
+ * - 含真实逐字时间戳（网易云 YRC / 增强 LRC）：按音节以 CSS 变量 --p (0%..100%) 与 --lift 连续渐变上浮，长音柔和发光；
+ * - 仅普通逐行 LRC（无 syllables）：整行连续液态扫光 --line-p，彻底告别「一顿一顿」的假跳字。
+ */
 function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
-  const root = useRef<HTMLSpanElement>(null);
-  const parts = line.syllables ?? Array.from(line.text, (text) => ({ text }));
+  const sylWrapRef = useRef<HTMLSpanElement>(null);
+  const sweepRef = useRef<HTMLSpanElement>(null);
+  const syllables = line.syllables;
 
   useEffect(() => {
-    const nodes = root.current?.children;
-    if (!nodes?.length) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      for (let i = 0; i < nodes.length; i++) nodes[i].classList.add("lit");
+    const reduced =
+      typeof window !== "undefined" &&
+      (window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        document.documentElement.classList.contains("performance"));
+
+    if (syllables && syllables.length > 0) {
+      const nodes = sylWrapRef.current?.children;
+      if (!nodes?.length) return;
+      if (reduced) {
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i] as HTMLElement;
+          el.style.setProperty("--p", "100%");
+          el.style.setProperty("--lift", "0px");
+        }
+        return;
+      }
+
+      let frame = 0;
+      const draw = () => {
+        const st = usePlayerStore.getState();
+        const time =
+          st.isPlaying && audioPlayer.isPlaying()
+            ? audioPlayer.getCurrentTime() + 0.08
+            : st.currentTime + 0.08;
+        for (let i = 0; i < syllables.length && i < nodes.length; i++) {
+          const sy = syllables[i];
+          const nextTime = syllables[i + 1]?.time ?? line.endTime ?? end ?? sy.time + 0.45;
+          const dur = Math.max(0.08, sy.duration ?? Math.min(1.6, nextTime - sy.time));
+          const progress = Math.max(0, Math.min(1, (time - sy.time) / dur));
+          const el = nodes[i] as HTMLElement;
+          el.style.setProperty("--p", `${(progress * 100).toFixed(1)}%`);
+          // 柔和呼吸上浮：唱到中段微抬 -1.8px，落音轻回 -0.4px
+          const lift = progress <= 0 ? 0 : progress < 1 ? -1.8 * Math.sin(progress * Math.PI * 0.72) : -0.4;
+          el.style.setProperty("--lift", `${lift.toFixed(2)}px`);
+        }
+        if (st.isPlaying) frame = requestAnimationFrame(draw);
+      };
+      draw();
+      const unsub = usePlayerStore.subscribe((s, p) => {
+        if (s.isPlaying !== p.isPlaying || (!s.isPlaying && s.currentTime !== p.currentTime)) {
+          cancelAnimationFrame(frame);
+          draw();
+        }
+      });
+      return () => {
+        unsub();
+        cancelAnimationFrame(frame);
+      };
+    }
+
+    const sweepEl = sweepRef.current;
+    if (!sweepEl) return;
+    if (reduced) {
+      sweepEl.style.setProperty("--line-p", "100%");
       return;
     }
-    const until = Math.min(end ?? Infinity, line.time + Math.min(9, Math.max(2, nodes.length * 0.36)));
-    const step = Math.max(0.1, (until - line.time) / nodes.length);
-    let frame = 0;
-    let prevIdx = -1;
 
+    const lineEnd = line.endTime ?? (end !== undefined && end > line.time ? Math.min(end, line.time + 9.5) : line.time + 4.5);
+    const lineDur = Math.max(0.8, lineEnd - line.time);
+    let frame = 0;
     const draw = () => {
       const st = usePlayerStore.getState();
-      const time = st.isPlaying && audioPlayer.isPlaying() ? audioPlayer.getCurrentTime() : st.currentTime;
-      const words = line.syllables;
-      let idx = words ? 0 : Math.max(0, Math.min(nodes.length, 1 + Math.floor((time - line.time) / step)));
-      if (words) while (idx < words.length && words[idx].time <= time) idx++;
-      if (idx !== prevIdx) {
-        for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle("lit", i < idx);
-        prevIdx = idx;
-      }
+      const time =
+        st.isPlaying && audioPlayer.isPlaying()
+          ? audioPlayer.getCurrentTime() + 0.08
+          : st.currentTime + 0.08;
+      const p = Math.max(0, Math.min(1, (time - line.time) / lineDur));
+      sweepEl.style.setProperty("--line-p", `${(p * 112 - 12).toFixed(1)}%`);
       if (st.isPlaying) frame = requestAnimationFrame(draw);
     };
     draw();
@@ -97,13 +151,85 @@ function KaraokeLine({ line, end }: { line: LyricLine; end?: number }) {
         draw();
       }
     });
-    return () => { unsub(); cancelAnimationFrame(frame); };
-  }, [line, end]);
+    return () => {
+      unsub();
+      cancelAnimationFrame(frame);
+    };
+  }, [line, end, syllables]);
+
+  if (syllables && syllables.length > 0) {
+    return (
+      <span ref={sylWrapRef} className="fs-karaoke-syl">
+        {syllables.map((sy, i) => (
+          <span
+            key={i}
+            className="fs-syl"
+            data-long={sy.duration && sy.duration >= 0.65 ? "true" : undefined}
+          >
+            {sy.text}
+          </span>
+        ))}
+      </span>
+    );
+  }
 
   return (
-    <span ref={root} className="fs-karaoke">
-      {parts.map((p, i) => <i key={i}>{p.text}</i>)}
+    <span ref={sweepRef} className="fs-karaoke-sweep">
+      {line.text}
     </span>
+  );
+}
+
+/** 间奏 / 长前奏呼吸三点指示器 */
+function InterludeDots({ start, end }: { start: number; end: number }) {
+  const dotsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let frame = 0;
+    const dur = Math.max(0.5, end - start);
+    const draw = () => {
+      const st = usePlayerStore.getState();
+      const nodes = dotsRef.current?.children;
+      if (nodes && nodes.length === 3) {
+        const time =
+          st.isPlaying && audioPlayer.isPlaying()
+            ? audioPlayer.getCurrentTime()
+            : st.currentTime;
+        const p = Math.max(0, Math.min(1, (time - start) / dur));
+        for (let i = 0; i < 3; i++) {
+          const el = nodes[i] as HTMLElement;
+          const threshold = i / 3;
+          const lit = p >= threshold;
+          el.dataset.lit = lit ? "true" : "false";
+          el.style.opacity = lit ? "0.92" : "0.24";
+          el.style.animationDelay = `${i * 0.22}s`;
+        }
+      }
+      if (st.isPlaying) frame = requestAnimationFrame(draw);
+    };
+    draw();
+    const unsub = usePlayerStore.subscribe((s, p) => {
+      if (s.isPlaying !== p.isPlaying) {
+        cancelAnimationFrame(frame);
+        draw();
+      }
+    });
+    return () => {
+      unsub();
+      cancelAnimationFrame(frame);
+    };
+  }, [start, end]);
+
+  return (
+    <div
+      ref={dotsRef}
+      aria-label="间奏中"
+      className="flex items-center gap-2.5 px-2 py-4"
+    >
+      <span className="fs-interlude-dot" />
+      <span className="fs-interlude-dot" />
+      <span className="fs-interlude-dot" />
+    </div>
   );
 }
 
@@ -192,6 +318,7 @@ export function FullPlayer({
   const [mobileTab, setMobileTab] = useState<"cover" | "lyrics">("lyrics");
   const [sourceMenu, setSourceMenu] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [headerIdle, setHeaderIdle] = useState(false);
   const [vinylMode, setVinylMode] = useState(() => {
     try { return localStorage.getItem("flowsound_vinyl_mode") === "1"; } catch { return false; }
   });
@@ -199,6 +326,9 @@ export function FullPlayer({
   const viewportRef = useRef<HTMLDivElement>(null);
   const auraRef = useRef<HTMLDivElement>(null);
   const browseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const springRaf = useRef<number>(0);
+  const springVel = useRef<number>(0);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toggleVinyl = () => {
     setVinylMode((prev) => {
@@ -246,20 +376,108 @@ export function FullPlayer({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, zenMode, setOpen, setShowQueue]);
 
+  // 弹簧物理平滑滚动：切行带真实惯性与柔和减速，彻底告别浏览器默认 smooth 的生硬顿挫
   useEffect(() => {
     const box = viewportRef.current;
-    if (!open || !box || browsing) return;
-    const target = box.querySelector<HTMLElement>('[aria-current="true"]') ?? box.querySelector<HTMLElement>(".fs-lyric-line");
+    if (!open || !box || browsing) {
+      if (springRaf.current) {
+        cancelAnimationFrame(springRaf.current);
+        springRaf.current = 0;
+      }
+      return;
+    }
+    const target =
+      box.querySelector<HTMLElement>('[aria-current="true"]') ??
+      box.querySelector<HTMLElement>(".fs-lyric-line");
     if (!target) return;
-    const desiredTop = Math.max(0, target.offsetTop - box.clientHeight * 0.36);
-    box.scrollTo({ top: desiredTop, behavior: lyricIdx >= 0 ? "smooth" : "instant" });
+
+    const maxScroll = Math.max(0, box.scrollHeight - box.clientHeight);
+    const desiredTop = Math.max(0, Math.min(maxScroll, target.offsetTop - box.clientHeight * 0.36));
+
+    const reduced =
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      document.documentElement.classList.contains("performance");
+    if (reduced || lyricIdx < 0) {
+      box.scrollTop = desiredTop;
+      springVel.current = 0;
+      return;
+    }
+
+    if (springRaf.current) cancelAnimationFrame(springRaf.current);
+    let lastTs = performance.now();
+    const stiffness = 135;
+    const damping = 22;
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const cur = box.scrollTop;
+      const disp = cur - desiredTop;
+      const acc = -stiffness * disp - damping * springVel.current;
+      springVel.current += acc * dt;
+      const next = cur + springVel.current * dt;
+      box.scrollTop = next;
+      if (Math.abs(next - desiredTop) < 0.4 && Math.abs(springVel.current) < 0.4) {
+        box.scrollTop = desiredTop;
+        springVel.current = 0;
+        springRaf.current = 0;
+        return;
+      }
+      springRaf.current = requestAnimationFrame(step);
+    };
+    springRaf.current = requestAnimationFrame(step);
+
+    return () => {
+      if (springRaf.current) {
+        cancelAnimationFrame(springRaf.current);
+        springRaf.current = 0;
+      }
+    };
   }, [open, lyricIdx, lyrics, lyricTrans, browsing, zenMode]);
 
-  useEffect(() => () => { if (browseTimer.current) clearTimeout(browseTimer.current); }, []);
+  // 播放中鼠标静止 3.5s 后顶栏柔和淡隐，移动鼠标立即唤醒
+  useEffect(() => {
+    if (!open || !isPlaying) {
+      setHeaderIdle(false);
+      if (idleTimer.current) {
+        clearTimeout(idleTimer.current);
+        idleTimer.current = null;
+      }
+      return;
+    }
+    const scheduleIdle = () => {
+      setHeaderIdle(false);
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+      idleTimer.current = setTimeout(() => setHeaderIdle(true), 3500);
+    };
+    scheduleIdle();
+    window.addEventListener("pointermove", scheduleIdle, { passive: true });
+    return () => {
+      window.removeEventListener("pointermove", scheduleIdle);
+      if (idleTimer.current) {
+        clearTimeout(idleTimer.current);
+        idleTimer.current = null;
+      }
+    };
+  }, [open, isPlaying]);
+
+  useEffect(
+    () => () => {
+      if (browseTimer.current) clearTimeout(browseTimer.current);
+      if (springRaf.current) cancelAnimationFrame(springRaf.current);
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+    },
+    []
+  );
 
   if (!open || !currentSong) return null;
 
   const markBrowsing = () => {
+    if (springRaf.current) {
+      cancelAnimationFrame(springRaf.current);
+      springRaf.current = 0;
+      springVel.current = 0;
+    }
     setBrowsing(true);
     if (browseTimer.current) clearTimeout(browseTimer.current);
     browseTimer.current = setTimeout(() => setBrowsing(false), 5500);
@@ -281,33 +499,42 @@ export function FullPlayer({
     : ["netease", "qq", "kugou", "bilibili"];
   const desktop = isTauri();
   const inZen = zenMode && hasLyrics;
+  const introGap =
+    hasLyrics && lyricIdx < 0 && lyrics[0].time >= 4.5 && currentTime < lyrics[0].time - 0.1
+      ? { start: 0, end: lyrics[0].time }
+      : null;
+  const curLineObj = lyricIdx >= 0 ? lyrics[lyricIdx] : undefined;
+  const nextLineObj = lyricIdx >= 0 ? lyrics[lyricIdx + 1] : undefined;
+  const curLineEnd = curLineObj ? curLineObj.endTime ?? curLineObj.time + 3.5 : 0;
+  const interludeGap =
+    curLineObj &&
+    nextLineObj &&
+    nextLineObj.time - curLineEnd >= 5 &&
+    currentTime >= curLineEnd &&
+    currentTime < nextLineObj.time - 0.1
+      ? { start: curLineEnd, end: nextLineObj.time }
+      : null;
 
   return (
-    <div className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[#0c0d12] text-white select-none">
-      {/* Apple Music 式实景封面多层极柔弥散背景：保留画面多彩层次，告别发脏单调的泥巴棕 */}
+    <div className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[#0b0c12] text-white select-none">
+      {/* MineRadio / AMLL 式动态取色流体极光 + 柔光浮光粒子画布背景 */}
+      <ImmersiveBg coverUrl={coverUrl} playing={isPlaying} />
       {coverUrl && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden opacity-24 mix-blend-soft-light">
           <img
             src={coverUrl}
             onError={fallbackCover}
             alt=""
-            className="fs-mesh-a absolute -inset-[22%] w-[144%] h-[144%] object-cover blur-[72px] saturate-[1.8] brightness-[0.58] opacity-90"
-          />
-          <img
-            src={coverUrl}
-            onError={fallbackCover}
-            alt=""
-            className="fs-mesh-b absolute -inset-[28%] w-[156%] h-[156%] object-cover blur-[110px] saturate-[2.1] brightness-[0.45] opacity-65 mix-blend-screen rotate-180"
+            className="fs-mesh-a absolute -inset-[20%] w-[140%] h-[140%] object-cover blur-[86px] saturate-[1.5]"
           />
         </div>
       )}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_25%_45%,rgba(255,255,255,0.06),rgba(0,0,0,0.42)_72%,rgba(0,0,0,0.68)_100%)]" />
-      <div className="pointer-events-none absolute inset-0 backdrop-blur-[12px]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_24%_46%,rgba(255,255,255,0.05),rgba(0,0,0,0.28)_68%,rgba(0,0,0,0.58)_100%)]" />
 
-      {/* 顶部通透控制栏 */}
+      {/* Liquid Glass 极简通透顶栏（播放静置 3.5s 后自动柔隐，悬停/移鼠即刻唤醒） */}
       <header
-        className={`relative z-20 h-14 shrink-0 flex items-center justify-between px-6 transition-opacity duration-500 ${
-          inZen ? "opacity-0 hover:opacity-100" : "opacity-100"
+        className={`relative z-20 h-14 shrink-0 flex items-center justify-between px-6 transition-opacity duration-500 hover:opacity-100 ${
+          inZen ? "opacity-0 hover:opacity-100" : headerIdle ? "opacity-35" : "opacity-100"
         }`}
         onMouseDown={(e) => {
           if (!desktop) return;
@@ -322,7 +549,7 @@ export function FullPlayer({
           type="button"
           title="收起全屏"
           onClick={() => { setShowQueue(false); setOpen(false); }}
-          className="size-9 rounded-full grid place-items-center bg-white/[0.06] hover:bg-white/[0.14] text-white/85 hover:text-white backdrop-blur-md transition-colors cursor-pointer"
+          className="size-9 rounded-full grid place-items-center bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white/85 hover:text-white backdrop-blur-2xl transition-colors cursor-pointer"
         >
           <ChevronDown className="size-5" />
         </button>
@@ -358,8 +585,8 @@ export function FullPlayer({
               onClick={toggleVinyl}
               title={vinylMode ? "切换经典封面 (V)" : "切换黑胶唱片模式 (V)"}
               aria-pressed={vinylMode}
-              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
-                vinylMode ? "bg-white/24 text-white" : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.14]"
+              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
+                vinylMode ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/75 hover:text-white hover:bg-white/[0.16]"
               }`}
             >
               <Disc3 className={`size-3.5 ${vinylMode && isPlaying ? "animate-spin" : ""}`} style={{ animationDuration: "6s" }} />
@@ -372,8 +599,8 @@ export function FullPlayer({
               onClick={() => setZenMode((v) => !v)}
               title={inZen ? "退出纯净模式 (Z)" : "纯净歌词模式 (Z)"}
               aria-pressed={inZen}
-              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
-                inZen ? "bg-white/24 text-white" : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.14]"
+              className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
+                inZen ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/75 hover:text-white hover:bg-white/[0.16]"
               }`}
             >
               <Sparkles className="size-3.5" />
@@ -385,8 +612,8 @@ export function FullPlayer({
               type="button"
               onClick={() => setLyricTrans(!lyricTrans)}
               title={lyricTrans ? "隐藏译文" : "显示译文"}
-              className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
-                lyricTrans ? "bg-white/20 text-white" : "bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.14]"
+              className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
+                lyricTrans ? "bg-white/20 border-white/24 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/65 hover:text-white hover:bg-white/[0.16]"
               }`}
             >
               译
@@ -400,8 +627,8 @@ export function FullPlayer({
               if (onToggleFloatingLyrics) onToggleFloatingLyrics();
               else if (desktop) void toggleDesktopLyrics();
             }}
-            className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-md ${
-              floatingLyricsOn ? "bg-white/24 text-white" : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.14]"
+            className={`h-8 px-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors backdrop-blur-2xl border ${
+              floatingLyricsOn ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/75 hover:text-white hover:bg-white/[0.16]"
             }`}
           >
             词
@@ -411,8 +638,8 @@ export function FullPlayer({
             aria-label="播放队列"
             title="播放队列"
             onClick={() => setShowQueue(!showQueue)}
-            className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors backdrop-blur-md ${
-              showQueue ? "bg-white/22 text-white" : "bg-white/[0.06] text-white/80 hover:text-white hover:bg-white/[0.14]"
+            className={`size-9 rounded-full grid place-items-center cursor-pointer transition-colors backdrop-blur-2xl border ${
+              showQueue ? "bg-white/22 border-white/25 text-white" : "bg-white/[0.08] border-white/[0.12] text-white/80 hover:text-white hover:bg-white/[0.16]"
             }`}
           >
             <ListMusic className="size-4" />
@@ -794,17 +1021,28 @@ export function FullPlayer({
                 className="fs-lyric-scroll no-scrollbar px-3"
               >
                 <div className="h-[30%]" />
+                {introGap && (
+                  <div className={`flex ${inZen ? "justify-center" : "justify-start"}`}>
+                    <InterludeDots start={introGap.start} end={introGap.end} />
+                  </div>
+                )}
                 {lyrics.map((line, i) => (
-                  <LyricRow
-                    key={`${line.time}-${i}`}
-                    line={line}
-                    end={lyrics[i + 1]?.time}
-                    active={lyricIdx === i}
-                    distance={lyricIdx >= 0 ? Math.abs(i - lyricIdx) : i}
-                    past={lyricIdx > i}
-                    credit={i < 8 && isCreditLine(line.text)}
-                    showTrans={lyricTrans}
-                  />
+                  <div key={`${line.time}-${i}`}>
+                    <LyricRow
+                      line={line}
+                      end={lyrics[i + 1]?.time}
+                      active={lyricIdx === i}
+                      distance={lyricIdx >= 0 ? Math.abs(i - lyricIdx) : i}
+                      past={lyricIdx > i}
+                      credit={i < 8 && isCreditLine(line.text)}
+                      showTrans={lyricTrans}
+                    />
+                    {interludeGap && lyricIdx === i && (
+                      <div className={`flex ${inZen ? "justify-center" : "justify-start"}`}>
+                        <InterludeDots start={interludeGap.start} end={interludeGap.end} />
+                      </div>
+                    )}
+                  </div>
                 ))}
                 <div className="h-[46%]" />
               </div>

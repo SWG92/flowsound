@@ -57,6 +57,58 @@ function parseLrcServer(lrc = "", tlrc = "") {
   return out.sort((a, b) => a.time - b.time);
 }
 
+function parseYrcServer(yrc = "", tlrc = "") {
+  const transMap = new Map();
+  for (const line of tlrc.split("\n")) {
+    const stamps = [...line.matchAll(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g)];
+    const text = line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "").trim();
+    if (!stamps.length || !text) continue;
+    for (const m of stamps) {
+      const t = Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / (m[3].length === 3 ? 1000 : 100);
+      transMap.set(Math.round(t * 100), text);
+    }
+  }
+  const out = [];
+  for (const raw of yrc.split("\n")) {
+    const line = raw.trim();
+    const hm = line.match(/^\[(\d+),(\d+)\](.*)$/);
+    if (!hm) continue;
+    const lineStart = Number(hm[1]);
+    const lineDur = Number(hm[2]);
+    const body = hm[3];
+    const syllables = [];
+    let full = "";
+    for (const m of body.matchAll(/\((\d+),(\d+),\d+\)([^(]+)/g)) {
+      const sMs = Number(m[1]);
+      const dMs = Number(m[2]);
+      const seg = m[3];
+      if (!seg) continue;
+      const absMs = sMs + 5 >= lineStart ? sMs : lineStart + sMs;
+      syllables.push({ time: Math.max(0, absMs / 1000), duration: Math.max(0.01, dMs / 1000), text: seg });
+      full += seg;
+    }
+    const text = full.trim();
+    if (!text || text === "//") continue;
+    const sec = Math.max(0, lineStart / 1000);
+    const key = Math.round(sec * 100);
+    let transText;
+    if (transMap.has(key)) transText = transMap.get(key);
+    else {
+      for (const [k, v] of transMap) {
+        if (Math.abs(k - key) <= 55) { transText = v; break; }
+      }
+    }
+    out.push({
+      time: sec,
+      endTime: Math.max(sec, (lineStart + Math.max(0, lineDur)) / 1000),
+      text,
+      ...(transText ? { transText } : {}),
+      ...(syllables.length ? { syllables } : {}),
+    });
+  }
+  return out.sort((a, b) => a.time - b.time);
+}
+
 function mapNeteaseTrack(v) {
   if (!v?.id || !v?.name) return null;
   const al = v.al || v.album || {};
@@ -235,10 +287,16 @@ export async function handleWebApiRequest(req, res) {
       if (platform === "netease") {
         if (!/^\d{1,16}$/.test(id)) return sendJson(res, 200, []);
         const data = await fetchJson(
-          `https://music.163.com/api/song/lyric?lv=1&tv=-1&id=${id}`,
+          `https://music.163.com/api/song/lyric?lv=1&tv=-1&yv=1&id=${id}`,
           { Referer: "https://music.163.com/" }
         );
-        return sendJson(res, 200, parseLrcServer(data?.lrc?.lyric || "", data?.tlyric?.lyric || ""));
+        const yrcRaw = data?.yrc?.lyric || "";
+        const tlrcRaw = data?.tlyric?.lyric || "";
+        if (yrcRaw.trim()) {
+          const parsedYrc = parseYrcServer(yrcRaw, tlrcRaw);
+          if (parsedYrc.length) return sendJson(res, 200, parsedYrc);
+        }
+        return sendJson(res, 200, parseLrcServer(data?.lrc?.lyric || "", tlrcRaw));
       }
       return sendJson(res, 200, []);
     }
