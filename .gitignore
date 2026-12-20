@@ -58,7 +58,8 @@ next-env.d.ts
 !.dev.vars.example
 nul
 
-# Electron 桌面版
+# 桌面版与构建产物
 /release/
 /dist/
-/desktop/node_modules/
+/src-tauri/target/
+/src-tauri/gen/

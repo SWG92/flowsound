@@ -1,0 +1,112 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Artist {
+    pub id: i64,
+    pub name: String,
+    #[serde(rename = "picUrl", skip_serializing_if = "Option::is_none")]
+    pub pic_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Album {
+    pub id: i64,
+    pub name: String,
+    #[serde(rename = "picUrl", default)]
+    pub pic_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Song {
+    pub id: i64,
+    pub name: String,
+    pub artists: Vec<Artist>,
+    pub album: Album,
+    pub duration: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    #[serde(rename = "platformId", skip_serializing_if = "Option::is_none")]
+    pub platform_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualities: Option<Vec<String>>,
+    #[serde(rename = "localPath", skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Syllable {
+    pub time: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricLine {
+    pub time: f64,
+    pub text: String,
+    #[serde(rename = "transText", skip_serializing_if = "Option::is_none")]
+    pub trans_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub syllables: Option<Vec<Syllable>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResult {
+    pub songs: Vec<Song>,
+    pub total: i64,
+    #[serde(rename = "hasMore")]
+    pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResolvedAudio {
+    pub url: String,
+    #[serde(rename = "rawUrl")]
+    pub raw_url: String,
+    pub matched: Song,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourcesConfig {
+    #[serde(default)]
+    pub netease_cookie: String,
+    #[serde(default)]
+    pub qq_cookie: String,
+    #[serde(default)]
+    pub custom_source_url: String,
+    #[serde(default)]
+    pub local_folders: Vec<String>,
+    #[serde(default = "default_close_action")]
+    pub close_action: String,
+}
+
+fn default_close_action() -> String {
+    "tray".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuggestArtist {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuggestSong {
+    pub name: String,
+    pub artist: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuggestResult {
+    pub artists: Vec<SuggestArtist>,
+    pub songs: Vec<SuggestSong>,
+}

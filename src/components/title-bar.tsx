@@ -1,0 +1,253 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  X,
+  PictureInPicture2,
+  Minus,
+  Square,
+  Copy,
+  Disc3,
+  UserRound,
+} from "lucide-react";
+import { usePlayerStore } from "@/lib/store";
+import {
+  isTauri,
+  setMiniMode,
+  suggestMusic,
+  windowClose,
+  windowIsMaximized,
+  windowMinimize,
+  windowStartDragging,
+  windowToggleMax,
+} from "@/lib/backend";
+import type { SuggestResult } from "@/lib/types";
+
+interface TitleBarProps {
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
+}
+
+export function TitleBar({ searchInputRef }: TitleBarProps) {
+  const navPos = usePlayerStore((s) => s.navPos);
+  const navLen = usePlayerStore((s) => s.navStack.length);
+  const goBack = usePlayerStore((s) => s.goBack);
+  const goForward = usePlayerStore((s) => s.goForward);
+  const navigate = usePlayerStore((s) => s.navigate);
+  const searchQuery = usePlayerStore((s) => s.searchQuery);
+  const setMiniStore = usePlayerStore((s) => s.setMiniMode);
+
+  const [input, setInput] = useState(searchQuery);
+  const [focused, setFocused] = useState(false);
+  const [suggest, setSuggest] = useState<SuggestResult>({ artists: [], songs: [] });
+  const [maximized, setMaximized] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const desktop = isTauri();
+
+  useEffect(() => {
+    setInput(searchQuery);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    void windowIsMaximized().then(setMaximized).catch(() => {});
+  }, [desktop]);
+
+  useEffect(() => {
+    const q = input.trim();
+    if (!q || !focused) {
+      setSuggest({ artists: [], songs: [] });
+      return;
+    }
+    const t = setTimeout(() => {
+      void suggestMusic(q).then(setSuggest).catch(() => {});
+    }, 220);
+    return () => clearTimeout(t);
+  }, [input, focused]);
+
+  useEffect(() => {
+    if (!focused) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setFocused(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [focused]);
+
+  const submit = (kw?: string) => {
+    const q = (kw ?? input).trim();
+    if (!q) return;
+    setInput(q);
+    setFocused(false);
+    navigate("search", { query: q });
+  };
+
+  const handleToggleMax = async () => {
+    const m = await windowToggleMax();
+    setMaximized(m);
+  };
+
+  const handleMini = async () => {
+    const enabled = await setMiniMode(true);
+    setMiniStore(enabled);
+  };
+
+  const hasSuggest = focused && (suggest.songs.length > 0 || suggest.artists.length > 0);
+
+  return (
+    <header
+      className="h-[52px] shrink-0 flex items-center gap-3 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-base)]/80 backdrop-blur-md select-none"
+      onMouseDown={(e) => {
+        if (!desktop) return;
+        const target = e.target as HTMLElement;
+        if (target.closest("button, input, a, [data-no-drag]")) return;
+        if (e.buttons === 1) {
+          if (e.detail === 2) void handleToggleMax();
+          else void windowStartDragging();
+        }
+      }}
+    >
+      {/* 前进 / 后退 */}
+      <div className="flex items-center gap-0.5 shrink-0">
+        <button
+          type="button"
+          disabled={navPos <= 0}
+          onClick={goBack}
+          title="后退"
+          className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+        >
+          <ChevronLeft className="size-4" />
+        </button>
+        <button
+          type="button"
+          disabled={navPos >= navLen - 1}
+          onClick={goForward}
+          title="前进"
+          className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+        >
+          <ChevronRight className="size-4" />
+        </button>
+      </div>
+
+      {/* 居中极简搜索框 */}
+      <div ref={wrapRef} data-no-drag className="relative flex-1 max-w-md mx-auto">
+        <div
+          className={`flex items-center gap-2 h-8 px-3 rounded-lg border transition-colors ${
+            focused
+              ? "bg-[var(--bg-elevated)] border-[var(--border-strong)]"
+              : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+          }`}
+        >
+          <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={input}
+            placeholder="搜索歌曲、歌手、专辑…"
+            onFocus={() => setFocused(true)}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
+              if (e.key === "Escape") setFocused(false);
+            }}
+            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+          {input ? (
+            <button
+              type="button"
+              onClick={() => { setInput(""); searchInputRef.current?.focus(); }}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label="清空搜索"
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : (
+            <kbd className="hidden sm:inline-block text-[10px] text-[var(--text-muted)] px-1.5 py-0.5 rounded bg-[var(--bg-hover)] font-sans">
+              Ctrl K
+            </kbd>
+          )}
+        </div>
+
+        {hasSuggest && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1.5 z-50">
+            {suggest.artists.length > 0 && (
+              <div className="mb-1">
+                <p className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">歌手</p>
+                {suggest.artists.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => submit(a.name)}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <UserRound className="size-3.5 text-[var(--text-muted)]" />
+                    <span className="truncate">{a.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {suggest.songs.length > 0 && (
+              <div>
+                <p className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">单曲</p>
+                {suggest.songs.map((s, idx) => (
+                  <button
+                    key={`${s.name}-${idx}`}
+                    type="button"
+                    onClick={() => submit(`${s.name} ${s.artist}`.trim())}
+                    className="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Disc3 className="size-3.5 text-[var(--text-muted)] shrink-0" />
+                      <span className="truncate text-[var(--text-primary)]">{s.name}</span>
+                    </span>
+                    <span className="truncate text-[var(--text-secondary)] max-w-[40%] shrink-0">{s.artist}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 原生风格窗口控制区（仅桌面端） */}
+      {desktop ? (
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            title="迷你播放器"
+            onClick={() => void handleMini()}
+            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            <PictureInPicture2 className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            title="最小化"
+            onClick={() => void windowMinimize()}
+            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            <Minus className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            title={maximized ? "还原" : "最大化"}
+            onClick={() => void handleToggleMax()}
+            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
+          </button>
+          <button
+            type="button"
+            title="关闭"
+            onClick={() => void windowClose()}
+            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ) : (
+        <div className="w-16 shrink-0" />
+      )}
+    </header>
+  );
+}

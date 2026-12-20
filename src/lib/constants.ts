@@ -1,38 +1,9 @@
-// API 基础 URL
-export const NETEASE_BASE = "https://music.163.com";
-
-// 网易云公开接口
-export const NETEASE_API = {
-  search: `${NETEASE_BASE}/api/cloudsearch/pc`,
-  songUrl: `${NETEASE_BASE}/api/song/enhance/player/url`,
-  lyric: `${NETEASE_BASE}/api/song/lyric`,
-  comments: (id: string) =>
-    `${NETEASE_BASE}/api/v1/resource/comments/R_SO_4_${id}`,
-} as const;
-
-// 请求头
-export const NETEASE_HEADERS = {
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-  Referer: "https://music.163.com/",
-  "Content-Type": "application/x-www-form-urlencoded",
-} as const;
-
-// 超时时间 (ms)
-export const FETCH_TIMEOUT = 10000;
-export const CLIENT_FETCH_TIMEOUT = 15000;
-
-// 缓存 TTL (ms)
-export const CACHE_TTL = 5 * 60 * 1000;
-
-// 默认歌单 ID
 export const DEFAULT_PLAYLIST_IDS = {
   hot: "3778678",
   rising: "19723756",
   new: "3779629",
 } as const;
 
-// 每日推荐歌单来源
 export const RECOMMEND_PLAYLISTS = [
   "3778678",
   "19723756",
@@ -41,25 +12,17 @@ export const RECOMMEND_PLAYLISTS = [
   "3776523",
 ] as const;
 
-// 音频质量对应的 bitrate
 export const AUDIO_QUALITY = {
-  smooth: { label: "流畅", bitrate: "96000" },
-  standard: { label: "标准", bitrate: "128000" },
-  high: { label: "高品质", bitrate: "320000" },
-  lossless: { label: "无损", bitrate: "999000" },
+  smooth: { label: "流畅", short: "96K", bitrate: "96000" },
+  standard: { label: "标准", short: "128K", bitrate: "128000" },
+  high: { label: "高品质", short: "320K", bitrate: "320000" },
+  lossless: { label: "无损", short: "FLAC", bitrate: "999000" },
 } as const;
 
 export type AudioQuality = keyof typeof AUDIO_QUALITY;
 
-// 性能模式 localStorage 键：开启后 html 加 performance 类，关闭背景模糊与光斑动画
 export const PERFORMANCE_KEY = "flowsound_performance";
 
-// 主题 Cookie 名：根布局（服务端）读取它渲染首屏主题类，客户端切换主题时写入。
-// 必须放在非 "use client" 模块里 —— 从客户端模块导入的常量在服务端会变成引用代理对象，
-// 拿到的不是字符串本身（会导致 Cookie 读不到）。
-export const THEME_COOKIE = "flowsound_theme";
-
-// localStorage 键前缀
 export const STORAGE_KEYS = {
   favorites: "flowsound_favorite_songs",
   history: "flowsound_history",
@@ -67,6 +30,7 @@ export const STORAGE_KEYS = {
   playMode: "flowsound_play_mode",
   speed: "flowsound_speed",
   theme: "flowsound_theme",
+  accent: "flowsound_accent",
   audioQuality: "flowsound_audio_quality",
   searchHistory: "flowsound_search_history",
   eqSettings: "flowsound_eq_settings",
@@ -74,27 +38,16 @@ export const STORAGE_KEYS = {
   playlists: "flowsound_playlists",
   playCounts: "flowsound_play_counts",
   lyricTrans: "flowsound_lyric_trans",
+  blacklist: "flowsound_blacklist",
+  blacklistSongs: "flowsound_blacklist_songs",
 } as const;
 
-// Toast 持续时间 (ms)
-export const TOAST_DURATION = 4000;
-
-// 历史记录上限
+export const TOAST_DURATION = 2600;
 export const MAX_HISTORY = 100;
 export const MAX_SEARCH_HISTORY = 20;
 
-// 应用信息
 export const APP_INFO = {
   name: "FlowSound",
-  version: "1.7.0",
-  tech: "Next.js 16 + React 19 + TypeScript + Tailwind CSS 4",
+  version: "2.0.0",
+  tech: "Tauri v2 (Rust) + Vite + React 19",
 } as const;
-
-// 分享链接：按歌曲来源平台生成（QQ 的 songmid、酷狗的 hash 拼到网易云链接是无效地址）
-export const SHARE_LINK = (song: { id: number; platform?: string; platformId?: string }): string => {
-  const platform = song.platform || "netease";
-  const pid = song.platformId || String(song.id);
-  if (platform === "qq") return `https://y.qq.com/n/ryqq/songDetail/${pid}`;
-  if (platform === "kugou") return `https://www.kugou.com/mixsong/${pid}.html`;
-  return `https://music.163.com/song?id=${song.id}`;
-};

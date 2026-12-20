@@ -14,6 +14,7 @@ export function cn(...inputs: ClassValue[]) {
 export function getCoverUrl(song: Song | null | undefined): string {
   if (!song) return "";
   const url = song.album?.picUrl || "";
+  if (url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:")) return url;
   return url.replace(/^http:/, "https:");
 }
 

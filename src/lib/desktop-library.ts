@@ -1,6 +1,4 @@
-"use client";
-
-import { getDesktop } from "./desktop";
+import { isTauri, readDiskLibrary, writeDiskLibrary } from "./backend";
 
 const LIBRARY_KEYS = [
   "flowsound_playlists",
@@ -43,48 +41,41 @@ export function flushDesktopLibrarySave() {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  const desktop = getDesktop();
-  if (!desktop?.writeLibrary) return;
+  if (!isTauri()) return;
   const snapshot = readLocalSnapshot();
   if (Object.keys(snapshot).length > 0) {
-    void desktop.writeLibrary(snapshot).catch(() => {});
+    void writeDiskLibrary(snapshot).catch(() => {});
   }
 }
 
 export function scheduleDesktopLibrarySave() {
-  if (typeof window === "undefined" || !getDesktop()?.writeLibrary) return;
+  if (typeof window === "undefined" || !isTauri()) return;
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushDesktopLibrarySave, 400);
+  saveTimer = setTimeout(flushDesktopLibrarySave, 350);
 }
 
 /**
- * 桌面端启动时同步本地文件（userData/library.json）与当前端口的 localStorage：
- * - 端口发生漂移（如 37120 被占切到 37121）导致 localStorage 为空时，自动从 library.json 恢复音乐库；
- * - 首次升级或本机已有数据时，立即把 localStorage 镜像写入 library.json。
+ * Tauri 桌面端启动时，同步 app_data_dir/library.json 与 WebView localStorage：
+ * 若首次从 Electron 1.7.0 迁移过来（localStorage 为空但 library.json 已有数据），自动无损恢复全部音乐库。
  */
 export async function initDesktopLibrarySync(onHydrated: () => void) {
-  if (initialized || typeof window === "undefined") return;
-  const desktop = getDesktop();
-  if (!desktop?.readLibrary || !desktop?.writeLibrary) return;
+  if (initialized || typeof window === "undefined" || !isTauri()) return;
   initialized = true;
-
   try {
-    const [disk, local] = [await desktop.readLibrary(), readLocalSnapshot()];
+    const [disk, local] = [await readDiskLibrary(), readLocalSnapshot()];
     const localHas = hasMeaningfulData(local);
     const diskHas = !!disk && hasMeaningfulData(disk);
 
     if (!localHas && diskHas && disk) {
       for (const key of LIBRARY_KEYS) {
         if (typeof disk[key] === "string") {
-          try {
-            localStorage.setItem(key, disk[key]);
-          } catch { /* ignore */ }
+          try { localStorage.setItem(key, disk[key]); } catch { /* ignore */ }
         }
       }
       window.dispatchEvent(new Event("flowsound:playlists-changed"));
       onHydrated();
     } else if (localHas) {
-      void desktop.writeLibrary(local).catch(() => {});
+      void writeDiskLibrary(local).catch(() => {});
     }
   } catch { /* ignore */ }
 }

@@ -1,0 +1,284 @@
+import { useState } from "react";
+import {
+  Compass,
+  Sparkles,
+  Radio,
+  Heart,
+  HardDrive,
+  Clock,
+  Ban,
+  ListMusic,
+  Plus,
+  Settings,
+  Sun,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Check,
+  X,
+} from "lucide-react";
+import { usePlayerStore } from "@/lib/store";
+import { isTauri, windowStartDragging } from "@/lib/backend";
+import type { AppRoute } from "@/lib/types";
+
+const DISCOVER_ITEMS: { route: AppRoute; label: string; icon: typeof Compass }[] = [
+  { route: "discover", label: "发现", icon: Compass },
+  { route: "daily", label: "每日推荐", icon: Sparkles },
+  { route: "roaming", label: "漫游电台", icon: Radio },
+];
+
+const LIBRARY_ITEMS: { route: AppRoute; label: string; icon: typeof Heart }[] = [
+  { route: "favorites", label: "我喜欢的", icon: Heart },
+  { route: "local", label: "本地音乐", icon: HardDrive },
+  { route: "history", label: "最近播放", icon: Clock },
+  { route: "blacklist", label: "黑名单", icon: Ban },
+];
+
+export function Sidebar() {
+  const route = usePlayerStore((s) => s.route);
+  const activePlaylistId = usePlayerStore((s) => s.activePlaylistId);
+  const navigate = usePlayerStore((s) => s.navigate);
+  const playlists = usePlayerStore((s) => s.playlists);
+  const createPlaylist = usePlayerStore((s) => s.createPlaylist);
+  const localCount = usePlayerStore((s) => s.localSongs.length);
+  const favCount = usePlayerStore((s) => s.favoriteSongs.length);
+  const theme = usePlayerStore((s) => s.theme);
+  const setTheme = usePlayerStore((s) => s.setTheme);
+
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem("flowsound_compact_nav") === "1"; } catch { return false; }
+  });
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+
+  const toggleCompact = () => {
+    const next = !compact;
+    setCompact(next);
+    try { localStorage.setItem("flowsound_compact_nav", next ? "1" : "0"); } catch { /* ignore */ }
+  };
+
+  const handleCreate = () => {
+    const created = createPlaylist(newName);
+    if (created) {
+      setNewName("");
+      setCreating(false);
+      navigate("playlist", { playlistId: created.id });
+    }
+  };
+
+  const navBtn = (active: boolean) =>
+    `w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
+      compact ? "justify-center px-0" : ""
+    } ${
+      active
+        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium"
+    }`;
+
+  return (
+    <aside
+      data-compact={compact}
+      className={`shrink-0 h-full flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-[width] duration-200 ${
+        compact ? "w-[62px]" : "w-[216px]"
+      }`}
+    >
+      {/* 顶部品牌栏（桌面端空白处可拖动窗口） */}
+      <div
+        className={`h-[52px] shrink-0 flex items-center ${compact ? "justify-center px-2" : "justify-between px-4"}`}
+        onMouseDown={(e) => {
+          if (!isTauri()) return;
+          if ((e.target as HTMLElement).closest("button")) return;
+          if (e.buttons === 1) void windowStartDragging();
+        }}
+      >
+        {!compact && (
+          <button
+            type="button"
+            onClick={() => navigate("discover")}
+            className="flex items-center gap-2.5 cursor-pointer group"
+          >
+            <img src="/icon-192.png" alt="FlowSound" className="size-6 rounded-md shadow-sm" />
+            <span className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
+              FlowSound
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={toggleCompact}
+          title={compact ? "展开侧栏" : "收起侧栏"}
+          aria-label={compact ? "展开侧栏" : "收起侧栏"}
+          className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+        >
+          {compact ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+        </button>
+      </div>
+
+      {/* 主导航滚动区 */}
+      <div className="flex-1 overflow-y-auto no-scrollbar px-2.5 py-2 space-y-5">
+        <section>
+          {!compact && (
+            <p className="px-2.5 mb-1.5 text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+              发现
+            </p>
+          )}
+          <div className="space-y-0.5">
+            {DISCOVER_ITEMS.map(({ route: r, label, icon: Icon }) => (
+              <button
+                key={r}
+                type="button"
+                title={label}
+                aria-current={route === r ? "page" : undefined}
+                onClick={() => navigate(r)}
+                className={navBtn(route === r)}
+              >
+                <Icon className="size-4 shrink-0" />
+                {!compact && <span className="truncate">{label}</span>}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          {!compact && (
+            <p className="px-2.5 mb-1.5 text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+              资料库
+            </p>
+          )}
+          <div className="space-y-0.5">
+            {LIBRARY_ITEMS.map(({ route: r, label, icon: Icon }) => {
+              const badge = r === "favorites" ? favCount : r === "local" ? localCount : 0;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  title={label}
+                  aria-current={route === r ? "page" : undefined}
+                  onClick={() => navigate(r)}
+                  className={navBtn(route === r)}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  {!compact && (
+                    <>
+                      <span className="truncate flex-1 text-left">{label}</span>
+                      {badge > 0 && (
+                        <span className="text-[11px] tabular-nums opacity-55">{badge}</span>
+                      )}
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 自建歌单 */}
+        {!compact && (
+          <section>
+            <div className="flex items-center justify-between px-2.5 mb-1.5">
+              <button
+                type="button"
+                onClick={() => navigate("playlist", { playlistId: null })}
+                className="text-[11px] font-medium tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                歌单 {playlists.length > 0 ? `· ${playlists.length}` : ""}
+              </button>
+              <button
+                type="button"
+                title="新建歌单"
+                onClick={() => setCreating((v) => !v)}
+                className="size-5 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Plus className="size-3.5" />
+              </button>
+            </div>
+
+            {creating && (
+              <div className="flex items-center gap-1 px-1 mb-1.5">
+                <input
+                  autoFocus
+                  type="text"
+                  value={newName}
+                  placeholder="新歌单名…"
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate();
+                    if (e.key === "Escape") { setCreating(false); setNewName(""); }
+                  }}
+                  className="flex-1 min-w-0 h-7 px-2 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleCreate}
+                  className="size-7 rounded-md grid place-items-center bg-[var(--accent)] text-white cursor-pointer"
+                  aria-label="确认创建"
+                >
+                  <Check className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setCreating(false); setNewName(""); }}
+                  className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  aria-label="取消"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-0.5">
+              {playlists.map((p) => {
+                const active = route === "playlist" && activePlaylistId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.name}
+                    onClick={() => navigate("playlist", { playlistId: p.id })}
+                    className={navBtn(active)}
+                  >
+                    <ListMusic className="size-3.5 shrink-0 opacity-75" />
+                    <span className="truncate flex-1 text-left">{p.name}</span>
+                    <span className="text-[11px] tabular-nums opacity-50">{p.songs.length}</span>
+                  </button>
+                );
+              })}
+              {playlists.length === 0 && !creating && (
+                <button
+                  type="button"
+                  onClick={() => setCreating(true)}
+                  className="w-full px-2.5 py-2 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] text-left cursor-pointer transition-colors"
+                >
+                  + 创建第一个歌单
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* 底部固定操作 */}
+      <div className="shrink-0 p-2.5 border-t border-[var(--border-subtle)] space-y-0.5">
+        <button
+          type="button"
+          title="音源与设置"
+          aria-current={route === "settings" ? "page" : undefined}
+          onClick={() => navigate("settings")}
+          className={navBtn(route === "settings")}
+        >
+          <Settings className="size-4 shrink-0" />
+          {!compact && <span>音源与设置</span>}
+        </button>
+        <button
+          type="button"
+          title={theme === "dark" ? "切换到浅色" : "切换到深色"}
+          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          className={navBtn(false)}
+        >
+          {theme === "dark" ? <Sun className="size-4 shrink-0" /> : <Moon className="size-4 shrink-0" />}
+          {!compact && <span>{theme === "dark" ? "浅色外观" : "深色外观"}</span>}
+        </button>
+      </div>
+    </aside>
+  );
+}

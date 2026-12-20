@@ -1,14 +1,11 @@
-"use client";
-
-import { getSongUrl, prefetchSongUrl } from "./api";
 import { lyricIndex } from "./lyric-time";
 import { songKey, isBlocked } from "./song-list";
 import { playbackStep } from "./playback-order";
+import { resolveSongAudio } from "./backend";
 import { usePlayerStore } from "./store";
 import { useToastStore } from "./toast-store";
 import { useEQStore } from "./eq-store";
-import { setupEQForElement, clearActiveEQFor, setEQBypass, applyBands, getAnalyser, probeCors } from "./equalizer";
-import { logError } from "./logger";
+import { setupEQForElement, clearActiveEQFor, setEQBypass, applyBands, getAnalyser } from "./equalizer";
 
 type SongStartCallback = (el: HTMLAudioElement) => void;
 type PlayStateCallback = (playing: boolean) => void;
@@ -25,6 +22,8 @@ interface StandbySlot {
   cleanup: () => void;
 }
 
+const LOAD_STALL_TIMEOUT_MS = 4200; // 4.2 秒起播看门狗：死链/限速卡住立刻放弃并切源或跳下一首
+
 function disposeElement(el: HTMLAudioElement, cleanup?: () => void) {
   cleanup?.();
   clearActiveEQFor(el);
@@ -35,7 +34,6 @@ function disposeElement(el: HTMLAudioElement, cleanup?: () => void) {
   } catch { /* ignore */ }
 }
 
-// 全局单例原生双轨音频引擎（直接管理 HTMLAudioElement，无第三方音频池耦合）
 class AudioPlayer {
   private static instance: AudioPlayer;
   private active: TrackSlot | null = null;
@@ -48,13 +46,13 @@ class AudioPlayer {
   private backgroundCheck?: ReturnType<typeof setInterval>;
   private preparedFor?: ReturnType<typeof usePlayerStore.getState>;
   private endTimeout: ReturnType<typeof setTimeout> | null = null;
+  private loadWatchdog: ReturnType<typeof setTimeout> | null = null;
 
   private songStartCallbacks = new Set<SongStartCallback>();
   private playStateCallbacks = new Set<PlayStateCallback>();
   private loadFailCallbacks = new Set<(url: string, position: number) => boolean>();
   private isSeeking = false;
 
-  // EQ 静音看门狗：跨域异常导致 Web Audio 无输出时自动回退直连播放
   private eqWatchdog: ReturnType<typeof setInterval> | null = null;
   private eqSilentCount = 0;
 
@@ -63,9 +61,7 @@ class AudioPlayer {
   private sleepGain = 1;
   private lastSpeed = 1;
   private pendingSeek = 0;
-
   private playToken = 0;
-  private loadRetryCount = 0;
 
   private constructor() {}
 
@@ -115,6 +111,13 @@ class AudioPlayer {
     return url === this.lastUrl && !!this.active && this.loaded;
   }
 
+  private clearLoadWatchdog() {
+    if (this.loadWatchdog) {
+      clearTimeout(this.loadWatchdog);
+      this.loadWatchdog = null;
+    }
+  }
+
   private discardStandby() {
     this.preparedFor = undefined;
     this.candidate = undefined;
@@ -126,10 +129,8 @@ class AudioPlayer {
 
   private prepareNext() {
     const state = usePlayerStore.getState();
-    const saveData = typeof navigator !== "undefined" &&
-      (navigator as Navigator & { connection?: { saveData: boolean } }).connection?.saveData;
     if (!state.isPlaying || state.isLoading || state.sleepAtEndOfTrack || state.playMode !== "list"
-      || useEQStore.getState().enabled || saveData) {
+      || useEQStore.getState().enabled) {
       this.discardStandby();
       return;
     }
@@ -142,12 +143,13 @@ class AudioPlayer {
     if (!track || !state.currentSong || songKey(track) === songKey(state.currentSong)) return;
     this.candidate = track;
     const token = this.playToken;
-    void getSongUrl(track.id, undefined, track.platform || "netease", track.platformId).then((url) => {
-      if (!url || token !== this.playToken || this.candidate !== track || !this.isPlaying()) return;
+    void resolveSongAudio(track, state.audioQuality).then((resolved) => {
+      if (!resolved?.url || token !== this.playToken || this.candidate !== track || !this.isPlaying()) return;
       const el = new Audio();
       el.preload = "auto";
+      el.crossOrigin = "anonymous";
       el.volume = 0;
-      const slot: StandbySlot = { url, el, ready: false, cleanup: () => {} };
+      const slot: StandbySlot = { url: resolved.url, el, ready: false, cleanup: () => {} };
       const onReady = () => { slot.ready = true; };
       const onError = () => {
         if (this.standby === slot) {
@@ -163,13 +165,14 @@ class AudioPlayer {
         el.removeEventListener("canplay", onReady);
         el.removeEventListener("error", onError);
       };
-      el.src = url;
+      el.src = resolved.url;
       el.load();
       this.standby = slot;
     }).catch(() => {});
   }
 
   private reset() {
+    this.clearLoadWatchdog();
     this.discardStandby();
     this.handingOff = false;
     this.playToken++;
@@ -183,42 +186,32 @@ class AudioPlayer {
     url: string,
     volume: number,
     speed: number,
-    opts?: { startAt?: number; isRetry?: boolean }
+    opts?: { startAt?: number }
   ) {
     const promoted = this.standby?.url === url && this.standby.ready
-      && !useEQStore.getState().enabled && !opts?.isRetry ? this.standby : null;
+      && !useEQStore.getState().enabled ? this.standby : null;
     if (promoted) {
       promoted.cleanup();
       this.standby = undefined;
       if (this.handingOff && this.active && this.isPlaying()) {
         const tail = this.active;
         this.active = null;
-        setTimeout(() => disposeElement(tail.el, tail.cleanup), 100);
+        setTimeout(() => disposeElement(tail.el, tail.cleanup), 80);
       }
     }
     this.reset();
     const playToken = this.playToken;
-    if (!opts?.isRetry) this.loadRetryCount = 0;
 
     this.lastUrl = url;
     this.lastVolume = volume;
     this.lastSpeed = speed;
     this.pendingSeek = opts?.startAt ?? 0;
 
+    const isLocalProxy = url.startsWith("http://127.0.0.1:") || url.startsWith("/");
     const eqEnabled = useEQStore.getState().enabled;
-    let useCors = false;
-    if (eqEnabled) {
-      useCors = await probeCors(url);
-      if (this.playToken !== playToken) return;
-      if (!useCors) {
-        try {
-          useToastStore.getState().showToast("当前音源不支持均衡器，已按原音质播放", "warning");
-        } catch { /* ignore */ }
-      }
-    }
+    const useCors = isLocalProxy || eqEnabled;
 
     const isCurrent = () => this.playToken === playToken;
-    let prefetched = false;
     let handledLoad = false;
 
     const el = promoted ? promoted.el : new Audio();
@@ -229,15 +222,30 @@ class AudioPlayer {
     el.volume = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
     el.playbackRate = this.lastSpeed;
 
+    const failFast = () => {
+      if (!isCurrent()) return;
+      this.clearLoadWatchdog();
+      const pos = this.pendingSeek || this.getCurrentTime();
+      this.reset();
+      const state = usePlayerStore.getState();
+      if (state.isLoading) return;
+      for (const cb of this.loadFailCallbacks) {
+        if (cb(url, pos)) return;
+      }
+      state.setPlaying(false);
+      useToastStore.getState().showToast("音频加载超时或失败，已跳过", "warning");
+    };
+
     const handleLoaded = () => {
       if (!isCurrent() || handledLoad) return;
       handledLoad = true;
       this.loaded = true;
+      this.clearLoadWatchdog();
       const d = el.duration || 0;
       const state = usePlayerStore.getState();
       if (Number.isFinite(d) && d > 0) state.setDuration(d);
       const meta = state.currentSong;
-      state.setTrialClip(!!meta?.duration && Number.isFinite(d) && d > 0 && d < (meta.duration / 1000) * 0.9);
+      state.setTrialClip(!!meta?.duration && Number.isFinite(d) && d > 0 && d < (meta.duration / 1000) * 0.88);
       if (this.pendingSeek > 0) {
         const target = Number.isFinite(d) && d > 0 && this.pendingSeek >= d ? 0 : this.pendingSeek;
         this.pendingSeek = 0;
@@ -255,21 +263,9 @@ class AudioPlayer {
       this.startTimeUpdate();
       this.notifyPlayState(true);
       this.notifySongStart();
-      const state = usePlayerStore.getState();
-      if (!prefetched && state.playMode === "list" && !state.sleepAtEndOfTrack) {
-        prefetched = true;
-        const explicit = state.queue.length > 1;
-        const list = explicit ? state.queue : state.sourceList;
-        const index = explicit ? state.queueIndex : state.sourceIndex;
-        for (let i = 1; index >= 0 && i < list.length; i++) {
-          if (!explicit && index + i >= list.length) break;
-          const track = list[(index + i) % list.length];
-          if (track.fee === 1 || isBlocked(track, state.blacklist)) continue;
-          prefetchSongUrl(track);
-          break;
-        }
+      if (useCors && useEQStore.getState().enabled) {
+        this.setupEQ();
       }
-      if (useCors) this.setupEQ();
     };
 
     const handlePause = () => {
@@ -312,29 +308,12 @@ class AudioPlayer {
         } else {
           state.nextSong(true);
         }
-      }, this.standby ? 0 : 100);
+      }, this.standby ? 0 : 80);
     };
 
     const handleError = () => {
       if (!isCurrent()) return;
-      logError("Audio load error:", el.error?.message || el.error?.code || "unknown");
-      const pos = this.pendingSeek || this.getCurrentTime();
-      if (this.loadRetryCount < 1) {
-        this.loadRetryCount++;
-        setTimeout(() => {
-          if (!isCurrent()) return;
-          void this.play(url, this.lastVolume, this.lastSpeed, { startAt: pos, isRetry: true });
-        }, 600);
-        return;
-      }
-      this.reset();
-      const state = usePlayerStore.getState();
-      if (state.isLoading) return;
-      for (const cb of this.loadFailCallbacks) {
-        if (cb(url, pos)) return;
-      }
-      state.setPlaying(false);
-      useToastStore.getState().showToast("歌曲加载失败，请切换音质或稍后重试", "error");
+      failFast();
     };
 
     el.addEventListener("loadedmetadata", handleLoaded);
@@ -360,12 +339,14 @@ class AudioPlayer {
     if (promoted) {
       handleLoaded();
     } else {
+      // 起播超时看门狗：死链卡死 4.2 秒直接触发 failFast 跳过
+      this.loadWatchdog = setTimeout(() => {
+        if (isCurrent() && !handledLoad) failFast();
+      }, LOAD_STALL_TIMEOUT_MS);
       el.src = url;
       el.load();
     }
   }
-
-  // ===== EQ 接入 =====
 
   private setupEQ(): boolean {
     if (!this.active) return false;
@@ -376,19 +357,8 @@ class AudioPlayer {
   }
 
   async enableEQNow() {
-    const url = this.lastUrl;
-    if (!this.active || !url) return;
+    if (!this.active || !this.lastUrl) return;
     if (this.setupEQ()) return;
-
-    const token = this.playToken;
-    const ok = await probeCors(url);
-    if (this.playToken !== token || !useEQStore.getState().enabled) return;
-    if (!ok) {
-      useEQStore.setState({ enabled: false });
-      try { localStorage.setItem("flowsound_eq_enabled", "0"); } catch { /* ignore */ }
-      try { useToastStore.getState().showToast("当前音源不支持均衡器，已关闭均衡器", "warning"); } catch { /* ignore */ }
-      return;
-    }
     this.restartCurrent();
   }
 
@@ -404,11 +374,7 @@ class AudioPlayer {
       }
       const buf = new Uint8Array(analyser.frequencyBinCount);
       analyser.getByteFrequencyData(buf);
-      let hasSignal = false;
-      for (let i = 0; i < buf.length; i++) {
-        if (buf[i] > 0) { hasSignal = true; break; }
-      }
-      if (hasSignal) {
+      if (buf.some((v) => v > 0)) {
         this.eqSilentCount = 0;
         return;
       }
@@ -417,7 +383,6 @@ class AudioPlayer {
         this.stopEQWatchdog();
         useEQStore.setState({ enabled: false });
         try { localStorage.setItem("flowsound_eq_enabled", "0"); } catch { /* ignore */ }
-        try { useToastStore.getState().showToast("当前音源不支持均衡器，已自动关闭", "warning"); } catch { /* ignore */ }
         this.restartCurrent();
       }
     }, 500);
@@ -432,10 +397,8 @@ class AudioPlayer {
   }
 
   restartCurrent() {
-    const url = this.lastUrl;
-    if (!url || !this.active) return;
-    const pos = this.getCurrentTime();
-    void this.play(url, this.lastVolume, this.lastSpeed, { startAt: pos });
+    if (!this.lastUrl || !this.active) return;
+    void this.play(this.lastUrl, this.lastVolume, this.lastSpeed, { startAt: this.getCurrentTime() });
   }
 
   getCurrentTime(): number {
@@ -458,9 +421,8 @@ class AudioPlayer {
     if (!playing) this.resume();
   }
 
-  // ===== 基础控制 =====
-
   pause() {
+    this.clearLoadWatchdog();
     this.discardStandby();
     this.handingOff = false;
     if (this.endTimeout) {
@@ -486,7 +448,6 @@ class AudioPlayer {
         if (name === "AbortError") return;
         const state = usePlayerStore.getState();
         if (!state.isPlaying || state.isLoading) return;
-        logError("Audio play error:", err);
         this.stopTimeUpdate();
         this.notifyPlayState(false);
         state.setPlaying(false);
@@ -553,14 +514,13 @@ class AudioPlayer {
     }, 2000);
 
     let lastStoreUpdate = 0;
-    const STORE_UPDATE_INTERVAL = 250;
+    const STORE_UPDATE_INTERVAL = 200;
 
     const update = () => {
       if (!this.active || !this.isUpdating) {
         this.isUpdating = false;
         return;
       }
-
       try {
         const el = this.active.el;
         const time = el.currentTime;

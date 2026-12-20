@@ -46,8 +46,8 @@ function song(value: unknown): Song {
   const { id, name, artists, album, duration = 0, fee, platform, platformId, qualities, mvId } = value;
   check(integer(id) && typeof name === "string" && !!name.trim() && Array.isArray(artists));
   check(integer(duration) && (fee == null || integer(fee)) && (mvId == null || integer(mvId)));
-  check(platform === undefined || platform === "netease" || platform === "qq" || platform === "kugou");
-  check(platformId === undefined || (typeof platformId === "string" && /^[a-zA-Z0-9]{1,128}$/.test(platformId)));
+  check(platform === undefined || platform === "netease" || platform === "qq" || platform === "kugou" || platform === "local" || platform === "custom");
+  check(platformId === undefined || (typeof platformId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(platformId)));
   check(!platform || platform === "netease" || platformId);
   check(qualities === undefined || (Array.isArray(qualities) && qualities.every(
     (q) => q === "smooth" || q === "standard" || q === "high" || q === "lossless"

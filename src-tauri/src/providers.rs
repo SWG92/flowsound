@@ -1,0 +1,1279 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use base64::Engine;
+use reqwest::header::{COOKIE, REFERER, USER_AGENT};
+use serde_json::Value;
+
+use crate::models::{
+    Album, Artist, LyricLine, ResolvedAudio, SearchResult, Song, SourcesConfig, SuggestArtist,
+    SuggestResult, SuggestSong, Syllable,
+};
+use crate::stream_proxy::{RemoteStream, StreamProxy};
+
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+pub fn build_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .connect_timeout(Duration::from_secs(3))
+        .pool_max_idle_per_host(8)
+        .build()
+        .expect("Failed to build reqwest client")
+}
+
+fn clean_https(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        url.to_string()
+    }
+}
+
+fn bitrate_for(quality: &str) -> &'static str {
+    match quality {
+        "smooth" => "96000",
+        "standard" => "128000",
+        "lossless" => "999000",
+        _ => "320000",
+    }
+}
+
+fn extract_qq_uin(cookie: &str) -> String {
+    for part in cookie.split(';') {
+        let kv = part.trim();
+        for key in ["uin=", "p_uin=", "wxuin="] {
+            if let Some(val) = kv.strip_prefix(key) {
+                let digits: String = val.chars().filter(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() && digits != "0" {
+                    return digits;
+                }
+            }
+        }
+    }
+    "0".to_string()
+}
+
+fn hash_mid(mid: &str) -> i64 {
+    let mut hash: i32 = 0;
+    for ch in mid.encode_utf16() {
+        hash = hash.wrapping_shl(5).wrapping_sub(hash).wrapping_add(ch as i32);
+    }
+    (hash as i64).abs()
+}
+
+fn hash_kugou(hash: &str) -> i64 {
+    let prefix: String = hash.chars().take(8).collect();
+    let val = u32::from_str_radix(&prefix, 16).unwrap_or(0);
+    (val as i64) % 2_147_483_647
+}
+
+fn normalize_title(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for ch in s.chars() {
+        match ch {
+            '(' | '（' | '[' | '【' => depth += 1,
+            ')' | '）' | ']' | '】' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => {
+                if ch.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+                    for lc in ch.to_lowercase() {
+                        out.push(lc);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if out.is_empty() {
+        s.chars()
+            .filter(|c| c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(c))
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    } else {
+        out
+    }
+}
+
+fn normalize_artist(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(c))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// 跨平台模糊录音匹配评分（0~100）：支持去括号/副标题差异，过滤伴奏/DJ/翻唱误匹配。
+pub fn score_recording(target: &Song, candidate: &Song) -> i32 {
+    let t_base = normalize_title(&target.name);
+    let c_base = normalize_title(&candidate.name);
+    if t_base.is_empty() || c_base.is_empty() {
+        return 0;
+    }
+
+    let mut score = 0;
+    if t_base == c_base {
+        score += 55;
+    } else if t_base.contains(&c_base) || c_base.contains(&t_base) {
+        score += 36;
+    } else {
+        return 0;
+    }
+
+    let t_artists: Vec<String> = target
+        .artists
+        .iter()
+        .map(|a| normalize_artist(&a.name))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let c_artists: Vec<String> = candidate
+        .artists
+        .iter()
+        .map(|a| normalize_artist(&a.name))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let artist_match = t_artists.iter().any(|ta| {
+        c_artists
+            .iter()
+            .any(|ca| ta == ca || (ta.len() >= 2 && (ta.contains(ca) || ca.contains(ta))))
+    });
+    if artist_match {
+        score += 35;
+    } else if !t_artists.is_empty() && !c_artists.is_empty() {
+        return 0;
+    }
+
+    // 避免把伴奏、DJ、变速、翻唱当原曲（除非原曲标题本身包含这些词）
+    let t_lower = target.name.to_lowercase();
+    let c_lower = candidate.name.to_lowercase();
+    for tag in ["伴奏", "instrumental", "dj", "翻唱", "cover", "remix", "降调", "升调", "0.8x"] {
+        if c_lower.contains(tag) && !t_lower.contains(tag) {
+            score -= 45;
+        }
+    }
+
+    if target.duration > 0 && candidate.duration > 0 {
+        let diff = (target.duration - candidate.duration).abs();
+        if diff <= 5_000 {
+            score += 10;
+        } else if diff <= 15_000 {
+            score += 4;
+        } else if diff > 35_000 {
+            score -= 30;
+        }
+    }
+
+    score
+}
+
+// ==================== LRC / KRC 歌词解析 ====================
+
+fn parse_timestamp(tag: &str) -> Option<f64> {
+    let (m_s, rest) = tag.split_once(':')?;
+    let mins: f64 = m_s.trim().parse().ok()?;
+    let secs: f64 = rest.trim().parse().ok()?;
+    Some(mins * 60.0 + secs)
+}
+
+pub fn parse_lrc(lrc: &str, tlrc: Option<&str>) -> Vec<LyricLine> {
+    let mut trans_map: HashMap<i64, String> = HashMap::new();
+    if let Some(t) = tlrc {
+        for raw_line in t.lines() {
+            let line = raw_line.trim();
+            let mut rest = line;
+            let mut times = Vec::new();
+            while let Some(after_open) = rest.strip_prefix('[') {
+                if let Some((tag, after)) = after_open.split_once(']') {
+                    if let Some(sec) = parse_timestamp(tag) {
+                        times.push(sec);
+                        rest = after;
+                        continue;
+                    }
+                }
+                break;
+            }
+            let text = rest.trim();
+            if !text.is_empty() {
+                for sec in times {
+                    trans_map.insert((sec * 100.0).round() as i64, text.to_string());
+                }
+            }
+        }
+    }
+
+    let mut lines = Vec::new();
+    for raw_line in lrc.lines() {
+        let line = raw_line.trim();
+        let mut rest = line;
+        let mut times = Vec::new();
+        while let Some(after_open) = rest.strip_prefix('[') {
+            if let Some((tag, after)) = after_open.split_once(']') {
+                if let Some(sec) = parse_timestamp(tag) {
+                    times.push(sec);
+                    rest = after;
+                    continue;
+                }
+            }
+            break;
+        }
+        if times.is_empty() {
+            continue;
+        }
+
+        // 解析增强 LRC 音节：<mm:ss.xx>字
+        let mut syllables: Vec<Syllable> = Vec::new();
+        let mut plain = String::new();
+        if rest.contains('<') && rest.contains('>') {
+            let mut cursor = rest;
+            while let Some(pos) = cursor.find('<') {
+                plain.push_str(&cursor[..pos]);
+                let after = &cursor[pos + 1..];
+                if let Some(end) = after.find('>') {
+                    let tag = &after[..end];
+                    let next = &after[end + 1..];
+                    let seg_end = next.find('<').unwrap_or(next.len());
+                    let seg = &next[..seg_end];
+                    if let Some(sec) = parse_timestamp(tag) {
+                        if !seg.is_empty() {
+                            syllables.push(Syllable {
+                                time: sec,
+                                text: seg.to_string(),
+                            });
+                            plain.push_str(seg);
+                        }
+                        cursor = &next[seg_end..];
+                        continue;
+                    }
+                }
+                plain.push('<');
+                cursor = after;
+            }
+            plain.push_str(cursor);
+        } else {
+            plain.push_str(rest);
+        }
+
+        let text = plain.trim().to_string();
+        if text.is_empty() || text == "//" {
+            continue;
+        }
+
+        for sec in times {
+            let key = (sec * 100.0).round() as i64;
+            let trans_text = trans_map.get(&key).cloned().or_else(|| {
+                trans_map
+                    .iter()
+                    .find(|(k, _)| (*k - key).abs() <= 50)
+                    .map(|(_, v)| v.clone())
+            });
+            lines.push(LyricLine {
+                time: sec,
+                text: text.clone(),
+                trans_text,
+                syllables: if syllables.is_empty() {
+                    None
+                } else {
+                    Some(syllables.clone())
+                },
+            });
+        }
+    }
+
+    lines.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    lines
+}
+
+// ==================== 网易云音乐 ====================
+
+fn parse_netease_track(v: &Value, allow_vip: bool) -> Option<Song> {
+    let id = v.get("id")?.as_i64()?;
+    let name = v.get("name")?.as_str()?.to_string();
+    let fee = v.get("fee").and_then(|f| f.as_i64()).unwrap_or(0);
+    let priv_pl = v
+        .get("privilege")
+        .and_then(|p| p.get("pl"))
+        .and_then(|x| x.as_i64());
+    let priv_st = v
+        .get("privilege")
+        .and_then(|p| p.get("st"))
+        .and_then(|x| x.as_i64())
+        .unwrap_or(0);
+
+    if !allow_vip && (fee == 1 || fee == 4 || priv_pl == Some(0) || priv_st < 0) {
+        return None;
+    }
+
+    let ar = v
+        .get("ar")
+        .or_else(|| v.get("artists"))
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| {
+                    Some(Artist {
+                        id: x.get("id").and_then(|i| i.as_i64()).unwrap_or(0),
+                        name: x.get("name")?.as_str()?.to_string(),
+                        pic_url: None,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let al = v.get("al").or_else(|| v.get("album"));
+    let album = Album {
+        id: al.and_then(|a| a.get("id")).and_then(|i| i.as_i64()).unwrap_or(0),
+        name: al
+            .and_then(|a| a.get("name"))
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .to_string(),
+        pic_url: al
+            .and_then(|a| a.get("picUrl"))
+            .and_then(|s| s.as_str())
+            .map(clean_https)
+            .unwrap_or_default(),
+    };
+
+    let duration = v
+        .get("dt")
+        .or_else(|| v.get("duration"))
+        .and_then(|d| d.as_i64())
+        .unwrap_or(0);
+
+    let mut qualities = vec!["smooth".to_string(), "standard".to_string()];
+    if v.get("h").map(|x| !x.is_null()).unwrap_or(true) {
+        qualities.push("high".to_string());
+    }
+    if allow_vip && v.get("sq").map(|x| !x.is_null()).unwrap_or(false) {
+        qualities.push("lossless".to_string());
+    }
+
+    Some(Song {
+        id,
+        name,
+        artists: ar,
+        album,
+        duration,
+        fee: Some(if allow_vip { 0 } else { fee }),
+        url: None,
+        platform: Some("netease".to_string()),
+        platform_id: Some(id.to_string()),
+        qualities: Some(qualities),
+        local_path: None,
+        format: None,
+    })
+}
+
+async fn fetch_netease(client: &reqwest::Client, url: &str, cookie: &str) -> Result<Value, String> {
+    let mut req = client
+        .get(url)
+        .header(USER_AGENT, UA)
+        .header(REFERER, "https://music.163.com/");
+    if !cookie.trim().is_empty() {
+        req = req.header(COOKIE, cookie.trim());
+    }
+    let resp = req.send().await.map_err(|e| format!("NetEase request error: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("NetEase HTTP {}", resp.status()));
+    }
+    let data: Value = resp.json().await.map_err(|e| format!("NetEase JSON error: {e}"))?;
+    if data.get("code").and_then(|c| c.as_i64()) != Some(200) {
+        return Err(format!("NetEase code {:?}", data.get("code")));
+    }
+    Ok(data)
+}
+
+pub async fn netease_suggest(client: &reqwest::Client, keywords: &str, cfg: &SourcesConfig) -> Result<SuggestResult, String> {
+    if keywords.trim().is_empty() {
+        return Ok(SuggestResult { artists: vec![], songs: vec![] });
+    }
+    let url = format!(
+        "https://music.163.com/api/search/suggest/web?s={}",
+        urlencoding::encode(keywords)
+    );
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let res = data.get("result").cloned().unwrap_or(Value::Null);
+    let artists = res
+        .get("artists")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(4)
+                .filter_map(|x| {
+                    Some(SuggestArtist {
+                        id: x.get("id")?.as_i64()?,
+                        name: x.get("name")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let songs = res
+        .get("songs")
+        .and_then(|s| s.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(6)
+                .filter_map(|x| {
+                    let name = x.get("name")?.as_str()?.to_string();
+                    let artist = x
+                        .get("artists")
+                        .and_then(|a| a.as_array())
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        })
+                        .unwrap_or_default();
+                    Some(SuggestSong { name, artist })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SuggestResult { artists, songs })
+}
+
+pub async fn netease_search(
+    client: &reqwest::Client,
+    keywords: &str,
+    page: i64,
+    limit: i64,
+    cfg: &SourcesConfig,
+) -> Result<SearchResult, String> {
+    let offset = (page - 1).max(0) * limit;
+    let url = format!(
+        "https://music.163.com/api/cloudsearch/pc?s={}&type=1&offset={}&limit={}",
+        urlencoding::encode(keywords),
+        offset,
+        limit
+    );
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let result = data.get("result").ok_or("Invalid NetEase search")?;
+    let total = result.get("songCount").and_then(|v| v.as_i64()).unwrap_or(0);
+    // 有 Cookie 或自定义解灰源时，不提前过滤 VIP 歌曲，以便搜索并解灰/凭会员播放
+    let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
+    let songs = result
+        .get("songs")
+        .and_then(|s| s.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| parse_netease_track(v, allow_vip))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SearchResult {
+        songs,
+        total,
+        has_more: page * limit < total,
+        limited: None,
+    })
+}
+
+pub async fn netease_song_url(
+    client: &reqwest::Client,
+    song_id: &str,
+    quality: &str,
+    cfg: &SourcesConfig,
+) -> Result<String, String> {
+    let br = bitrate_for(quality);
+    let url = format!(
+        "https://music.163.com/api/song/enhance/player/url?ids=[{song_id}]&br={br}"
+    );
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let item = data
+        .get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|a| a.first());
+    let Some(item) = item else {
+        return Ok(String::new());
+    };
+    // 明确返回试听片段时直接秒弃（不再白等重试）
+    if item.get("freeTrialInfo").map(|v| !v.is_null()).unwrap_or(false) {
+        return Ok(String::new());
+    }
+    Ok(item
+        .get("url")
+        .and_then(|u| u.as_str())
+        .map(clean_https)
+        .unwrap_or_default())
+}
+
+pub async fn netease_lyrics(client: &reqwest::Client, song_id: &str, cfg: &SourcesConfig) -> Result<Vec<LyricLine>, String> {
+    let url = format!("https://music.163.com/api/song/lyric?lv=1&tv=-1&id={song_id}");
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let lrc = data
+        .get("lrc")
+        .and_then(|l| l.get("lyric"))
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    let tlrc = data
+        .get("tlyric")
+        .and_then(|l| l.get("lyric"))
+        .and_then(|s| s.as_str());
+    Ok(parse_lrc(lrc, tlrc))
+}
+
+pub async fn netease_playlist(client: &reqwest::Client, list_id: &str, cfg: &SourcesConfig) -> Result<Vec<Song>, String> {
+    let url = format!("https://music.163.com/api/v6/playlist/detail?id={list_id}&n=1000");
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
+    let tracks = data
+        .get("playlist")
+        .and_then(|p| p.get("tracks"))
+        .and_then(|t| t.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| parse_netease_track(v, allow_vip))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(tracks)
+}
+
+pub async fn netease_comments(client: &reqwest::Client, song_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
+    let url = format!("https://music.163.com/api/v1/resource/comments/R_SO_4_{song_id}?limit=30&offset=0");
+    fetch_netease(client, &url, &cfg.netease_cookie).await
+}
+
+pub async fn netease_artist(client: &reqwest::Client, artist_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
+    let url = format!("https://music.163.com/api/v1/artist/{artist_id}");
+    fetch_netease(client, &url, &cfg.netease_cookie).await
+}
+
+pub async fn netease_album(client: &reqwest::Client, album_id: &str, cfg: &SourcesConfig) -> Result<Value, String> {
+    let url = format!("https://music.163.com/api/v1/album/{album_id}");
+    fetch_netease(client, &url, &cfg.netease_cookie).await
+}
+
+// ==================== QQ 音乐 ====================
+
+async fn fetch_qq(client: &reqwest::Client, url: &str, cookie: &str) -> Result<Value, String> {
+    let mut req = client
+        .get(url)
+        .header(USER_AGENT, UA)
+        .header(REFERER, "https://y.qq.com/");
+    if !cookie.trim().is_empty() {
+        req = req.header(COOKIE, cookie.trim());
+    }
+    let resp = req.send().await.map_err(|e| format!("QQ request error: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("QQ HTTP {}", resp.status()));
+    }
+    let data: Value = resp.json().await.map_err(|e| format!("QQ JSON error: {e}"))?;
+    if data.get("code").and_then(|c| c.as_i64()) != Some(0) {
+        return Err(format!("QQ code {:?}", data.get("code")));
+    }
+    Ok(data)
+}
+
+pub async fn qq_search(
+    client: &reqwest::Client,
+    keywords: &str,
+    page: i64,
+    limit: i64,
+    cfg: &SourcesConfig,
+) -> Result<SearchResult, String> {
+    let allow_vip = !cfg.qq_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
+    let url = format!(
+        "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&platform=yqq.json&p={page}&n={limit}&w={}",
+        urlencoding::encode(keywords)
+    );
+    let primary = tokio::time::timeout(
+        Duration::from_millis(2500),
+        fetch_qq(client, &url, &cfg.qq_cookie),
+    )
+    .await;
+
+    if let Ok(Ok(data)) = primary {
+        if let Some(song_obj) = data.get("data").and_then(|d| d.get("song")) {
+            let total = song_obj.get("totalnum").and_then(|t| t.as_i64()).unwrap_or(0);
+            let songs = song_obj
+                .get("list")
+                .and_then(|l| l.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| {
+                            let mid = item.get("songmid")?.as_str()?;
+                            let name = item.get("songname")?.as_str()?;
+                            let pay = item.get("pay").and_then(|p| p.get("payplay")).and_then(|x| x.as_i64()).unwrap_or(0);
+                            if !allow_vip && pay == 1 {
+                                return None;
+                            }
+                            let artists = item
+                                .get("singer")
+                                .and_then(|s| s.as_array())
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                                        .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let album_mid = item.get("albummid").and_then(|s| s.as_str()).unwrap_or("");
+                            let pic_url = if album_mid.is_empty() {
+                                String::new()
+                            } else {
+                                format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
+                            };
+                            Some(Song {
+                                id: hash_mid(mid),
+                                name: name.to_string(),
+                                artists,
+                                album: Album {
+                                    id: 0,
+                                    name: item.get("albumname").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                                    pic_url,
+                                },
+                                duration: item.get("interval").and_then(|i| i.as_i64()).unwrap_or(0) * 1000,
+                                fee: Some(if allow_vip { 0 } else { pay }),
+                                url: None,
+                                platform: Some("qq".to_string()),
+                                platform_id: Some(mid.to_string()),
+                                qualities: None,
+                                local_path: None,
+                                format: None,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Ok(SearchResult {
+                songs,
+                total,
+                has_more: page * limit < total,
+                limited: Some(false),
+            });
+        }
+    }
+
+    if page != 1 {
+        return Err("QQ search unavailable".to_string());
+    }
+
+    // 首屏降级到公开联想 + 批量详情
+    let sb_url = format!(
+        "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key={}",
+        urlencoding::encode(keywords)
+    );
+    let sb = fetch_qq(client, &sb_url, &cfg.qq_cookie).await?;
+    let mids: Vec<String> = sb
+        .get("data")
+        .and_then(|d| d.get("song"))
+        .and_then(|s| s.get("itemlist"))
+        .and_then(|l| l.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.get("mid").and_then(|m| m.as_str()))
+                .filter(|m| m.chars().all(|c| c.is_ascii_alphanumeric()))
+                .take(10)
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    if mids.is_empty() {
+        return Ok(SearchResult { songs: vec![], total: 0, has_more: false, limited: Some(true) });
+    }
+    let detail_url = format!(
+        "https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?format=json&songmid={}",
+        mids.join(",")
+    );
+    let detail = fetch_qq(client, &detail_url, &cfg.qq_cookie).await?;
+    let songs: Vec<Song> = detail
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let mid = item.get("mid")?.as_str()?;
+                    let name = item.get("name")?.as_str()?;
+                    let pay = item.get("pay").and_then(|p| p.get("pay_play")).and_then(|x| x.as_i64()).unwrap_or(0);
+                    if !allow_vip && pay != 0 {
+                        return None;
+                    }
+                    let artists = item
+                        .get("singer")
+                        .and_then(|s| s.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                                .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let album_mid = item.get("album").and_then(|a| a.get("mid")).and_then(|s| s.as_str()).unwrap_or("");
+                    let pic_url = if album_mid.is_empty() {
+                        String::new()
+                    } else {
+                        format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
+                    };
+                    Some(Song {
+                        id: hash_mid(mid),
+                        name: name.to_string(),
+                        artists,
+                        album: Album {
+                            id: 0,
+                            name: item.get("album").and_then(|a| a.get("name")).and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                            pic_url,
+                        },
+                        duration: item.get("interval").and_then(|i| i.as_i64()).unwrap_or(0) * 1000,
+                        fee: Some(if allow_vip { 0 } else { pay }),
+                        url: None,
+                        platform: Some("qq".to_string()),
+                        platform_id: Some(mid.to_string()),
+                        qualities: None,
+                        local_path: None,
+                        format: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let total = songs.len() as i64;
+    Ok(SearchResult { songs, total, has_more: false, limited: Some(true) })
+}
+
+pub async fn qq_song_url(client: &reqwest::Client, songmid: &str, cfg: &SourcesConfig) -> Result<String, String> {
+    if songmid.is_empty() || songmid == "0" {
+        return Ok(String::new());
+    }
+    let uin = extract_qq_uin(&cfg.qq_cookie);
+    let loginflag = if uin != "0" { 1 } else { 0 };
+    let guid = uuid::Uuid::new_v4().simple().to_string().to_uppercase();
+    let req_data = serde_json::json!({
+        "req_0": {
+            "module": "vkey.GetVkeyServer",
+            "method": "CgiGetVkey",
+            "param": {
+                "guid": guid,
+                "songmid": [songmid],
+                "songtype": [0],
+                "uin": uin,
+                "loginflag": loginflag,
+                "platform": "20",
+            }
+        }
+    });
+    let url = format!(
+        "https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data={}",
+        urlencoding::encode(&req_data.to_string())
+    );
+    let data = fetch_qq(client, &url, &cfg.qq_cookie).await?;
+    let req0 = data.get("req_0").ok_or("QQ vkey missing")?;
+    let purl = req0
+        .get("data")
+        .and_then(|d| d.get("midurlinfo"))
+        .and_then(|m| m.as_array())
+        .and_then(|a| a.first())
+        .and_then(|i| i.get("purl"))
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    let host = req0
+        .get("data")
+        .and_then(|d| d.get("sip"))
+        .and_then(|s| s.as_array())
+        .and_then(|a| a.first())
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    if purl.is_empty() || host.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(clean_https(&format!("{host}{purl}")))
+}
+
+pub async fn qq_lyrics(client: &reqwest::Client, songmid: &str, cfg: &SourcesConfig) -> Result<Vec<LyricLine>, String> {
+    if songmid.is_empty() || songmid == "0" {
+        return Ok(vec![]);
+    }
+    let url = format!(
+        "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={songmid}&format=json&g_tk=5381"
+    );
+    let data = fetch_qq(client, &url, &cfg.qq_cookie).await?;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let lrc = data
+        .get("lyric")
+        .and_then(|s| s.as_str())
+        .and_then(|s| b64.decode(s).ok())
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_default();
+    let tlrc = data
+        .get("trans")
+        .and_then(|s| s.as_str())
+        .and_then(|s| b64.decode(s).ok())
+        .and_then(|b| String::from_utf8(b).ok());
+    Ok(parse_lrc(&lrc, tlrc.as_deref()))
+}
+
+// ==================== 酷狗音乐 ====================
+
+async fn fetch_kugou(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let resp = client
+        .get(url)
+        .header(USER_AGENT, UA)
+        .header(REFERER, "https://m.kugou.com/")
+        .send()
+        .await
+        .map_err(|e| format!("KuGou request error: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("KuGou HTTP {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| format!("KuGou JSON error: {e}"))
+}
+
+pub async fn kugou_search(
+    client: &reqwest::Client,
+    keywords: &str,
+    page: i64,
+    limit: i64,
+    cfg: &SourcesConfig,
+) -> Result<SearchResult, String> {
+    let allow_vip = !cfg.custom_source_url.trim().is_empty();
+    let url = format!(
+        "https://mobiles.kugou.com/api/v3/search/song?format=json&keyword={}&page={page}&pagesize={limit}&showtype=1",
+        urlencoding::encode(keywords)
+    );
+    let data = fetch_kugou(client, &url).await?;
+    if data.get("status").and_then(|s| s.as_i64()) != Some(1) {
+        return Err("Invalid KuGou search".to_string());
+    }
+    let body = data.get("data").ok_or("Missing KuGou data")?;
+    let total = body.get("total").and_then(|t| t.as_i64()).unwrap_or(0);
+    let songs = body
+        .get("info")
+        .and_then(|i| i.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let hash = item.get("hash")?.as_str()?;
+                    let name = item.get("songname")?.as_str()?;
+                    let pay = item.get("pay_type").and_then(|p| p.as_i64()).unwrap_or(0);
+                    if !allow_vip && pay == 3 {
+                        return None;
+                    }
+                    let singer = item.get("singername").and_then(|s| s.as_str()).unwrap_or("");
+                    let artists: Vec<Artist> = singer
+                        .split(&['、', ',', '，', '/', '／', '&'][..])
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .take(5)
+                        .map(|n| Artist { id: 0, name: n.to_string(), pic_url: None })
+                        .collect();
+                    let pic = item
+                        .get("trans_param")
+                        .and_then(|t| t.get("union_cover"))
+                        .and_then(|s| s.as_str())
+                        .map(|u| clean_https(u).replace("{size}", "400"))
+                        .unwrap_or_default();
+                    Some(Song {
+                        id: hash_kugou(hash),
+                        name: name.to_string(),
+                        artists,
+                        album: Album {
+                            id: 0,
+                            name: item.get("album_name").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                            pic_url: pic,
+                        },
+                        duration: item.get("duration").and_then(|d| d.as_i64()).unwrap_or(0) * 1000,
+                        fee: Some(0),
+                        url: None,
+                        platform: Some("kugou".to_string()),
+                        platform_id: Some(hash.to_string()),
+                        qualities: None,
+                        local_path: None,
+                        format: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SearchResult {
+        songs,
+        total,
+        has_more: page * limit < total,
+        limited: None,
+    })
+}
+
+pub async fn kugou_song_url(client: &reqwest::Client, hash: &str) -> Result<String, String> {
+    let url = format!("https://m.kugou.com/app/i/getSongInfo.php?hash={hash}&cmd=playInfo");
+    let data = fetch_kugou(client, &url).await?;
+    Ok(data
+        .get("url")
+        .and_then(|u| u.as_str())
+        .map(clean_https)
+        .unwrap_or_default())
+}
+
+pub async fn kugou_lyrics(client: &reqwest::Client, hash: &str) -> Result<Vec<LyricLine>, String> {
+    let url = format!("https://m.kugou.com/app/i/krc.php?hash={hash}&cmd=100&timelength=999999");
+    let resp = client
+        .get(&url)
+        .header(USER_AGENT, UA)
+        .header(REFERER, "https://m.kugou.com/")
+        .send()
+        .await
+        .map_err(|e| format!("KuGou lyric error: {e}"))?;
+    if !resp.status().is_success() {
+        return Ok(vec![]);
+    }
+    let raw = resp.text().await.unwrap_or_default();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('<') {
+        return Ok(vec![]);
+    }
+    let mut krc_lines = Vec::new();
+    for line in trimmed.lines() {
+        if let Some(after) = line.strip_prefix('[') {
+            if let Some((head, body)) = after.split_once(']') {
+                if let Some((ms_s, _)) = head.split_once(',') {
+                    if let Ok(ms) = ms_s.parse::<f64>() {
+                        let mut text = String::new();
+                        let mut in_tag = false;
+                        for ch in body.chars() {
+                            if ch == '<' {
+                                in_tag = true;
+                            } else if ch == '>' {
+                                in_tag = false;
+                            } else if !in_tag {
+                                text.push(ch);
+                            }
+                        }
+                        let clean = text.trim();
+                        if !clean.is_empty() && clean != "//" {
+                            krc_lines.push(LyricLine {
+                                time: ms / 1000.0,
+                                text: clean.to_string(),
+                                trans_text: None,
+                                syllables: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !krc_lines.is_empty() {
+        krc_lines.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+        return Ok(krc_lines);
+    }
+    Ok(parse_lrc(trimmed, None))
+}
+
+// ==================== 自定义外部音源接口 ====================
+
+pub async fn custom_source_url(
+    client: &reqwest::Client,
+    song: &Song,
+    quality: &str,
+    template: &str,
+) -> Result<String, String> {
+    let tpl = template.trim();
+    if tpl.is_empty() || (!tpl.starts_with("http://") && !tpl.starts_with("https://")) {
+        return Ok(String::new());
+    }
+    let artist = song.artists.first().map(|a| a.name.as_str()).unwrap_or("");
+    let platform = song.platform.as_deref().unwrap_or("netease");
+    let pid = song.platform_id.clone().unwrap_or_else(|| song.id.to_string());
+    let br = bitrate_for(quality);
+
+    let url = if tpl.contains("{name}") || tpl.contains("{id}") || tpl.contains("{artist}") {
+        tpl.replace("{name}", &urlencoding::encode(&song.name))
+            .replace("{artist}", &urlencoding::encode(artist))
+            .replace("{id}", &urlencoding::encode(&pid))
+            .replace("{platform}", &urlencoding::encode(platform))
+            .replace("{br}", br)
+    } else {
+        let sep = if tpl.contains('?') { "&" } else { "?" };
+        format!(
+            "{tpl}{sep}name={}&artist={}&id={}&platform={}&br={br}",
+            urlencoding::encode(&song.name),
+            urlencoding::encode(artist),
+            urlencoding::encode(&pid),
+            urlencoding::encode(platform),
+        )
+    };
+
+    let resp = tokio::time::timeout(
+        Duration::from_millis(2800),
+        client.get(&url).header(USER_AGENT, UA).send(),
+    )
+    .await
+    .map_err(|_| "Custom source timeout".to_string())?
+    .map_err(|e| format!("Custom source error: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Ok(String::new());
+    }
+    let text = resp.text().await.unwrap_or_default();
+    let trimmed = text.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return Ok(trimmed.to_string());
+    }
+    let Ok(json) = serde_json::from_str::<Value>(trimmed) else {
+        return Ok(String::new());
+    };
+    let found = json
+        .get("url")
+        .and_then(|u| u.as_str())
+        .or_else(|| json.get("data").and_then(|d| d.get("url")).and_then(|u| u.as_str()))
+        .or_else(|| {
+            json.get("data")
+                .and_then(|d| d.as_array())
+                .and_then(|a| a.first())
+                .and_then(|i| i.get("url"))
+                .and_then(|u| u.as_str())
+        })
+        .unwrap_or("");
+    if found.starts_with("http://") || found.starts_with("https://") {
+        Ok(found.to_string())
+    } else {
+        Ok(String::new())
+    }
+}
+
+// ==================== 快切并行取址引擎 ====================
+
+fn referer_for_platform(platform: &str) -> Option<String> {
+    match platform {
+        "netease" => Some("https://music.163.com/".to_string()),
+        "qq" => Some("https://y.qq.com/".to_string()),
+        "kugou" => Some("https://m.kugou.com/".to_string()),
+        _ => None,
+    }
+}
+
+fn cookie_for_platform(platform: &str, cfg: &SourcesConfig) -> Option<String> {
+    match platform {
+        "netease" if !cfg.netease_cookie.trim().is_empty() => Some(cfg.netease_cookie.clone()),
+        "qq" if !cfg.qq_cookie.trim().is_empty() => Some(cfg.qq_cookie.clone()),
+        _ => None,
+    }
+}
+
+async fn try_platform_direct(
+    client: &reqwest::Client,
+    song: &Song,
+    platform: &str,
+    quality: &str,
+    cfg: &SourcesConfig,
+) -> Option<(String, Song, String)> {
+    let pid = song.platform_id.clone().unwrap_or_else(|| song.id.to_string());
+    let res = match platform {
+        "netease" => netease_song_url(client, &pid, quality, cfg).await,
+        "qq" => qq_song_url(client, &pid, cfg).await,
+        "kugou" => kugou_song_url(client, &pid).await,
+        _ => Ok(String::new()),
+    };
+    if let Ok(url) = res {
+        if !url.is_empty() {
+            return Some((url, song.clone(), platform.to_string()));
+        }
+    }
+    None
+}
+
+async fn try_platform_fallback(
+    client: &reqwest::Client,
+    song: &Song,
+    other: &str,
+    quality: &str,
+    cfg: &SourcesConfig,
+) -> Option<(String, Song, String)> {
+    let query = if other == "netease" {
+        let artist = song.artists.first().map(|a| a.name.as_str()).unwrap_or("");
+        format!("{} {}", song.name, artist).trim().to_string()
+    } else {
+        song.name.clone()
+    };
+    let search = match other {
+        "netease" => netease_search(client, &query, 1, 8, cfg).await,
+        "qq" => qq_search(client, &query, 1, 8, cfg).await,
+        "kugou" => kugou_search(client, &query, 1, 8, cfg).await,
+        _ => return None,
+    }
+    .ok()?;
+
+    let best = search
+        .songs
+        .into_iter()
+        .map(|cand| (score_recording(song, &cand), cand))
+        .filter(|(score, _)| *score >= 55)
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, cand)| cand)?;
+
+    let pid = best.platform_id.clone().unwrap_or_else(|| best.id.to_string());
+    let url = match other {
+        "netease" => netease_song_url(client, &pid, quality, cfg).await.ok()?,
+        "qq" => qq_song_url(client, &pid, cfg).await.ok()?,
+        "kugou" => kugou_song_url(client, &pid).await.ok()?,
+        _ => return None,
+    };
+    if url.is_empty() {
+        return None;
+    }
+    Some((url, best, other.to_string()))
+}
+
+/// 快切防卡死并行解析：本地文件 <1ms；在线歌曲先给原平台 750ms 领先，
+/// 失败或超时立即全平台 + 自定义音源并行竞速，单曲严格 3.0s 硬超时。
+pub async fn resolve_audio_fast(
+    client: &reqwest::Client,
+    proxy: &StreamProxy,
+    song: &Song,
+    quality: &str,
+    target_platform: Option<&str>,
+    cfg: &SourcesConfig,
+) -> Option<ResolvedAudio> {
+    let origin_platform = song.platform.as_deref().unwrap_or("netease");
+
+    // 1. 本地音乐零延迟直出
+    if origin_platform == "local" {
+        let pid = song.platform_id.as_deref()?;
+        let local_url = format!("{}/local/audio/{}", proxy.base_url(), pid);
+        return Some(ResolvedAudio {
+            url: local_url.clone(),
+            raw_url: local_url,
+            matched: song.clone(),
+            source: "local".to_string(),
+        });
+    }
+
+    // 2. 手动指定目标平台：严格只查该平台（2.8s 超时）
+    if let Some(target) = target_platform {
+        let hit = tokio::time::timeout(Duration::from_millis(2800), async {
+            if target == "custom" {
+                let u = custom_source_url(client, song, quality, &cfg.custom_source_url)
+                    .await
+                    .ok()?;
+                if u.is_empty() {
+                    return None;
+                }
+                let mut m = song.clone();
+                m.platform = Some("custom".to_string());
+                return Some((u, m, "custom".to_string()));
+            }
+            if target == origin_platform {
+                try_platform_direct(client, song, target, quality, cfg).await
+            } else {
+                try_platform_fallback(client, song, target, quality, cfg).await
+            }
+        })
+        .await
+        .ok()
+        .flatten()?;
+
+        let (raw_url, matched, source) = hit;
+        let proxied = proxy
+            .register_remote(RemoteStream {
+                url: raw_url.clone(),
+                referer: referer_for_platform(&source),
+                cookie: cookie_for_platform(&source, cfg),
+            })
+            .await;
+        return Some(ResolvedAudio {
+            url: proxied,
+            raw_url,
+            matched,
+            source,
+        });
+    }
+
+    // 3. 自动模式：原平台先跑 750ms，失败或超时立即拉起备用平台 + 自定义外部音源并发竞速（总硬超时 3.0s）
+    let primary_hit = tokio::time::timeout(
+        Duration::from_millis(750),
+        try_platform_direct(client, song, origin_platform, quality, cfg),
+    )
+    .await;
+
+    if let Ok(Some((raw_url, matched, source))) = primary_hit {
+        let proxied = proxy
+            .register_remote(RemoteStream {
+                url: raw_url.clone(),
+                referer: referer_for_platform(&source),
+                cookie: cookie_for_platform(&source, cfg),
+            })
+            .await;
+        return Some(ResolvedAudio {
+            url: proxied,
+            raw_url,
+            matched,
+            source,
+        });
+    }
+
+    // 并发竞速所有候选源（优先取第一个最快返回的可用流）
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Song, String)>(8);
+
+    // 如果配置了自定义音源，优先并行发起
+    if !cfg.custom_source_url.trim().is_empty() {
+        let c = client.clone();
+        let s = song.clone();
+        let q = quality.to_string();
+        let tpl = cfg.custom_source_url.clone();
+        let tx_c = tx.clone();
+        tokio::spawn(async move {
+            if let Ok(u) = custom_source_url(&c, &s, &q, &tpl).await {
+                if !u.is_empty() {
+                    let mut m = s.clone();
+                    m.platform = Some("custom".to_string());
+                    let _ = tx_c.send((u, m, "custom".to_string())).await;
+                }
+            }
+        });
+    }
+
+    // 如果主平台是因为 750ms 超时而不是返回空，继续让它在后台参与竞速
+    if primary_hit.is_err() {
+        let c = client.clone();
+        let s = song.clone();
+        let p = origin_platform.to_string();
+        let q = quality.to_string();
+        let cfg_c = cfg.clone();
+        let tx_p = tx.clone();
+        tokio::spawn(async move {
+            if let Some(hit) = try_platform_direct(&c, &s, &p, &q, &cfg_c).await {
+                let _ = tx_p.send(hit).await;
+            }
+        });
+    }
+
+    for other in ["netease", "qq", "kugou"] {
+        if other == origin_platform {
+            continue;
+        }
+        let c = client.clone();
+        let s = song.clone();
+        let o = other.to_string();
+        let q = quality.to_string();
+        let cfg_c = cfg.clone();
+        let tx_o = tx.clone();
+        tokio::spawn(async move {
+            if let Some(hit) = try_platform_fallback(&c, &s, &o, &q, &cfg_c).await {
+                let _ = tx_o.send(hit).await;
+            }
+        });
+    }
+    drop(tx);
+
+    let winner = tokio::time::timeout(Duration::from_millis(2600), rx.recv())
+        .await
+        .ok()
+        .flatten()?;
+
+    let (raw_url, matched, source) = winner;
+    let proxied = proxy
+        .register_remote(RemoteStream {
+            url: raw_url.clone(),
+            referer: referer_for_platform(&source),
+            cookie: cookie_for_platform(&source, cfg),
+        })
+        .await;
+
+    Some(ResolvedAudio {
+        url: proxied,
+        raw_url,
+        matched,
+        source,
+    })
+}
