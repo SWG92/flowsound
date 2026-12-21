@@ -611,3 +611,32 @@ test("server/web-api.mjs 支持 target 严格隔离、fresh 绕过缓存、QQ M5
     globalThis.fetch = prevFetch;
   }
 });
+
+test("点击下载先进入确认弹窗待确认，不直接触发网络请求；取消与已下载/本地曲目均正确处理", async () => {
+  let urlCalls = 0;
+  respond = (p) => {
+    if (p.fn === "song/url") {
+      urlCalls++;
+      return { data: [{ url: `https://example.test/${p.id}-${p.br}.mp3` }] };
+    }
+    return [];
+  };
+
+  const s = song(801);
+  state().requestDownload(s);
+  assert.equal(state().pendingDownloadSong?.id, 801);
+  assert.equal(urlCalls, 0);
+
+  // 取消确认后清空 pendingDownloadSong，仍未发起下载请求
+  state().cancelDownloadConfirm();
+  assert.equal(state().pendingDownloadSong, null);
+  assert.equal(urlCalls, 0);
+
+  // 已下载或本地歌曲直接提示，不弹确认窗
+  usePlayerStore.setState({ downloadedKeys: ["netease:801"] });
+  state().requestDownload(s);
+  assert.equal(state().pendingDownloadSong, null);
+
+  state().requestDownload(song(802, { platform: "local", platformId: "loc-1" }));
+  assert.equal(state().pendingDownloadSong, null);
+});

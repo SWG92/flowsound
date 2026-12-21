@@ -60,7 +60,7 @@ export function TrackTable({
   const downloadedKeys = usePlayerStore((s) => s.downloadedKeys);
   const downloadingKeys = usePlayerStore((s) => s.downloadingKeys);
   const deadKeys = usePlayerStore((s) => s.deadKeys);
-  const downloadSong = usePlayerStore((s) => s.downloadSong);
+  const requestDownload = usePlayerStore((s) => s.requestDownload);
   const blacklist = usePlayerStore((s) => s.blacklist);
   const showToast = useToastStore((s) => s.showToast);
 
@@ -255,7 +255,7 @@ export function TrackTable({
                       disabled={downloading}
                       title={downloaded ? "已离线下载" : "下载离线听"}
                       aria-label={downloaded ? `已下载 ${song.name}` : `下载 ${song.name}`}
-                      onClick={(e) => { e.stopPropagation(); void downloadSong(song); }}
+                      onClick={(e) => { e.stopPropagation(); requestDownload(song); }}
                       className={`size-8 rounded-lg grid place-items-center cursor-pointer transition-all hover:bg-[var(--bg-hover)] ${
                         downloaded
                           ? "text-emerald-400 opacity-100"
@@ -342,7 +342,7 @@ export function TrackTable({
               <button
                 type="button"
                 onClick={() => {
-                  void downloadSong(menuSong.song);
+                  requestDownload(menuSong.song);
                   setMenuSong(null);
                 }}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"

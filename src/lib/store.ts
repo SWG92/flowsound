@@ -293,6 +293,7 @@ export interface PlayerState {
   downloadsDir: string;
   downloadsTotalBytes: number;
   downloadingKeys: string[];
+  pendingDownloadSong: Song | null;
   deadKeys: string[];
   sourcesConfig: SourcesConfig;
 
@@ -354,7 +355,9 @@ export interface PlayerState {
   updateSourcesConfig: (patch: Partial<SourcesConfig>) => Promise<void>;
   rescanLocalMusic: () => Promise<void>;
   refreshDownloads: () => Promise<void>;
-  downloadSong: (song: Song) => Promise<void>;
+  requestDownload: (song: Song) => void;
+  cancelDownloadConfirm: () => void;
+  downloadSong: (song: Song, quality?: AudioQuality) => Promise<void>;
   deleteDownloaded: (songKeyStr: string) => Promise<void>;
 
   // 外观与面板
@@ -473,6 +476,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   downloadsDir: "",
   downloadsTotalBytes: 0,
   downloadingKeys: [],
+  pendingDownloadSong: null,
   deadKeys: [],
   sourcesConfig: DEFAULT_SOURCES,
 
@@ -1015,7 +1019,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     } catch { /* ignore */ }
   },
 
-  downloadSong: async (song) => {
+  requestDownload: (song) => {
     if (song.platform === "local") {
       useToastStore.getState().showToast("该歌曲已在本地曲库中", "info");
       return;
@@ -1026,12 +1030,32 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     if (get().downloadingKeys.includes(key)) return;
+    set({ pendingDownloadSong: song });
+  },
+
+  cancelDownloadConfirm: () => set({ pendingDownloadSong: null }),
+
+  downloadSong: async (song, qualityOverride) => {
+    if (song.platform === "local") {
+      useToastStore.getState().showToast("该歌曲已在本地曲库中", "info");
+      return;
+    }
+    const key = songKey(song);
+    if (get().downloadedKeys.includes(key)) {
+      useToastStore.getState().showToast(`「${song.name}」已下载到本地，断网也能直接播`, "info");
+      return;
+    }
+    if (get().downloadingKeys.includes(key)) return;
+    if (get().pendingDownloadSong && songKey(get().pendingDownloadSong!) === key) {
+      set({ pendingDownloadSong: null });
+    }
+    const quality = qualityOverride ?? get().audioQuality;
 
     // 网页端变体：解析流后触发浏览器下载
     if (!isTauri()) {
       set((s) => ({ downloadingKeys: [...s.downloadingKeys, key] }));
       try {
-        const resolved = await resolveSongAudio(song, get().audioQuality);
+        const resolved = await resolveSongAudio(song, quality);
         if (!resolved?.url) throw new Error("暂无可下载音源");
         const a = document.createElement("a");
         a.href = resolved.url;
@@ -1052,7 +1076,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set((s) => ({ downloadingKeys: [...s.downloadingKeys, key] }));
     useToastStore.getState().showToast(`正在下载「${song.name}」到本地…`, "info");
     try {
-      await downloadSongToDisk(song, get().audioQuality);
+      await downloadSongToDisk(song, quality);
       invalidateResolvedAudio(song);
       await get().refreshDownloads();
       useToastStore.getState().showToast(`已离线保存「${song.name}」（含歌词与封面）`, "success");

@@ -291,6 +291,23 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "歌曲评论" })).toHaveCount(0);
 
+  // 验证点击下载按钮先弹出二次确认弹窗（支持选择音质、取消与确认下载）
+  await bar.getByRole("button", { name: "下载歌曲" }).click();
+  const dlDialog = page.getByRole("dialog", { name: "确认下载歌曲" });
+  await expect(dlDialog).toBeVisible();
+  await expect(dlDialog.getByText("确认离线下载")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("download-confirm-modal.png") });
+  await dlDialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dlDialog).toHaveCount(0);
+
+  // 再次打开确认弹窗 -> 选「无损」-> 点击「确认下载」正常发起下载并关闭弹窗
+  await bar.getByRole("button", { name: "下载歌曲" }).click();
+  await expect(dlDialog).toBeVisible();
+  await dlDialog.getByRole("button", { name: /无损/ }).click();
+  await dlDialog.getByRole("button", { name: "确认下载" }).click();
+  await expect(dlDialog).toHaveCount(0);
+  await expect(page.getByText(/已开始下载「落单恋人」/)).toBeVisible();
+
   // 验证点下一首正常切歌（因上方已将「晴天」下移至队尾，下一首应为「海屿你」，再下一首才是「晴天」）
   await bar.getByRole("button", { name: "下一首" }).click();
   await expect(bar.getByText("海屿你")).toBeVisible();

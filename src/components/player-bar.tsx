@@ -97,7 +97,7 @@ export function PlayerBar({
   const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
   const isDownloaded = usePlayerStore((s) => (s.currentSong ? s.downloadedKeys.includes(songKey(s.currentSong)) : false));
   const isDownloading = usePlayerStore((s) => (s.currentSong ? s.downloadingKeys.includes(songKey(s.currentSong)) : false));
-  const downloadSong = usePlayerStore((s) => s.downloadSong);
+  const requestDownload = usePlayerStore((s) => s.requestDownload);
 
   const { minutes: sleepMinutes, remaining: sleepRemaining, choose: chooseSleep } = useSleepTimer();
   const [popover, setPopover] = useState<"source" | "quality" | "tools" | "volume" | null>(null);
@@ -188,7 +188,7 @@ export function PlayerBar({
                       disabled={isDownloading}
                       title={isDownloaded ? "已离线下载（断网可播）" : "下载到本地离线听"}
                       aria-label={isDownloaded ? "已下载" : "下载歌曲"}
-                      onClick={() => void downloadSong(currentSong)}
+                      onClick={() => requestDownload(currentSong)}
                       className={`size-6.5 rounded-md grid place-items-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-hover)] ${
                         isDownloaded ? "text-emerald-400" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       }`}

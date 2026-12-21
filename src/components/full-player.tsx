@@ -309,7 +309,7 @@ export function FullPlayer({
   const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
   const isDownloaded = usePlayerStore((s) => (s.currentSong ? s.downloadedKeys.includes(songKey(s.currentSong)) : false));
   const isDownloading = usePlayerStore((s) => (s.currentSong ? s.downloadingKeys.includes(songKey(s.currentSong)) : false));
-  const downloadSong = usePlayerStore((s) => s.downloadSong);
+  const requestDownload = usePlayerStore((s) => s.requestDownload);
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const nextSong = usePlayerStore((s) => s.nextSong);
@@ -880,7 +880,7 @@ export function FullPlayer({
                         <button
                           type="button"
                           disabled={isDownloading}
-                          onClick={() => { setMoreMenu(false); void downloadSong(currentSong); }}
+                          onClick={() => { setMoreMenu(false); requestDownload(currentSong); }}
                           className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 disabled:opacity-50 cursor-pointer transition-colors"
                         >
                           {isDownloading ? (

@@ -18,6 +18,7 @@ import { QueueDrawer } from "@/components/queue-drawer";
 import { EQModal } from "@/components/eq-modal";
 import { CommentsModal } from "@/components/comments-modal";
 import { ShortcutsModal } from "@/components/shortcuts-modal";
+import { DownloadConfirmModal } from "@/components/download-confirm-modal";
 import { WebFloatingLyrics } from "@/components/web-floating-lyrics";
 import { ToastViewport } from "@/components/toast";
 import { DiscoverView } from "@/views/discover-view";
@@ -171,6 +172,7 @@ export function App() {
         <CommentsModal song={currentSong} onClose={() => setCommentsOpen(false)} />
       )}
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      <DownloadConfirmModal />
       <ToastViewport />
     </div>
   );
