@@ -30,7 +30,10 @@ fn verified_netease_urls() -> &'static RwLock<HashMap<i64, (Instant, String)>> {
 }
 
 pub async fn clear_resolve_cache() {
-    resolve_cache().write().await.clear();
+    let mut cache = resolve_cache().write().await;
+    source_health::in_flight().clear();
+    cache.clear();
+    drop(cache);
     verified_netease_urls().write().await.clear();
 }
 
@@ -1202,25 +1205,31 @@ pub async fn qq_search(
     Ok(SearchResult { songs: free_songs, total, has_more: false, limited: Some(true) })
 }
 
-pub async fn qq_song_url(client: &reqwest::Client, songmid: &str, cfg: &SourcesConfig) -> Result<String, String> {
-    if songmid.is_empty() || songmid == "0" {
-        return Ok(String::new());
+async fn qq_fetch_vkey_url(
+    client: &reqwest::Client,
+    songmid: &str,
+    uin: &str,
+    loginflag: i32,
+    guid: &str,
+    filename: Option<String>,
+    cfg: &SourcesConfig,
+) -> Result<String, String> {
+    let mut param = serde_json::json!({
+        "guid": guid,
+        "songmid": [songmid],
+        "songtype": [0],
+        "uin": uin,
+        "loginflag": loginflag,
+        "platform": "20",
+    });
+    if let Some(fname) = filename {
+        param["filename"] = serde_json::json!([fname]);
     }
-    let uin = extract_qq_uin(&cfg.qq_cookie);
-    let loginflag = if uin != "0" { 1 } else { 0 };
-    let guid = uuid::Uuid::new_v4().simple().to_string().to_uppercase();
     let req_data = serde_json::json!({
         "req_0": {
             "module": "vkey.GetVkeyServer",
             "method": "CgiGetVkey",
-            "param": {
-                "guid": guid,
-                "songmid": [songmid],
-                "songtype": [0],
-                "uin": uin,
-                "loginflag": loginflag,
-                "platform": "20",
-            }
+            "param": param,
         }
     });
     let url = format!(
@@ -1236,18 +1245,47 @@ pub async fn qq_song_url(client: &reqwest::Client, songmid: &str, cfg: &SourcesC
         .and_then(|a| a.first())
         .and_then(|i| i.get("purl"))
         .and_then(|s| s.as_str())
+        .map(str::trim)
         .unwrap_or("");
     let host = req0
         .get("data")
         .and_then(|d| d.get("sip"))
         .and_then(|s| s.as_array())
-        .and_then(|a| a.first())
-        .and_then(|s| s.as_str())
+        .and_then(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .map(str::trim)
+                .find(|h| !h.is_empty())
+        })
         .unwrap_or("");
     if purl.is_empty() || host.is_empty() {
         return Ok(String::new());
     }
     Ok(clean_https(&format!("{host}{purl}")))
+}
+
+pub async fn qq_song_url(client: &reqwest::Client, songmid: &str, cfg: &SourcesConfig) -> Result<String, String> {
+    if songmid.is_empty() || songmid == "0" {
+        return Ok(String::new());
+    }
+    let uin = extract_qq_uin(&cfg.qq_cookie);
+    let loginflag = if uin != "0" { 1 } else { 0 };
+    let guid = uuid::Uuid::new_v4().simple().to_string().to_uppercase();
+    let first = qq_fetch_vkey_url(client, songmid, &uin, loginflag, &guid, None, cfg).await?;
+    if !first.is_empty() {
+        return Ok(first);
+    }
+    Ok(qq_fetch_vkey_url(
+        client,
+        songmid,
+        &uin,
+        loginflag,
+        &guid,
+        Some(format!("M500{songmid}.mp3")),
+        cfg,
+    )
+    .await
+    .unwrap_or_default())
 }
 
 pub async fn qq_lyrics(client: &reqwest::Client, songmid: &str, cfg: &SourcesConfig) -> Result<Vec<LyricLine>, String> {
@@ -1366,11 +1404,30 @@ pub async fn kugou_search(
 pub async fn kugou_song_url(client: &reqwest::Client, hash: &str) -> Result<String, String> {
     let url = format!("https://m.kugou.com/app/i/getSongInfo.php?hash={hash}&cmd=playInfo");
     let data = fetch_kugou(client, &url).await?;
-    Ok(data
+    if let Some(primary) = data
         .get("url")
         .and_then(|u| u.as_str())
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
         .map(clean_https)
-        .unwrap_or_default())
+    {
+        return Ok(primary);
+    }
+    let backup = data
+        .get("backup_url")
+        .and_then(|b| {
+            b.as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(str::trim)
+                        .find(|u| !u.is_empty())
+                })
+                .or_else(|| b.as_str().map(str::trim).filter(|u| !u.is_empty()))
+        })
+        .map(clean_https)
+        .unwrap_or_default();
+    Ok(backup)
 }
 
 pub async fn kugou_lyrics(client: &reqwest::Client, hash: &str) -> Result<Vec<LyricLine>, String> {
@@ -1908,6 +1965,30 @@ pub async fn resolve_audio_fast(
     target_platform: Option<&str>,
     cfg: &SourcesConfig,
 ) -> Option<ResolvedAudio> {
+    resolve_audio(client, proxy, song, quality, target_platform, cfg, false).await
+}
+
+/// 媒体加载失败时重新取址。跳过已过期的直链与在途预取，同时合并并发刷新。
+pub async fn resolve_audio_fresh(
+    client: &reqwest::Client,
+    proxy: &StreamProxy,
+    song: &Song,
+    quality: &str,
+    target_platform: Option<&str>,
+    cfg: &SourcesConfig,
+) -> Option<ResolvedAudio> {
+    resolve_audio(client, proxy, song, quality, target_platform, cfg, true).await
+}
+
+async fn resolve_audio(
+    client: &reqwest::Client,
+    proxy: &StreamProxy,
+    song: &Song,
+    quality: &str,
+    target_platform: Option<&str>,
+    cfg: &SourcesConfig,
+    fresh: bool,
+) -> Option<ResolvedAudio> {
     let origin_platform = song.platform.as_deref().unwrap_or("netease");
 
     // 1. 本地音乐零延迟直出
@@ -1948,26 +2029,29 @@ pub async fn resolve_audio_fast(
         quality,
         target_platform.unwrap_or("auto")
     );
-    {
-        let map = resolve_cache().read().await;
-        if let Some((at, cached)) = map.get(&cache_key) {
+    // 检查缓存与认领网络请求在同一临界区内完成，网络等待不持锁。
+    let slot = {
+        let mut cache = resolve_cache().write().await;
+        if fresh {
+            cache.remove(&cache_key);
+        } else if let Some((at, cached)) = cache.get(&cache_key) {
             if at.elapsed() < RESOLVE_CACHE_TTL {
                 return Some(cached.clone());
             }
         }
-    }
-
-    // 1.7 并发单飞复用：预解析与点播同时请求同一首曲目时只发一次上游网络请求
-    let leader = match source_health::in_flight().acquire(&cache_key) {
+        source_health::in_flight().acquire(&cache_key, fresh)
+    };
+    let leader = match slot {
         InFlightSlot::Leader(g) => g,
         InFlightSlot::Follower(mut rx) => {
-            return tokio::time::timeout(Duration::from_millis(3600), rx.recv())
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-                .flatten();
+            // Leader 完成或被取消时都会发送结果，直接跟随它的截止时间。
+            return rx.recv().await.ok().flatten();
         }
     };
+
+    if fresh && origin_platform == "netease" {
+        verified_netease_urls().write().await.remove(&song.id);
+    }
 
     let result = resolve_audio_uncached(
         client,
@@ -1977,9 +2061,23 @@ pub async fn resolve_audio_fast(
         target_platform,
         cfg,
         origin_platform,
-        &cache_key,
+        fresh,
     )
     .await;
+    if let Some(audio) = &result {
+        let mut map = resolve_cache().write().await;
+        if leader.is_current() {
+            if map.len() >= 160 {
+                map.retain(|_, (at, _)| at.elapsed() < RESOLVE_CACHE_TTL);
+                if map.len() >= 160 {
+                    if let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                        map.remove(&oldest);
+                    }
+                }
+            }
+            map.insert(cache_key, (Instant::now(), audio.clone()));
+        }
+    }
     leader.complete(result.clone());
     result
 }
@@ -1993,9 +2091,9 @@ async fn resolve_audio_uncached(
     target_platform: Option<&str>,
     cfg: &SourcesConfig,
     origin_platform: &str,
-    cache_key: &str,
+    fresh: bool,
 ) -> Option<ResolvedAudio> {
-    let cache_and_wrap = |raw_url: String, matched: Song, source: String| async move {
+    let wrap = |raw_url: String, matched: Song, source: String| async move {
         let proxied = proxy
             .register_remote(RemoteStream {
                 url: raw_url.clone(),
@@ -2003,27 +2101,16 @@ async fn resolve_audio_uncached(
                 cookie: cookie_for_platform(&source, cfg),
             })
             .await;
-        let result = ResolvedAudio {
+        ResolvedAudio {
             url: proxied,
             raw_url,
             matched,
             source,
-        };
-        {
-            let mut map = resolve_cache().write().await;
-            if map.len() > 160 {
-                map.retain(|_, (at, _)| at.elapsed() < RESOLVE_CACHE_TTL);
-                if map.len() > 160 {
-                    map.clear();
-                }
-            }
-            map.insert(cache_key.to_string(), (Instant::now(), result.clone()));
         }
-        result
     };
 
     // 1.8 命中入列批量验活预热直链：<1ms 零网络往返直出（无需再次请求上游接口）
-    if origin_platform == "netease"
+    if !fresh && origin_platform == "netease"
         && (target_platform.is_none() || target_platform == Some("netease"))
         && (cfg.netease_cookie.trim().is_empty() || quality != "lossless")
     {
@@ -2034,7 +2121,7 @@ async fn resolve_audio_uncached(
                 .map(|(_, u)| u.clone())
         };
         if let Some(raw_url) = warm_url {
-            return Some(cache_and_wrap(raw_url, song.clone(), "netease".to_string()).await);
+            return Some(wrap(raw_url, song.clone(), "netease".to_string()).await);
         }
     }
 
@@ -2072,7 +2159,7 @@ async fn resolve_audio_uncached(
         let elapsed = started.elapsed().as_millis() as u64;
         source_health::record_resolve(target, hit.is_some(), elapsed);
         let (raw_url, matched, source) = hit?;
-        return Some(cache_and_wrap(raw_url, matched, source).await);
+        return Some(wrap(raw_url, matched, source).await);
     }
 
     // 3. B站原生曲目直连（pagelist + playurl 需 2 次往返，直接给足 2400ms）
@@ -2087,7 +2174,7 @@ async fn resolve_audio_uncached(
         .flatten();
         source_health::record_resolve("bilibili", hit.is_some(), started.elapsed().as_millis() as u64);
         let (raw_url, matched, source) = hit?;
-        return Some(cache_and_wrap(raw_url, matched, source).await);
+        return Some(wrap(raw_url, matched, source).await);
     }
 
     // 4. 自动模式：原平台只发一次请求；动态领先窗口超时后不取消也不重发，直接并发备选竞速
@@ -2124,7 +2211,7 @@ async fn resolve_audio_uncached(
         match tokio::time::timeout(Duration::from_millis(grace_ms), rx.recv()).await {
             Ok(Some(RaceMsg::Primary(Some((raw_url, matched, source))))) => {
                 guard.abort_all();
-                return Some(cache_and_wrap(raw_url, matched, source).await);
+                return Some(wrap(raw_url, matched, source).await);
             }
             Ok(Some(RaceMsg::Primary(None))) => {
                 preferred_pending = preferred_pending.saturating_sub(1);
@@ -2132,7 +2219,7 @@ async fn resolve_audio_uncached(
             }
             Ok(Some(RaceMsg::Preferred(Some((raw_url, matched, source))))) => {
                 guard.abort_all();
-                return Some(cache_and_wrap(raw_url, matched, source).await);
+                return Some(wrap(raw_url, matched, source).await);
             }
             Ok(Some(RaceMsg::Preferred(None))) => {
                 preferred_pending = preferred_pending.saturating_sub(1);
@@ -2234,7 +2321,7 @@ async fn resolve_audio_uncached(
     guard.abort_all();
 
     let (raw_url, matched, source) = winner?;
-    Some(cache_and_wrap(raw_url, matched, source).await)
+    Some(wrap(raw_url, matched, source).await)
 }
 
 #[cfg(test)]
@@ -2264,5 +2351,96 @@ mod tests {
         let lines = parse_yrc(yrc, None);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "你好");
+    }
+
+    fn percentile_ms(sorted: &[u128], p: f64) -> u128 {
+        if sorted.is_empty() {
+            return 0;
+        }
+        let idx = ((sorted.len() as f64 - 1.0) * p).round() as usize;
+        sorted[idx.min(sorted.len() - 1)]
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_rust_providers() {
+        clear_resolve_cache().await;
+        source_health::reset();
+
+        let client = build_client();
+        let proxy = StreamProxy::start(build_stream_client())
+            .await
+            .expect("failed to start local stream proxy");
+        let cfg = SourcesConfig::default();
+        let queries = ["周杰伦 晴天", "陈奕迅 孤勇者", "稻香"];
+        let platforms = ["netease", "qq", "kugou", "bilibili"];
+
+        let mut total_hits = 0usize;
+
+        for platform in platforms {
+            let mut attempts = 0usize;
+            let mut direct_hits = 0usize;
+            let mut fallback_hits = 0usize;
+            let mut latencies: Vec<u128> = Vec::new();
+
+            for query in queries {
+                let search_res = match platform {
+                    "netease" => netease_search(&client, query, 1, 5, &cfg).await,
+                    "qq" => qq_search(&client, query, 1, 5, &cfg).await,
+                    "kugou" => kugou_search(&client, query, 1, 5, &cfg).await,
+                    "bilibili" => bilibili_search(&client, query, 1, 5).await,
+                    _ => unreachable!(),
+                };
+                let songs = match search_res {
+                    Ok(r) => r.songs,
+                    Err(err) => {
+                        println!("[live_rust_providers] search {platform} '{query}' err: {err}");
+                        continue;
+                    }
+                };
+                let Some(song) = songs.into_iter().next() else {
+                    println!("[live_rust_providers] search {platform} '{query}' returned 0 songs");
+                    continue;
+                };
+                attempts += 1;
+                let started = Instant::now();
+                let resolved = resolve_audio_fast(&client, &proxy, &song, "high", None, &cfg).await;
+                let elapsed = started.elapsed().as_millis();
+                latencies.push(elapsed);
+                if let Some(audio) = resolved {
+                    total_hits += 1;
+                    if audio.source == platform {
+                        direct_hits += 1;
+                    } else {
+                        fallback_hits += 1;
+                    }
+                    println!(
+                        "[live_rust_providers] {platform} '{query}' -> {} ({elapsed}ms)",
+                        audio.source
+                    );
+                } else {
+                    println!("[live_rust_providers] {platform} '{query}' -> MISS ({elapsed}ms)");
+                }
+            }
+
+            latencies.sort_unstable();
+            let p50 = percentile_ms(&latencies, 0.50);
+            let p95 = percentile_ms(&latencies, 0.95);
+            let direct_rate = if attempts > 0 {
+                (direct_hits as f64 / attempts as f64) * 100.0
+            } else {
+                0.0
+            };
+            let fallback_rate = if attempts > 0 {
+                (fallback_hits as f64 / attempts as f64) * 100.0
+            } else {
+                0.0
+            };
+            println!(
+                "[live_rust_providers] SUMMARY {platform}: attempts={attempts}, direct={direct_hits} ({direct_rate:.1}%), fallback={fallback_hits} ({fallback_rate:.1}%), P50={p50}ms, P95={p95}ms"
+            );
+        }
+
+        assert!(total_hits > 0, "expected at least one live provider resolution to succeed");
     }
 }

@@ -109,15 +109,15 @@ export function DiscoverView() {
             title={`刷新${currentMeta.label}`}
             aria-label={`刷新${currentMeta.label}`}
             onClick={() => load(active, true)}
-            className="size-8.5 rounded-xl grid place-items-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+            className="size-9 rounded-xl grid place-items-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] cursor-pointer transition-all"
           >
-            <RotateCw className={`size-3.5 ${songs === undefined ? "animate-spin" : ""}`} />
+            <RotateCw className={`size-4 ${songs === undefined ? "animate-spin" : ""}`} />
           </button>
           <button
             type="button"
             disabled={!songs?.length}
             onClick={() => handlePlayChart(active, false)}
-            className="inline-flex items-center gap-1.5 h-8.5 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer transition-all shadow-sm"
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all shadow-sm"
           >
             <Play className="size-3.5 fill-current" />播放全部
           </button>
@@ -125,18 +125,18 @@ export function DiscoverView() {
             type="button"
             disabled={!songs?.length}
             onClick={() => handlePlayChart(active, true)}
-            className="inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all"
           >
             <Shuffle className="size-3.5" />随机播放
           </button>
         </div>
       </div>
 
-      {/* 三张专辑质感视觉榜单卡片：未选中保持纯净中性面，选中态提供明确强调色边框、柔光底与底部指示条 */}
+      {/* 三张专辑质感视觉榜单卡片：未选中保持纯净中性玻璃面，选中态提供明确强调色边框、柔光底与底部指示条 */}
       <div
         role="tablist"
         aria-label="发现音乐榜单"
-        className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0"
+        className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3.5 shrink-0"
       >
         {CHARTS.map((c) => {
           const chartRaw = lists[c.id];
@@ -160,10 +160,10 @@ export function DiscoverView() {
                   setActive(c.id);
                 }
               }}
-              className={`group relative rounded-2xl p-3 flex items-center gap-3.5 transition-colors duration-100 cursor-pointer overflow-hidden ${
+              className={`group relative rounded-2xl p-3.5 flex items-center gap-3.5 backdrop-blur-md transition-all duration-200 cursor-pointer overflow-hidden ${
                 selected
-                  ? "border-2 border-[var(--accent)] bg-[var(--accent-soft)] shadow-[0_10px_24px_-12px_var(--accent)]"
-                  : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                  ? "border border-[var(--accent)]/75 ring-1 ring-inset ring-[var(--accent)]/35 bg-[var(--accent-soft)] shadow-[0_12px_28px_-14px_var(--accent)]"
+                  : "border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:shadow-md"
               }`}
             >
               {/* 选中底部高辨识度指示条 */}
@@ -175,7 +175,7 @@ export function DiscoverView() {
               )}
 
               <div
-                className={`relative size-14 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm transition-all ${
+                className={`relative size-15 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm transition-all ${
                   selected ? "ring-2 ring-[var(--accent)]/45" : "border border-[var(--border-subtle)]"
                 }`}
               >
@@ -184,7 +184,7 @@ export function DiscoverView() {
                     src={coverImage(top, 160)}
                     onError={fallbackCover}
                     alt=""
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ease-out"
                   />
                 ) : (
                   <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
@@ -200,9 +200,9 @@ export function DiscoverView() {
                     setActive(c.id);
                     handlePlayChart(c.id, false);
                   }}
-                  className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 grid place-items-center transition-opacity cursor-pointer"
+                  className="absolute inset-0 bg-black/45 backdrop-blur-[1px] opacity-0 group-hover:opacity-100 grid place-items-center transition-opacity duration-200 cursor-pointer"
                 >
-                  <span className="size-7 rounded-full bg-white text-[#121218] grid place-items-center shadow">
+                  <span className="size-7 rounded-full bg-white text-[#121218] grid place-items-center shadow-md scale-90 group-hover:scale-100 transition-transform duration-200">
                     <Play className="size-3.5 fill-current ml-0.5" />
                   </span>
                 </button>
@@ -232,8 +232,8 @@ export function DiscoverView() {
                   </span>
                 </div>
                 <p
-                  className={`text-xs truncate mt-1 ${
-                    selected ? "text-[var(--text-primary)]/80" : "text-[var(--text-secondary)]"
+                  className={`text-xs truncate mt-1.5 ${
+                    selected ? "text-[var(--text-primary)]/85" : "text-[var(--text-secondary)]"
                   }`}
                 >
                   {top ? `${top.name} · ${top.artists.map((a) => a.name).join("/")}` : c.sub}
@@ -249,7 +249,7 @@ export function DiscoverView() {
         {songs === undefined ? (
           <div className="flex-1 space-y-2 py-2 overflow-hidden">
             {Array.from({ length: 8 }, (_, i) => (
-              <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />
+              <div key={i} className="h-13 rounded-xl bg-[var(--bg-surface)] animate-pulse" />
             ))}
           </div>
         ) : songs === null ? (
@@ -259,7 +259,7 @@ export function DiscoverView() {
             <button
               type="button"
               onClick={() => load(active, true)}
-              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg border border-[var(--border-strong)] text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
             >
               <RotateCw className="size-3.5" />重新加载
             </button>

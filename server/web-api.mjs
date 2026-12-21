@@ -234,7 +234,37 @@ let biliCookieCache = { value: "", at: 0 };
 const BILI_COOKIE_TTL = 15 * 60 * 1000;
 const biliAudioCache = new Map();
 const BILI_AUDIO_TTL = 10 * 60 * 1000;
+const resolvedUrlCache = new Map();
+const RESOLVED_URL_TTL = 3 * 60 * 1000;
+const RESOLVED_URL_MAX = 160;
 const BVID_RE = /^BV[a-zA-Z0-9]{6,20}$/;
+const QQ_MID_RE = /^[a-zA-Z0-9]{6,24}$/;
+const KUGOU_HASH_RE = /^[a-fA-F0-9]{16,64}$/;
+
+function getCachedResolvedUrl(key) {
+  const hit = resolvedUrlCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at >= RESOLVED_URL_TTL) {
+    resolvedUrlCache.delete(key);
+    return null;
+  }
+  return hit.value;
+}
+
+function setCachedResolvedUrl(key, value) {
+  if (!value?.url) return;
+  if (resolvedUrlCache.size >= RESOLVED_URL_MAX) {
+    const now = Date.now();
+    for (const [k, v] of resolvedUrlCache) {
+      if (now - v.at >= RESOLVED_URL_TTL) resolvedUrlCache.delete(k);
+    }
+    if (resolvedUrlCache.size >= RESOLVED_URL_MAX) {
+      const oldest = resolvedUrlCache.keys().next().value;
+      if (oldest !== undefined) resolvedUrlCache.delete(oldest);
+    }
+  }
+  resolvedUrlCache.set(key, { value, at: Date.now() });
+}
 
 async function getBiliCookie() {
   if (biliCookieCache.value && Date.now() - biliCookieCache.at < BILI_COOKIE_TTL) {
@@ -296,10 +326,14 @@ async function searchBilibili(kw, limit = 20, page = 1) {
   return { songs: sorted, total: Number(data?.data?.numResults || sorted.length), hasMore: false };
 }
 
-async function resolveBilibiliAudioUrl(bvid) {
+async function resolveBilibiliAudioUrl(bvid, fresh = false) {
   if (!BVID_RE.test(bvid)) return "";
-  const hit = biliAudioCache.get(bvid);
-  if (hit && Date.now() - hit.at < BILI_AUDIO_TTL) return hit.url;
+  if (!fresh) {
+    const hit = biliAudioCache.get(bvid);
+    if (hit && Date.now() - hit.at < BILI_AUDIO_TTL) return hit.url;
+  } else {
+    biliAudioCache.delete(bvid);
+  }
   const cookie = await getBiliCookie();
   const headers = {
     Referer: "https://www.bilibili.com/",
@@ -386,51 +420,217 @@ function normMatchText(s = "") {
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+async function resolveNeteaseDirectUrl(id, br = "320000") {
+  if (!/^\d{1,16}$/.test(String(id))) return "";
+  const fetchNe = async (rate) => {
+    const d = await fetchJson(
+      `https://music.163.com/api/song/enhance/player/url?ids=[${id}]&br=${rate}`,
+      { Referer: "https://music.163.com/" }
+    );
+    const it = d?.data?.[0];
+    if (!it || it.freeTrialInfo) return { url: "", fee: it?.fee };
+    return { url: cleanHttps(it.url || ""), fee: it?.fee };
+  };
+  try {
+    let hit = await fetchNe(br);
+    if (!hit.url && br !== "128000" && (hit.fee === 8 || hit.fee === 0)) {
+      hit = await fetchNe("128000");
+    }
+    return hit.url || "";
+  } catch {
+    return "";
+  }
+}
+
+async function resolveQQDirectUrl(songmid) {
+  if (!songmid || songmid === "0" || !QQ_MID_RE.test(songmid)) return "";
+  const guid = (
+    globalThis.crypto?.randomUUID?.().replace(/-/g, "") ||
+    `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 14)}`
+  ).toUpperCase();
+  const fetchVkey = async (extraParam = {}) => {
+    const reqData = {
+      req_0: {
+        module: "vkey.GetVkeyServer",
+        method: "CgiGetVkey",
+        param: {
+          guid,
+          songmid: [songmid],
+          songtype: [0],
+          uin: "0",
+          loginflag: 0,
+          platform: "20",
+          ...extraParam,
+        },
+      },
+    };
+    const url = `https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(
+      JSON.stringify(reqData)
+    )}`;
+    const data = await fetchJson(url, { Referer: "https://y.qq.com/" });
+    const req0Data = data?.req_0?.data;
+    const purl = String(req0Data?.midurlinfo?.[0]?.purl || "").trim();
+    const sip = Array.isArray(req0Data?.sip)
+      ? String(req0Data.sip.find((h) => typeof h === "string" && h.trim()) || "").trim()
+      : "";
+    if (!purl || !sip) return "";
+    return cleanHttps(`${sip}${purl}`);
+  };
+  try {
+    const direct = await fetchVkey();
+    if (direct) return direct;
+    return await fetchVkey({ filename: [`M500${songmid}.mp3`] });
+  } catch {
+    return "";
+  }
+}
+
+async function resolveKugouDirectUrl(hash) {
+  if (!KUGOU_HASH_RE.test(hash)) return "";
+  try {
+    const data = await fetchJson(
+      `https://m.kugou.com/app/i/getSongInfo.php?hash=${hash}&cmd=playInfo`,
+      { Referer: "https://m.kugou.com/" }
+    );
+    return cleanHttps(
+      data?.url || (Array.isArray(data?.backup_url) ? data.backup_url.find(Boolean) : "") || ""
+    );
+  } catch {
+    return "";
+  }
+}
+
+function scoreCrossPlatformSong(targetName, targetArtist, durationMs, cand) {
+  const tName = normMatchText(targetName);
+  const cName = normMatchText(cand?.name || "");
+  if (!tName || !cName) return 0;
+
+  let score = 0;
+  if (cName === tName) score += 55;
+  else if (cName.includes(tName) || tName.includes(cName)) score += 35;
+  else return 0;
+
+  const tArtist = normMatchText((targetArtist || "").split(/[\/,&、]/)[0] || "");
+  const cArtists = (cand?.artists || []).map((a) => normMatchText(a?.name || "")).filter(Boolean);
+  if (tArtist && cArtists.length) {
+    const matched = cArtists.some((ca) => ca === tArtist || (tArtist.length >= 2 && (ca.includes(tArtist) || tArtist.includes(ca))));
+    if (matched) score += 35;
+    else return 0;
+  }
+
+  const tLower = String(targetName || "").toLowerCase();
+  const cLower = String(cand?.name || "").toLowerCase();
+  for (const tag of ["伴奏", "instrumental", "dj", "翻唱", "cover", "remix", "降调", "升调", "0.8x"]) {
+    if (cLower.includes(tag) && !tLower.includes(tag)) score -= 45;
+  }
+
+  const cDur = Number(cand?.duration || 0);
+  if (durationMs > 0 && cDur > 0) {
+    const diff = Math.abs(durationMs - cDur);
+    if (diff <= 10_000) score += 10;
+    else if (diff > 35_000) score -= 30;
+  }
+  return score;
+}
+
+async function tryNeteaseFallbackUrl(name, artist, durationMs, br = "320000") {
+  if (!name) return null;
+  try {
+    const firstArtist = (artist || "").split(/[\/,&、]/)[0] || "";
+    const q = `${name} ${firstArtist}`.trim();
+    const data = await fetchJson(
+      `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=1&offset=0&limit=8`,
+      { Referer: "https://music.163.com/" }
+    );
+    const list = (data?.result?.songs || [])
+      .map(mapNeteaseTrack)
+      .filter(Boolean)
+      .map((cand) => ({ score: scoreCrossPlatformSong(name, artist, durationMs, cand), song: cand }))
+      .filter((x) => x.score >= 55)
+      .sort((a, b) => b.score - a.score);
+    for (const cand of list.slice(0, 2)) {
+      const url = await resolveNeteaseDirectUrl(cand.song.platformId, br);
+      if (url) return { url, matched: cand.song, source: "netease" };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+async function tryQQFallbackUrl(name, artist, durationMs) {
+  if (!name) return null;
+  try {
+    const firstArtist = (artist || "").split(/[\/,&、]/)[0] || "";
+    const q = `${name} ${firstArtist}`.trim();
+    let res = await searchQQ(q);
+    if (!res.songs.length && firstArtist) {
+      res = await searchQQ(name);
+    }
+    const list = (res.songs || [])
+      .map((cand) => ({ score: scoreCrossPlatformSong(name, artist, durationMs, cand), song: cand }))
+      .filter((x) => x.score >= 55)
+      .sort((a, b) => b.score - a.score);
+    for (const cand of list.slice(0, 2)) {
+      const url = await resolveQQDirectUrl(cand.song.platformId);
+      if (url) return { url, matched: cand.song, source: "qq" };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 async function tryKugouFallbackUrl(name, artist, durationMs) {
-  if (!name) return "";
+  if (!name) return null;
   try {
     const q = `${name} ${artist}`.trim();
     const data = await fetchJson(
       `https://mobiles.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(q)}&page=1&pagesize=8&showtype=1`,
       { Referer: "https://m.kugou.com/" }
     );
-    const tName = normMatchText(name);
-    const tArtist = normMatchText(artist.split(/[\/,&、]/)[0] || "");
     const list = (data?.data?.info || [])
       .filter((item) => item?.hash && item.pay_type !== 3 && (item.privilege || 0) < 8)
       .map((item) => {
-        const cName = normMatchText(item.songname || "");
-        const cArtist = normMatchText(item.singername || "");
-        let score = 0;
-        if (cName === tName) score += 55;
-        else if (cName && tName && (cName.includes(tName) || tName.includes(cName))) score += 35;
-        if (tArtist && cArtist && (cArtist.includes(tArtist) || tArtist.includes(cArtist))) score += 35;
-        const cDur = (item.duration || 0) * 1000;
-        if (durationMs > 0 && cDur > 0 && Math.abs(durationMs - cDur) <= 10_000) score += 10;
-        return { score, hash: item.hash };
+        const song = {
+          id: parseInt(String(item.hash || "0").slice(0, 8), 16) || 0,
+          name: item.songname || "",
+          artists: String(item.singername || "")
+            .split(/[、,，/／&]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((n) => ({ id: 0, name: n })),
+          album: {
+            id: 0,
+            name: item.album_name || "",
+            picUrl: cleanHttps(String(item?.trans_param?.union_cover || "").replace("{size}", "400")),
+          },
+          duration: (item.duration || 0) * 1000,
+          fee: 0,
+          platform: "kugou",
+          platformId: item.hash,
+        };
+        return { score: scoreCrossPlatformSong(name, artist, durationMs, song), song };
       })
       .filter((x) => x.score >= 55)
       .sort((a, b) => b.score - a.score);
     for (const cand of list.slice(0, 2)) {
-      const info = await fetchJson(
-        `https://m.kugou.com/app/i/getSongInfo.php?hash=${cand.hash}&cmd=playInfo`,
-        { Referer: "https://m.kugou.com/" }
-      );
-      if (info?.url) return cleanHttps(info.url);
+      const url = await resolveKugouDirectUrl(cand.song.platformId);
+      if (url) return { url, matched: cand.song, source: "kugou" };
     }
   } catch {
     // ignore
   }
-  return "";
+  return null;
 }
 
-async function tryBilibiliFallbackBvid(name, artist, durationMs) {
-  if (!name) return "";
+async function tryBilibiliFallback(name, artist, durationMs, fresh = false) {
+  if (!name) return null;
   try {
-    const q = `${name} ${artist.split(/[\/,&、]/)[0] || ""}`.trim();
+    const q = `${name} ${(artist || "").split(/[\/,&、]/)[0] || ""}`.trim();
     const res = await searchBilibili(q, 10, 1);
     const tName = normMatchText(name);
-    const tArtist = normMatchText(artist.split(/[\/,&、]/)[0] || "");
+    const tArtist = normMatchText((artist || "").split(/[\/,&、]/)[0] || "");
     const tLower = name.toLowerCase();
     const badTags = ["伴奏", "instrumental", "dj", "翻唱", "cover", "合集", "串烧", "0.8x", "降调", "升调", "琴谱", "鼓谱", "指弹", "教程", "讲解", "钢琴谱", "吉他谱"];
     const scored = res.songs
@@ -450,18 +650,97 @@ async function tryBilibiliFallbackBvid(name, artist, durationMs) {
         for (const tag of badTags) {
           if (lower.includes(tag) && !tLower.includes(tag)) score -= 35;
         }
-        return { score, bvid: s.platformId };
+        return { score, song: s };
       })
-      .filter((x) => x.score >= 30 && BVID_RE.test(x.bvid))
+      .filter((x) => x.score >= 30 && BVID_RE.test(x.song.platformId))
       .sort((a, b) => b.score - a.score);
     for (const cand of scored.slice(0, 2)) {
-      const url = await resolveBilibiliAudioUrl(cand.bvid).catch(() => "");
-      if (url) return cand.bvid;
+      const audioUrl = await resolveBilibiliAudioUrl(cand.song.platformId, fresh).catch(() => "");
+      if (audioUrl) {
+        return {
+          url: `/api/music?fn=stream&bvid=${encodeURIComponent(cand.song.platformId)}`,
+          matched: cand.song,
+          source: "bilibili",
+        };
+      }
     }
   } catch {
     // ignore
   }
-  return "";
+  return null;
+}
+
+function raceFallbackSources(officialTasks, biliTask) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let officialRemaining = officialTasks.length;
+    let biliReady = null;
+    let biliDone = !biliTask;
+    let biliGraceTimer = null;
+    let hardTimer = null;
+
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      if (biliGraceTimer) clearTimeout(biliGraceTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      resolve(val);
+    };
+
+    if (officialRemaining === 0 && biliDone) {
+      finish(null);
+      return;
+    }
+
+    hardTimer = setTimeout(() => finish(biliReady), 4500);
+
+    for (const task of officialTasks) {
+      Promise.resolve(task)
+        .then((hit) => {
+          if (settled) return;
+          if (hit?.url) {
+            finish(hit);
+            return;
+          }
+          officialRemaining--;
+          if (officialRemaining <= 0) {
+            if (biliReady) finish(biliReady);
+            else if (biliDone) finish(null);
+          }
+        })
+        .catch(() => {
+          if (settled) return;
+          officialRemaining--;
+          if (officialRemaining <= 0) {
+            if (biliReady) finish(biliReady);
+            else if (biliDone) finish(null);
+          }
+        });
+    }
+
+    if (biliTask) {
+      Promise.resolve(biliTask)
+        .then((hit) => {
+          if (settled) return;
+          biliDone = true;
+          if (hit?.url) {
+            biliReady = hit;
+            if (officialRemaining <= 0) {
+              finish(biliReady);
+            } else {
+              biliGraceTimer = setTimeout(() => finish(biliReady), 280);
+            }
+          } else if (officialRemaining <= 0) {
+            finish(null);
+          }
+        })
+        .catch(() => {
+          if (settled) return;
+          biliDone = true;
+          if (officialRemaining <= 0) finish(null);
+        });
+    }
+  });
 }
 
 export async function handleWebApiRequest(req, res) {
@@ -618,76 +897,114 @@ export async function handleWebApiRequest(req, res) {
       const songName = parsed.searchParams.get("name") || "";
       const songArtist = parsed.searchParams.get("artist") || "";
       const songDur = Number(parsed.searchParams.get("duration") || 0);
+      const target = (parsed.searchParams.get("target") || "").trim();
+      const fresh = parsed.searchParams.get("fresh") === "1";
 
-      if (platform === "bilibili") {
-        if (!BVID_RE.test(id)) return sendJson(res, 400, { error: "Invalid bvid" });
-        const url = await resolveBilibiliAudioUrl(id);
-        if (!url) return sendJson(res, 200, { data: [{ url: "" }], source: "bilibili" });
+      // 直连模式或目标即原平台时先校验 ID 格式
+      if (!target || target === platform) {
+        if (platform === "bilibili" && !BVID_RE.test(id)) {
+          return sendJson(res, 400, { error: "Invalid bvid" });
+        }
+        if (platform === "kugou" && !KUGOU_HASH_RE.test(id)) {
+          return sendJson(res, 400, { error: "Invalid hash" });
+        }
+        if (platform === "netease" && !/^\d{1,16}$/.test(id)) {
+          return sendJson(res, 400, { error: "Invalid song id" });
+        }
+      }
+
+      const cacheKey = `${platform}:${id}:${br}:${target || "auto"}`;
+      if (fresh) {
+        resolvedUrlCache.delete(cacheKey);
+      } else {
+        const cached = getCachedResolvedUrl(cacheKey);
+        if (cached) {
+          return sendJson(res, 200, {
+            data: [{ url: cached.url }],
+            source: cached.source,
+            matched: cached.matched ?? null,
+          });
+        }
+      }
+
+      const resolveDirect = async (p) => {
+        if (p === "bilibili") {
+          const audioUrl = await resolveBilibiliAudioUrl(id, fresh);
+          if (!audioUrl) return null;
+          return {
+            url: `/api/music?fn=stream&bvid=${encodeURIComponent(id)}`,
+            source: "bilibili",
+            matched: null,
+          };
+        }
+        if (p === "kugou") {
+          const direct = await resolveKugouDirectUrl(id);
+          return direct ? { url: direct, source: "kugou", matched: null } : null;
+        }
+        if (p === "qq") {
+          const direct = await resolveQQDirectUrl(id);
+          return direct ? { url: direct, source: "qq", matched: null } : null;
+        }
+        if (p === "netease") {
+          const direct = await resolveNeteaseDirectUrl(id, br);
+          return direct ? { url: direct, source: "netease", matched: null } : null;
+        }
+        return null;
+      };
+
+      const resolveCrossPlatform = (p) => {
+        if (p === "netease") return tryNeteaseFallbackUrl(songName, songArtist, songDur, br);
+        if (p === "qq") return tryQQFallbackUrl(songName, songArtist, songDur);
+        if (p === "kugou") return tryKugouFallbackUrl(songName, songArtist, songDur);
+        if (p === "bilibili") return tryBilibiliFallback(songName, songArtist, songDur, fresh);
+        return Promise.resolve(null);
+      };
+
+      // 1. 指定 target 平台：严格仅解析该平台，绝不跨源回落
+      if (target) {
+        const hit =
+          target === platform
+            ? await resolveDirect(target)
+            : await resolveCrossPlatform(target);
+        if (hit?.url) {
+          setCachedResolvedUrl(cacheKey, { url: hit.url, source: target, matched: hit.matched ?? null });
+          return sendJson(res, 200, {
+            data: [{ url: hit.url }],
+            source: target,
+            matched: hit.matched ?? null,
+          });
+        }
+        return sendJson(res, 200, { data: [{ url: "" }], source: target, matched: null });
+      }
+
+      // 2. 自动模式：先直连原平台
+      const primaryHit = await resolveDirect(platform);
+      if (primaryHit?.url) {
+        setCachedResolvedUrl(cacheKey, primaryHit);
         return sendJson(res, 200, {
-          data: [{ url: `/api/music?fn=stream&bvid=${encodeURIComponent(id)}` }],
-          source: "bilibili",
+          data: [{ url: primaryHit.url }],
+          source: primaryHit.source,
+          matched: primaryHit.matched ?? null,
         });
       }
 
-      if (platform === "kugou") {
-        if (!/^[a-fA-F0-9]{16,64}$/.test(id)) return sendJson(res, 400, { error: "Invalid hash" });
-        const data = await fetchJson(
-          `https://m.kugou.com/app/i/getSongInfo.php?hash=${id}&cmd=playInfo`,
-          { Referer: "https://m.kugou.com/" }
-        );
-        const direct = cleanHttps(data?.url || "");
-        if (direct) return sendJson(res, 200, { data: [{ url: direct }], source: "kugou" });
-        const bvid = await tryBilibiliFallbackBvid(songName, songArtist, songDur);
-        if (bvid) {
+      // 3. 原平台直连失败且非 B站原曲：并行竞速其余官方源与 B站兜底（官方优先，B站就绪后 280ms 宽限）
+      if (platform !== "bilibili" && songName) {
+        const otherOfficials = ["netease", "qq", "kugou"].filter((p) => p !== platform);
+        const officialTasks = otherOfficials.map((p) => resolveCrossPlatform(p));
+        const biliTask = tryBilibiliFallback(songName, songArtist, songDur, fresh);
+        const winner = await raceFallbackSources(officialTasks, biliTask);
+        if (winner?.url) {
+          setCachedResolvedUrl(cacheKey, winner);
           return sendJson(res, 200, {
-            data: [{ url: `/api/music?fn=stream&bvid=${encodeURIComponent(bvid)}` }],
-            source: "bilibili",
-          });
-        }
-        return sendJson(res, 200, { data: [{ url: "" }], source: "kugou" });
-      }
-
-      if (platform === "qq") {
-        const kgUrl = await tryKugouFallbackUrl(songName, songArtist, songDur);
-        if (kgUrl) return sendJson(res, 200, { data: [{ url: kgUrl }], source: "kugou" });
-        const bvid = await tryBilibiliFallbackBvid(songName, songArtist, songDur);
-        if (bvid) {
-          return sendJson(res, 200, {
-            data: [{ url: `/api/music?fn=stream&bvid=${encodeURIComponent(bvid)}` }],
-            source: "bilibili",
-          });
-        }
-        return sendJson(res, 200, { data: [{ url: "" }], source: "qq" });
-      }
-
-      if (!/^\d{1,16}$/.test(id)) return sendJson(res, 400, { error: "Invalid song id" });
-      const fetchNe = async (rate) => {
-        const d = await fetchJson(
-          `https://music.163.com/api/song/enhance/player/url?ids=[${id}]&br=${rate}`,
-          { Referer: "https://music.163.com/" }
-        );
-        const it = d?.data?.[0];
-        if (!it || it.freeTrialInfo) return { url: "", fee: it?.fee };
-        return { url: cleanHttps(it.url || ""), fee: it?.fee };
-      };
-      let hit = await fetchNe(br);
-      if (!hit.url && br !== "128000" && (hit.fee === 8 || hit.fee === 0)) {
-        hit = await fetchNe("128000");
-      }
-      if (hit.url) return sendJson(res, 200, { data: [{ url: hit.url }], source: "netease" });
-
-      if (songName) {
-        const kgUrl = await tryKugouFallbackUrl(songName, songArtist, songDur);
-        if (kgUrl) return sendJson(res, 200, { data: [{ url: kgUrl }], source: "kugou" });
-        const bvid = await tryBilibiliFallbackBvid(songName, songArtist, songDur);
-        if (bvid) {
-          return sendJson(res, 200, {
-            data: [{ url: `/api/music?fn=stream&bvid=${encodeURIComponent(bvid)}` }],
-            source: "bilibili",
+            data: [{ url: winner.url }],
+            source: winner.source,
+            matched: winner.matched ?? null,
           });
         }
       }
-      return sendJson(res, 200, { data: [{ url: "" }], source: "netease" });
+
+      return sendJson(res, 200, { data: [{ url: "" }], source: platform, matched: null });
     }
 
     if (fn === "lyric") {

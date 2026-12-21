@@ -413,10 +413,14 @@ test("网页端 resolveSongAudio 按 audioQuality 传递对应比特率参数", 
 test("暂停态切换音质不误起播且切源时自动补拉缺失歌词", async () => {
   let urlCalls = 0;
   let lyricCalls = 0;
-  respond = ({ fn, id }) => {
+  respond = ({ fn, id, platform, target }) => {
     if (fn === "song/url") {
       urlCalls++;
-      return { data: [{ url: `https://example.test/${id}.mp3` }] };
+      const source = target || platform || "netease";
+      return {
+        data: [{ url: `https://example.test/${source}-${id}.mp3` }],
+        source,
+      };
     }
     if (fn === "lyric") {
       lyricCalls++;
@@ -463,4 +467,147 @@ test("队列上下移动 reorderQueue 与另存为歌单正常", () => {
   assert.equal(added, 3);
   const savedPl = state().playlists.find((p) => p.id === created.id);
   assert.deepEqual(savedPl?.songs.map((s) => s.id), [602, 601, 603]);
+});
+
+test("resolveSongAudio({ bypassCache: true }) 取代在途预取且晚到预取不覆盖新鲜缓存", async () => {
+  const { resolveSongAudio } = await import("@/lib/backend");
+  let resolveStale;
+  let resolveFresh;
+  const staleDeferred = new Promise((r) => { resolveStale = r; });
+  const freshDeferred = new Promise((r) => { resolveFresh = r; });
+  const seen = [];
+
+  respond = (p) => {
+    if (p.fn === "song/url") {
+      seen.push({ fresh: p.fresh ?? null, id: p.id });
+      if (p.fresh === "1") return freshDeferred;
+      return staleDeferred;
+    }
+    return [];
+  };
+
+  const s = song(701);
+  const prefetchPromise = resolveSongAudio(s, "high");
+  const refreshPromise = resolveSongAudio(s, "high", undefined, { bypassCache: true });
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].fresh, null);
+  assert.equal(seen[1].fresh, "1");
+
+  // 刷新先返回，写入新鲜缓存
+  resolveFresh({ data: [{ url: "https://example.test/fresh-701.mp3" }], source: "netease" });
+  const freshResult = await refreshPromise;
+  assert.equal(freshResult?.url, "https://example.test/fresh-701.mp3");
+  assert.equal(getCachedResolvedAudio(s, "high")?.url, "https://example.test/fresh-701.mp3");
+
+  // 晚到的旧预取随后返回，绝不能覆盖缓存中的新鲜直链
+  resolveStale({ data: [{ url: "https://example.test/stale-701.mp3" }], source: "netease" });
+  const staleResult = await prefetchPromise;
+  assert.equal(staleResult?.url, "https://example.test/stale-701.mp3");
+  assert.equal(getCachedResolvedAudio(s, "high")?.url, "https://example.test/fresh-701.mp3");
+
+  // 再次读取应直接命中新鲜缓存，不再发网络请求
+  const cachedAgain = await resolveSongAudio(s, "high");
+  assert.equal(cachedAgain?.url, "https://example.test/fresh-701.mp3");
+  assert.equal(seen.length, 2);
+});
+
+test("server/web-api.mjs 支持 target 严格隔离、fresh 绕过缓存、QQ M500 补查与酷狗 backup_url 兜底", async () => {
+  const { handleWebApiRequest } = await import("../server/web-api.mjs");
+  const prevFetch = globalThis.fetch;
+
+  const callApi = async (url) => {
+    let statusCode = 200;
+    let body = "";
+    const res = {
+      set statusCode(v) { statusCode = v; },
+      get statusCode() { return statusCode; },
+      setHeader() {},
+      end(str) { body = str || ""; },
+    };
+    await handleWebApiRequest({ method: "GET", url }, res);
+    return { statusCode, json: body ? JSON.parse(body) : null };
+  };
+
+  try {
+    // 1. QQ 直连首次 purl 为空时自动用 M500{songmid}.mp3 补查，并跳过空的 sip 项
+    let qqCalls = 0;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("u.y.qq.com/cgi-bin/musicu.fcg")) {
+        qqCalls++;
+        const rawData = new URL(u).searchParams.get("data") || "{}";
+        const payload = JSON.parse(rawData);
+        const hasFilename = Array.isArray(payload?.req_0?.param?.filename);
+        if (!hasFilename) {
+          return {
+            ok: true,
+            json: async () => ({
+              code: 0,
+              req_0: { data: { sip: ["", "http://ws.stream.qqmusic.qq.com/"], midurlinfo: [{ purl: "" }] } },
+            }),
+          };
+        }
+        assert.deepEqual(payload.req_0.param.filename, ["M500001abcde1234.mp3"]);
+        return {
+          ok: true,
+          json: async () => ({
+            code: 0,
+            req_0: { data: { sip: ["", "http://ws.stream.qqmusic.qq.com/"], midurlinfo: [{ purl: "M500001abcde1234.mp3?vkey=ok" }] } },
+          }),
+        };
+      }
+      throw new Error(`unexpected fetch: ${u}`);
+    };
+    const qqRes = await callApi("/api/music?fn=song/url&platform=qq&id=001abcde1234&target=qq");
+    assert.equal(qqRes.statusCode, 200);
+    assert.equal(qqCalls, 2);
+    assert.equal(qqRes.json.source, "qq");
+    assert.equal(qqRes.json.data[0].url, "https://ws.stream.qqmusic.qq.com/M500001abcde1234.mp3?vkey=ok");
+
+    // 2. 酷狗直连 url 为空时回退首个非空 backup_url，且缓存生效、fresh=1 跳过缓存
+    let kgCalls = 0;
+    const hash = "abcdef0123456789abcdef0123456789";
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("m.kugou.com/app/i/getSongInfo.php")) {
+        kgCalls++;
+        return {
+          ok: true,
+          json: async () => ({
+            url: "",
+            backup_url: ["", `http://backup.kugou.test/v${kgCalls}.mp3`],
+          }),
+        };
+      }
+      throw new Error(`unexpected fetch: ${u}`);
+    };
+    const kg1 = await callApi(`/api/music?fn=song/url&platform=kugou&id=${hash}&target=kugou`);
+    assert.equal(kg1.json.data[0].url, "https://backup.kugou.test/v1.mp3");
+    assert.equal(kgCalls, 1);
+
+    const kgCached = await callApi(`/api/music?fn=song/url&platform=kugou&id=${hash}&target=kugou`);
+    assert.equal(kgCached.json.data[0].url, "https://backup.kugou.test/v1.mp3");
+    assert.equal(kgCalls, 1);
+
+    const kgFresh = await callApi(`/api/music?fn=song/url&platform=kugou&id=${hash}&target=kugou&fresh=1`);
+    assert.equal(kgFresh.json.data[0].url, "https://backup.kugou.test/v2.mp3");
+    assert.equal(kgCalls, 2);
+
+    // 3. 指定 target=qq 失败时绝不跨平台回退到酷狗或 B站
+    const requestedHosts = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      requestedHosts.push(new URL(u).hostname);
+      return { ok: true, json: async () => ({ code: 0, data: { song: { itemlist: [] } } }) };
+    };
+    const strictTarget = await callApi(
+      "/api/music?fn=song/url&platform=netease&id=12345&name=%E6%99%B4%E5%A4%A9&artist=%E5%91%A8%E6%9D%B0%E4%BC%A6&target=qq"
+    );
+    assert.equal(strictTarget.statusCode, 200);
+    assert.equal(strictTarget.json.source, "qq");
+    assert.equal(strictTarget.json.data[0].url, "");
+    assert.equal(requestedHosts.every((h) => h.includes("qq.com")), true);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

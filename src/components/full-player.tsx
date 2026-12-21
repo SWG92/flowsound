@@ -582,7 +582,7 @@ export function FullPlayer({
           type="button"
           title="收起全屏"
           onClick={() => { setShowQueue(false); setMoreMenu(false); setVolumeOpen(false); setOpen(false); }}
-          className="size-8 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          className="size-8.5 rounded-full grid place-items-center text-white/65 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
         >
           <ChevronDown className="size-5" />
         </button>
@@ -611,7 +611,7 @@ export function FullPlayer({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 relative shrink-0">
+        <div className="flex items-center gap-1.5 relative shrink-0">
           {!inZen && (
             <button
               type="button"
@@ -619,8 +619,8 @@ export function FullPlayer({
               title={vinylMode ? "切换经典封面 (V)" : "切换黑胶唱片模式 (V)"}
               aria-label={vinylMode ? "切换经典封面" : "切换黑胶唱片模式"}
               aria-pressed={vinylMode}
-              className={`size-8 rounded-full grid place-items-center cursor-pointer transition-colors ${
-                vinylMode ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
+              className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all duration-200 active:scale-95 ${
+                vinylMode ? "bg-white/18 text-white ring-1 ring-white/12" : "text-white/60 hover:text-white hover:bg-white/12"
               }`}
             >
               <Disc3 className={`size-4 ${vinylMode && isPlaying ? "animate-spin" : ""}`} style={{ animationDuration: "6s" }} />
@@ -633,8 +633,8 @@ export function FullPlayer({
               title={inZen ? "退出纯净模式 (Z)" : "纯净歌词模式 (Z)"}
               aria-label={inZen ? "退出纯净模式" : "纯净歌词模式"}
               aria-pressed={inZen}
-              className={`size-8 rounded-full grid place-items-center cursor-pointer transition-colors ${
-                inZen ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
+              className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all duration-200 active:scale-95 ${
+                inZen ? "bg-white/18 text-white ring-1 ring-white/12" : "text-white/60 hover:text-white hover:bg-white/12"
               }`}
             >
               <Sparkles className="size-4" />
@@ -645,8 +645,8 @@ export function FullPlayer({
               type="button"
               onClick={() => setLyricTrans(!lyricTrans)}
               title={lyricTrans ? "隐藏译文" : "显示译文"}
-              className={`size-8 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-colors ${
-                lyricTrans ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
+              className={`size-8.5 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-all duration-200 active:scale-95 ${
+                lyricTrans ? "bg-white/18 text-white ring-1 ring-white/12" : "text-white/60 hover:text-white hover:bg-white/12"
               }`}
             >
               译
@@ -660,8 +660,8 @@ export function FullPlayer({
               if (onToggleFloatingLyrics) onToggleFloatingLyrics();
               else if (desktop) void toggleDesktopLyrics();
             }}
-            className={`size-8 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-colors ${
-              floatingLyricsOn ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
+            className={`size-8.5 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-all duration-200 active:scale-95 ${
+              floatingLyricsOn ? "bg-white/18 text-white ring-1 ring-white/12" : "text-white/60 hover:text-white hover:bg-white/12"
             }`}
           >
             词
@@ -671,20 +671,20 @@ export function FullPlayer({
             aria-label="播放队列"
             title="播放队列"
             onClick={() => setShowQueue(!showQueue)}
-            className={`size-8 rounded-full grid place-items-center cursor-pointer transition-colors ${
-              showQueue ? "bg-white/16 text-white" : "text-white/55 hover:text-white hover:bg-white/10"
+            className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all duration-200 active:scale-95 ${
+              showQueue ? "bg-white/18 text-white ring-1 ring-white/12" : "text-white/60 hover:text-white hover:bg-white/12"
             }`}
           >
             <ListMusic className="size-4" />
           </button>
 
           {desktop && (
-            <div className="flex items-center gap-0.5 ml-2 pl-2 border-l border-white/10">
+            <div className="flex items-center gap-1 ml-1.5 pl-2 border-l border-white/12">
               <button
                 type="button"
                 title="迷你播放器"
                 onClick={() => void setMiniMode(true).then(setMiniStore)}
-                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="size-8.5 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
               >
                 <PictureInPicture2 className="size-3.5" />
               </button>
@@ -692,7 +692,7 @@ export function FullPlayer({
                 type="button"
                 title="最小化"
                 onClick={() => void windowMinimize()}
-                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="size-8.5 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
               >
                 <Minus className="size-3.5" />
               </button>
@@ -700,7 +700,7 @@ export function FullPlayer({
                 type="button"
                 title={maximized ? "还原" : "最大化"}
                 onClick={() => void windowToggleMax().then(setMaximized)}
-                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="size-8.5 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
               >
                 {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
               </button>
@@ -708,7 +708,7 @@ export function FullPlayer({
                 type="button"
                 title="关闭"
                 onClick={() => void windowClose()}
-                className="size-8 rounded-md grid place-items-center text-white/55 hover:text-white hover:bg-rose-600 cursor-pointer"
+                className="size-8.5 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-rose-500/90 active:scale-95 transition-all duration-200 cursor-pointer"
               >
                 <X className="size-4" />
               </button>
@@ -739,12 +739,14 @@ export function FullPlayer({
               {coverUrl && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-6 w-[calc(100%-3rem)] h-[calc(100%-3rem)] rounded-full overflow-hidden blur-3xl opacity-30 transition-opacity duration-500"
+                  className={`pointer-events-none absolute -inset-3 rounded-full overflow-hidden blur-3xl saturate-[1.45] transition-all duration-700 ease-[var(--ease-smooth)] ${
+                    isPlaying ? "opacity-42 scale-100" : "opacity-20 scale-90"
+                  }`}
                 >
                   <img
                     src={coverUrl}
                     alt=""
-                    className="w-full h-full object-cover scale-110"
+                    className="w-full h-full object-cover scale-115"
                   />
                 </div>
               )}
@@ -760,39 +762,41 @@ export function FullPlayer({
                   <svg
                     viewBox="0 0 120 140"
                     aria-hidden="true"
-                    className={`pointer-events-none absolute -top-3 right-2 z-20 w-[30%] drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)] origin-[78%_14%] transition-transform duration-700 ease-out ${
+                    className={`pointer-events-none absolute -top-3 right-2 z-20 w-[30%] drop-shadow-[0_8px_16px_rgba(0,0,0,0.68)] origin-[78%_14%] transition-transform duration-700 ease-[var(--ease-smooth)] ${
                       isPlaying ? "rotate-[6deg]" : "-rotate-[22deg]"
                     }`}
                   >
-                    <circle cx="94" cy="20" r="14" fill="#2a2b34" stroke="rgba(255,255,255,0.28)" strokeWidth="2" />
-                    <circle cx="94" cy="20" r="6" fill="#d4d4dc" />
-                    <path d="M92 26 L76 86 L46 116" fill="none" stroke="#e4e4ec" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
-                    <rect x="35" y="109" width="18" height="10" rx="3" transform="rotate(-44 44 114)" fill="#f4f4f8" />
+                    <circle cx="94" cy="20" r="14" fill="#252630" stroke="rgba(255,255,255,0.32)" strokeWidth="2" />
+                    <circle cx="94" cy="20" r="6" fill="#dcdce4" />
+                    <path d="M92 26 L76 86 L46 116" fill="none" stroke="#ececf2" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+                    <rect x="35" y="109" width="18" height="10" rx="3" transform="rotate(-44 44 114)" fill="#f8f8fb" />
                   </svg>
 
-                  {/* 旋转黑胶盘面（暂停时平滑停在当前角度，不回跳） */}
-                  <div
-                    className="fs-vinyl-disc relative w-[92%] aspect-square rounded-full grid place-items-center shadow-[0_28px_72px_rgba(0,0,0,0.72)] ring-1 ring-white/15"
-                    style={{ animationPlayState: isPlaying ? "running" : "paused" }}
-                  >
-                    <div className="w-[62%] aspect-square rounded-full overflow-hidden ring-4 ring-[#101016] shadow-inner bg-[#0c0d14]">
-                      {coverUrl ? (
-                        <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full grid place-items-center text-white/30">
-                          <Music2 className="size-14" />
-                        </div>
-                      )}
+                  {/* 柔光托盘底座 + 旋转黑胶盘面（暂停时平滑停在当前角度，不回跳） */}
+                  <div className="relative w-[94%] aspect-square rounded-full p-1.5 bg-white/[0.04] ring-1 ring-white/10 shadow-[0_34px_84px_rgba(0,0,0,0.72)] transition-transform duration-500 ease-[var(--ease-smooth)] group-hover:scale-[1.015]">
+                    <div
+                      className="fs-vinyl-disc relative w-full h-full rounded-full grid place-items-center ring-1 ring-white/16"
+                      style={{ animationPlayState: isPlaying ? "running" : "paused" }}
+                    >
+                      <div className="w-[62%] aspect-square rounded-full overflow-hidden ring-[5px] ring-[#0f1016] shadow-[0_0_0_1px_rgba(255,255,255,0.14),inset_0_2px_10px_rgba(0,0,0,0.5)] bg-[#0c0d14]">
+                        {coverUrl ? (
+                          <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <div className="w-full h-full grid place-items-center text-white/30">
+                            <Music2 className="size-14" />
+                          </div>
+                        )}
+                      </div>
+                      <span className="pointer-events-none absolute size-3.5 rounded-full bg-[#121218] ring-2 ring-white/30 shadow-inner" />
                     </div>
-                    <span className="pointer-events-none absolute size-3.5 rounded-full bg-[#121218] ring-2 ring-white/25" />
                   </div>
                 </button>
               ) : (
                 <div
                   onDoubleClick={toggleVinyl}
                   title="双击切换黑胶唱片模式 (V)"
-                  className={`relative w-full aspect-square rounded-[20px] overflow-hidden bg-white/5 shadow-[0_32px_80px_rgba(0,0,0,0.62)] ring-1 ring-white/15 transition-transform duration-700 ease-out cursor-pointer ${
-                    isPlaying ? "scale-100" : "scale-[0.93]"
+                  className={`relative w-full aspect-square rounded-[22px] overflow-hidden bg-white/5 shadow-[0_36px_90px_rgba(0,0,0,0.68),0_8px_24px_rgba(0,0,0,0.42)] ring-1 ring-white/16 transition-all duration-700 ease-[var(--ease-smooth)] cursor-pointer ${
+                    isPlaying ? "scale-100 opacity-100" : "scale-[0.92] opacity-90"
                   }`}
                 >
                   {coverUrl ? (
@@ -802,6 +806,10 @@ export function FullPlayer({
                       <Music2 className="size-16" />
                     </div>
                   )}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-[22px] ring-1 ring-inset ring-white/12 bg-gradient-to-b from-white/[0.07] via-transparent to-black/[0.12]"
+                  />
                 </div>
               )}
             </div>
@@ -844,7 +852,7 @@ export function FullPlayer({
                 {moreMenu && (
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setMoreMenu(false)} />
-                    <div className="absolute right-0 bottom-full mb-2 w-48 rounded-2xl border border-white/12 bg-[#14151e]/92 backdrop-blur-2xl shadow-2xl p-1.5 z-40 text-[13px]">
+                    <div className="absolute right-0 bottom-full mb-2.5 w-48 rounded-2xl border border-white/14 bg-[#14151e]/92 backdrop-blur-2xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] p-1.5 z-40 text-[13px]">
                       {currentSong.platform !== "local" && (
                         <>
                           <div className="px-2.5 pt-1.5 pb-1 text-[11px] text-white/40 flex items-center gap-1.5">
@@ -856,7 +864,7 @@ export function FullPlayer({
                               key={p}
                               type="button"
                               onClick={() => { setMoreMenu(false); void switchSource(p); }}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
                                 activePlat === p ? "bg-white/16 text-white font-medium" : "text-white/75 hover:bg-white/10"
                               }`}
                             >
@@ -873,7 +881,7 @@ export function FullPlayer({
                           type="button"
                           disabled={isDownloading}
                           onClick={() => { setMoreMenu(false); void downloadSong(currentSong); }}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-white/85 hover:bg-white/10 disabled:opacity-50 cursor-pointer transition-colors"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 disabled:opacity-50 cursor-pointer transition-colors"
                         >
                           {isDownloading ? (
                             <Loader2 className="size-3.5 animate-spin" />
@@ -890,7 +898,7 @@ export function FullPlayer({
                         <button
                           type="button"
                           onClick={() => { setMoreMenu(false); onOpenComments(); }}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
                         >
                           <MessageCircle className="size-3.5" />
                           <span>听友乐评</span>
@@ -900,7 +908,7 @@ export function FullPlayer({
                       <button
                         type="button"
                         onClick={() => { setMoreMenu(false); onOpenEQ(); }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
                       >
                         <SlidersHorizontal className="size-3.5" />
                         <span>十段均衡器</span>
@@ -1022,28 +1030,30 @@ export function FullPlayer({
                 {volumeOpen && (
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setVolumeOpen(false)} />
-                    <div className="absolute right-0 bottom-full mb-2 w-44 rounded-2xl border border-white/12 bg-[#14151e]/92 backdrop-blur-2xl shadow-2xl px-3 py-2.5 z-40 flex items-center gap-2.5">
+                    <div className="absolute right-0 bottom-full mb-2.5 w-48 rounded-2xl border border-white/14 bg-[#14151e]/92 backdrop-blur-2xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] px-3 py-2.5 z-40 flex items-center gap-2.5">
                       <button
                         type="button"
                         onClick={toggleMute}
                         aria-label={volume > 0 ? "静音" : "恢复音量"}
-                        className="text-white/65 hover:text-white cursor-pointer shrink-0"
+                        className="size-7 rounded-full grid place-items-center text-white/70 hover:text-white hover:bg-white/10 cursor-pointer shrink-0 transition-colors"
                       >
                         {volume > 0 ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
                       </button>
-                      <input
-                        type="range"
-                        aria-label="全屏音量"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={volume}
-                        onChange={(e) => setVolume(Number(e.target.value))}
-                        style={{
-                          background: `linear-gradient(to right, rgba(255,255,255,0.9) ${volume * 100}%, rgba(255,255,255,0.18) ${volume * 100}%)`,
-                        }}
-                        className="fs-range flex-1 h-[3px] rounded-full"
-                      />
+                      <div className="fs-range-wrap flex-1 flex items-center">
+                        <input
+                          type="range"
+                          aria-label="全屏音量"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={volume}
+                          onChange={(e) => setVolume(Number(e.target.value))}
+                          style={{
+                            background: `linear-gradient(to right, rgba(255,255,255,0.9) ${volume * 100}%, rgba(255,255,255,0.18) ${volume * 100}%)`,
+                          }}
+                          className="fs-range w-full h-[3px] rounded-full"
+                        />
+                      </div>
                     </div>
                   </>
                 )}

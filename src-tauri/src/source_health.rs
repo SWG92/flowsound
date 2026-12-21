@@ -338,7 +338,12 @@ impl Drop for TaskGuard {
 /// Rust 侧单飞并发复用：同一 cache_key 的并发解析请求只向网络发一次，其余调用方直接复用结果。
 #[derive(Default)]
 pub struct InFlightResolve {
-    map: Mutex<HashMap<String, broadcast::Sender<Option<ResolvedAudio>>>>,
+    map: Mutex<HashMap<String, PendingResolve>>,
+}
+
+struct PendingResolve {
+    tx: broadcast::Sender<Option<ResolvedAudio>>,
+    fresh: bool,
 }
 
 pub enum InFlightSlot<'a> {
@@ -353,24 +358,34 @@ pub struct InFlightLeaderGuard<'a> {
 }
 
 impl<'a> InFlightLeaderGuard<'a> {
-    pub fn complete(mut self, result: Option<ResolvedAudio>) {
-        if let Ok(mut map) = self.owner.map.lock() {
-            map.remove(&self.key);
-        }
+    pub fn is_current(&self) -> bool {
+        self.owner.map.lock().ok().is_some_and(|map| {
+            map.get(&self.key).is_some_and(|entry| {
+                self.tx.as_ref().is_some_and(|tx| entry.tx.same_channel(tx))
+            })
+        })
+    }
+
+    fn finish(&mut self, result: Option<ResolvedAudio>) {
         if let Some(tx) = self.tx.take() {
+            if let Ok(mut map) = self.owner.map.lock() {
+                // 刷新可取代旧的在途请求，旧结果只允许通知原有等待者。
+                if map.get(&self.key).is_some_and(|entry| entry.tx.same_channel(&tx)) {
+                    map.remove(&self.key);
+                }
+            }
             let _ = tx.send(result);
         }
+    }
+
+    pub fn complete(mut self, result: Option<ResolvedAudio>) {
+        self.finish(result);
     }
 }
 
 impl Drop for InFlightLeaderGuard<'_> {
     fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            if let Ok(mut map) = self.owner.map.lock() {
-                map.remove(&self.key);
-            }
-            let _ = tx.send(None);
-        }
+        self.finish(None);
     }
 }
 
@@ -379,13 +394,21 @@ impl InFlightResolve {
         Self::default()
     }
 
-    pub fn acquire<'a>(&'a self, key: &str) -> InFlightSlot<'a> {
+    pub fn clear(&self) {
+        if let Ok(mut map) = self.map.lock() {
+            map.clear();
+        }
+    }
+
+    pub fn acquire<'a>(&'a self, key: &str, fresh: bool) -> InFlightSlot<'a> {
         let mut map = self.map.lock().expect("in-flight lock poisoned");
         if let Some(existing) = map.get(key) {
-            return InFlightSlot::Follower(existing.subscribe());
+            if !fresh || existing.fresh {
+                return InFlightSlot::Follower(existing.tx.subscribe());
+            }
         }
         let (tx, _rx) = broadcast::channel(1);
-        map.insert(key.to_string(), tx.clone());
+        map.insert(key.to_string(), PendingResolve { tx: tx.clone(), fresh });
         InFlightSlot::Leader(InFlightLeaderGuard {
             owner: self,
             key: key.to_string(),
@@ -502,11 +525,11 @@ mod tests {
     #[tokio::test]
     async fn in_flight_deduplicates_concurrent_callers() {
         let inflight = InFlightResolve::new();
-        let leader = match inflight.acquire("netease:1:high:auto") {
+        let leader = match inflight.acquire("netease:1:high:auto", false) {
             InFlightSlot::Leader(g) => g,
             InFlightSlot::Follower(_) => panic!("expected leader"),
         };
-        let mut follower = match inflight.acquire("netease:1:high:auto") {
+        let mut follower = match inflight.acquire("netease:1:high:auto", false) {
             InFlightSlot::Follower(rx) => rx,
             InFlightSlot::Leader(_) => panic!("expected follower"),
         };
@@ -517,7 +540,7 @@ mod tests {
 
         // After completion, next acquire becomes a fresh leader
         assert!(matches!(
-            inflight.acquire("netease:1:high:auto"),
+            inflight.acquire("netease:1:high:auto", false),
             InFlightSlot::Leader(_)
         ));
     }
@@ -535,5 +558,68 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(260)).await;
         assert!(!flag.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn fresh_acquire_supersedes_pending_prefetch() {
+        let inflight = InFlightResolve::new();
+        let key = "netease:99:high:auto";
+
+        let old_leader = match inflight.acquire(key, false) {
+            InFlightSlot::Leader(g) => g,
+            InFlightSlot::Follower(_) => panic!("expected initial leader"),
+        };
+        let mut old_follower = match inflight.acquire(key, false) {
+            InFlightSlot::Follower(rx) => rx,
+            InFlightSlot::Leader(_) => panic!("expected follower on prefetch"),
+        };
+        assert!(old_leader.is_current());
+
+        let new_leader = match inflight.acquire(key, true) {
+            InFlightSlot::Leader(g) => g,
+            InFlightSlot::Follower(_) => panic!("expected fresh acquire to supersede prefetch"),
+        };
+        assert!(!old_leader.is_current());
+        assert!(new_leader.is_current());
+
+        // Completing old leader notifies its original follower but must not evict new_leader
+        old_leader.complete(Some(sample_audio("netease")));
+        let old_res = old_follower.recv().await.expect("old follower receives stale result");
+        assert_eq!(old_res.unwrap().source, "netease");
+        assert!(new_leader.is_current());
+
+        // Subsequent callers must still follow new_leader while it is active
+        let mut new_follower = match inflight.acquire(key, false) {
+            InFlightSlot::Follower(rx) => rx,
+            InFlightSlot::Leader(_) => panic!("new_leader should still own key in map"),
+        };
+        new_leader.complete(Some(sample_audio("qq")));
+        let new_res = new_follower.recv().await.expect("new follower receives fresh result");
+        assert_eq!(new_res.unwrap().source, "qq");
+    }
+
+    #[tokio::test]
+    async fn clear_removes_in_flight_entries() {
+        let inflight = InFlightResolve::new();
+        let key = "netease:100:high:auto";
+
+        let old_leader = match inflight.acquire(key, false) {
+            InFlightSlot::Leader(g) => g,
+            InFlightSlot::Follower(_) => panic!("expected initial leader"),
+        };
+        assert!(old_leader.is_current());
+
+        inflight.clear();
+        assert!(!old_leader.is_current());
+
+        let new_leader = match inflight.acquire(key, false) {
+            InFlightSlot::Leader(g) => g,
+            InFlightSlot::Follower(_) => panic!("expected new leader after clear"),
+        };
+        assert!(new_leader.is_current());
+
+        old_leader.complete(Some(sample_audio("netease")));
+        assert!(new_leader.is_current());
+        new_leader.complete(Some(sample_audio("kugou")));
     }
 }

@@ -68,13 +68,21 @@ export function Sidebar() {
   };
 
   const navBtn = (active: boolean) =>
-    `relative w-full flex items-center gap-2.5 h-9 px-2.5 rounded-xl text-[13px] transition-all cursor-pointer ${
+    `relative w-full flex items-center gap-2.5 h-9.5 px-3 rounded-xl text-[13px] transition-all duration-150 cursor-pointer ${
       compact ? "justify-center px-0" : ""
     } ${
       active
-        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold ring-1 ring-[var(--accent)]/25"
+        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold ring-1 ring-inset ring-[var(--accent)]/25"
         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium"
     }`;
+
+  const activePill = (active: boolean) =>
+    active && !compact ? (
+      <span
+        aria-hidden="true"
+        className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)]"
+      />
+    ) : null;
 
   return (
     <aside
@@ -113,7 +121,7 @@ export function Sidebar() {
               onClick={toggleCompact}
               title="收起侧栏"
               aria-label="收起侧栏"
-              className="size-7 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
+              className="size-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
             >
               <ChevronsLeft className="size-3.5" strokeWidth={2} />
             </button>
@@ -140,54 +148,62 @@ export function Sidebar() {
       </div>
 
       {/* 主导航滚动区 */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-2.5 py-2 space-y-5">
+      <div className="flex-1 overflow-y-auto no-scrollbar px-2.5 py-3 space-y-6">
         <section>
           {!compact && (
-            <p className="px-2.5 mb-1.5 text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+            <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
               发现
             </p>
           )}
-          <div className="space-y-0.5">
-            {DISCOVER_ITEMS.map(({ route: r, label, icon: Icon }) => (
-              <button
-                key={r}
-                type="button"
-                title={label}
-                aria-current={route === r ? "page" : undefined}
-                onClick={() => navigate(r)}
-                className={navBtn(route === r)}
-              >
-                <Icon className="size-4 shrink-0" />
-                {!compact && <span className="truncate">{label}</span>}
-              </button>
-            ))}
+          <div className="space-y-1">
+            {DISCOVER_ITEMS.map(({ route: r, label, icon: Icon }) => {
+              const active = route === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  title={label}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => navigate(r)}
+                  className={navBtn(active)}
+                >
+                  {activePill(active)}
+                  <Icon className="size-4 shrink-0" />
+                  {!compact && <span className="truncate">{label}</span>}
+                </button>
+              );
+            })}
           </div>
         </section>
 
         <section>
           {!compact && (
-            <p className="px-2.5 mb-1.5 text-[11px] font-medium tracking-wider text-[var(--text-muted)]">
+            <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
               资料库
             </p>
           )}
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             {LIBRARY_ITEMS.map(({ route: r, label, icon: Icon }) => {
+              const active = route === r;
               const badge = r === "favorites" ? favCount : r === "local" ? localCount : 0;
               return (
                 <button
                   key={r}
                   type="button"
                   title={label}
-                  aria-current={route === r ? "page" : undefined}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => navigate(r)}
-                  className={navBtn(route === r)}
+                  className={navBtn(active)}
                 >
+                  {activePill(active)}
                   <Icon className="size-4 shrink-0" />
                   {!compact && (
                     <>
                       <span className="truncate flex-1 text-left">{label}</span>
                       {badge > 0 && (
-                        <span className="text-[11px] tabular-nums opacity-55">{badge}</span>
+                        <span className={`text-[11px] tabular-nums ${active ? "opacity-80" : "opacity-55"}`}>
+                          {badge}
+                        </span>
                       )}
                     </>
                   )}
@@ -200,11 +216,11 @@ export function Sidebar() {
         {/* 自建歌单 */}
         {!compact && (
           <section>
-            <div className="flex items-center justify-between px-2.5 mb-1.5">
+            <div className="flex items-center justify-between px-3 mb-2">
               <button
                 type="button"
                 onClick={() => navigate("playlist", { playlistId: null })}
-                className="text-[11px] font-medium tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="text-[11px] font-semibold tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 歌单 {playlists.length > 0 ? `· ${playlists.length}` : ""}
               </button>
@@ -212,14 +228,14 @@ export function Sidebar() {
                 type="button"
                 title="新建歌单"
                 onClick={() => setCreating((v) => !v)}
-                className="size-5 rounded grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               >
                 <Plus className="size-3.5" />
               </button>
             </div>
 
             {creating && (
-              <div className="flex items-center gap-1 px-1 mb-1.5">
+              <div className="flex items-center gap-1.5 px-1 mb-2">
                 <input
                   autoFocus
                   type="text"
@@ -230,12 +246,12 @@ export function Sidebar() {
                     if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate();
                     if (e.key === "Escape") { setCreating(false); setNewName(""); }
                   }}
-                  className="flex-1 min-w-0 h-7 px-2 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs outline-none"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--accent)]/60 ring-2 ring-[var(--accent)]/15 text-xs outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleCreate}
-                  className="size-7 rounded-md grid place-items-center bg-[var(--accent)] text-white cursor-pointer"
+                  className="size-8 rounded-lg grid place-items-center bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105 cursor-pointer shrink-0 transition-all"
                   aria-label="确认创建"
                 >
                   <Check className="size-3.5" />
@@ -243,7 +259,7 @@ export function Sidebar() {
                 <button
                   type="button"
                   onClick={() => { setCreating(false); setNewName(""); }}
-                  className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 transition-colors"
                   aria-label="取消"
                 >
                   <X className="size-3.5" />
@@ -251,7 +267,7 @@ export function Sidebar() {
               </div>
             )}
 
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {playlists.map((p) => {
                 const active = route === "playlist" && activePlaylistId === p.id;
                 return (
@@ -262,9 +278,12 @@ export function Sidebar() {
                     onClick={() => navigate("playlist", { playlistId: p.id })}
                     className={navBtn(active)}
                   >
-                    <ListMusic className="size-3.5 shrink-0 opacity-75" />
+                    {activePill(active)}
+                    <ListMusic className={`size-3.5 shrink-0 ${active ? "opacity-100" : "opacity-75"}`} />
                     <span className="truncate flex-1 text-left">{p.name}</span>
-                    <span className="text-[11px] tabular-nums opacity-50">{p.songs.length}</span>
+                    <span className={`text-[11px] tabular-nums ${active ? "opacity-80" : "opacity-50"}`}>
+                      {p.songs.length}
+                    </span>
                   </button>
                 );
               })}
@@ -272,7 +291,7 @@ export function Sidebar() {
                 <button
                   type="button"
                   onClick={() => setCreating(true)}
-                  className="w-full px-2.5 py-2 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] text-left cursor-pointer transition-colors"
+                  className="w-full px-3 py-2 rounded-xl text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] text-left cursor-pointer transition-colors"
                 >
                   + 创建第一个歌单
                 </button>
@@ -283,7 +302,7 @@ export function Sidebar() {
       </div>
 
       {/* 底部固定操作 */}
-      <div className="shrink-0 p-2.5 border-t border-[var(--border-subtle)] space-y-0.5">
+      <div className="shrink-0 p-2.5 border-t border-[var(--border-subtle)] space-y-1">
         <button
           type="button"
           title="音源与设置"
@@ -291,6 +310,7 @@ export function Sidebar() {
           onClick={() => navigate("settings")}
           className={navBtn(route === "settings")}
         >
+          {activePill(route === "settings")}
           <Settings className="size-4 shrink-0" />
           {!compact && <span>音源与设置</span>}
         </button>

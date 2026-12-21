@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Play,
+  Pause,
   Heart,
   MoreHorizontal,
   ListEnd,
@@ -34,7 +35,7 @@ interface TrackTableProps {
   emptyText?: string;
 }
 
-const ROW_H = 54;
+const ROW_H = 56;
 
 export function TrackTable({
   songs,
@@ -97,15 +98,15 @@ export function TrackTable({
   const openMenu = (song: Song, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = Math.min(e.clientX, window.innerWidth - 200);
-    const y = Math.min(e.clientY, window.innerHeight - 240);
+    const x = Math.min(e.clientX, window.innerWidth - 210);
+    const y = Math.min(e.clientY, window.innerHeight - 260);
     setMenuSong({ song, x, y });
   };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {/* 极简表头 */}
-      <div className="grid grid-cols-[2.5rem_minmax(0,1.6fr)_minmax(0,1fr)_4.5rem_5.5rem] gap-3 px-4 py-2 text-[11px] font-medium text-[var(--text-muted)] border-b border-[var(--border-subtle)] shrink-0">
+      <div className="grid grid-cols-[2.5rem_minmax(0,1.6fr)_minmax(0,1fr)_4.5rem_6.5rem] gap-3 px-4.5 py-2.5 text-[11px] font-medium tracking-wide text-[var(--text-muted)] border-b border-[var(--border-subtle)] shrink-0">
         <span className="text-center">#</span>
         <span>歌曲</span>
         <span className="hidden md:block">专辑</span>
@@ -114,7 +115,7 @@ export function TrackTable({
       </div>
 
       {/* 虚拟滚动列表 */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-2 py-1">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-2 py-1.5">
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
           {virtualizer.getVirtualItems().map((vRow) => {
             const song = visible[vRow.index];
@@ -142,10 +143,17 @@ export function TrackTable({
                   else void playSong(song, visible, visible);
                 }}
                 onContextMenu={(e) => openMenu(song, e)}
-                className={`group grid grid-cols-[2.5rem_minmax(0,1.6fr)_minmax(0,1fr)_4.5rem_5.5rem] gap-3 px-2 items-center rounded-lg transition-colors cursor-pointer ${
-                  active ? "bg-[var(--bg-active)]" : "hover:bg-[var(--bg-hover)]"
+                className={`group grid grid-cols-[2.5rem_minmax(0,1.6fr)_minmax(0,1fr)_4.5rem_6.5rem] gap-3 px-2.5 items-center rounded-xl transition-colors duration-150 cursor-pointer ${
+                  active ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
                 }`}
               >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0.5 top-2.5 bottom-2.5 w-[3px] rounded-full bg-[var(--accent)]"
+                  />
+                )}
+
                 {/* 序号 / 播放态 */}
                 <button
                   type="button"
@@ -176,28 +184,49 @@ export function TrackTable({
 
                 {/* 封面 + 歌名 + 歌手 */}
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="size-10 rounded-md overflow-hidden bg-[var(--bg-elevated)] shrink-0">
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (active) togglePlay();
+                      else void playSong(song, visible, visible);
+                    }}
+                    className="relative size-10 rounded-lg overflow-hidden bg-[var(--bg-elevated)] shrink-0 ring-1 ring-black/5 dark:ring-white/10 shadow-xs cursor-pointer"
+                  >
                     {song.album?.picUrl ? (
                       <img
                         src={song.platform === "local" ? song.album.picUrl : coverImage(song, 100)}
                         onError={fallbackCover}
                         alt=""
                         loading="lazy"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
                       <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
                         <Music2 className="size-4 opacity-50" />
                       </div>
                     )}
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-0 bg-black/45 backdrop-blur-[1px] grid place-items-center text-white transition-opacity duration-150 ${
+                        active && isLoading ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      {active && isLoading ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : active && isPlaying ? (
+                        <Pause className="size-4 fill-current" />
+                      ) : (
+                        <Play className="size-4 fill-current ml-0.5" />
+                      )}
+                    </span>
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <p className={`text-[13px] font-medium truncate ${active ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}`}>
+                      <p className={`text-[13px] font-medium truncate ${active ? "text-[var(--accent)] font-semibold" : "text-[var(--text-primary)]"}`}>
                         {song.name}
                       </p>
                       {tag && (
-                        <span className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                        <span className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
                           {tag}
                         </span>
                       )}
@@ -227,7 +256,7 @@ export function TrackTable({
                       title={downloaded ? "已离线下载" : "下载离线听"}
                       aria-label={downloaded ? `已下载 ${song.name}` : `下载 ${song.name}`}
                       onClick={(e) => { e.stopPropagation(); void downloadSong(song); }}
-                      className={`size-7 rounded-md grid place-items-center cursor-pointer transition-opacity ${
+                      className={`size-8 rounded-lg grid place-items-center cursor-pointer transition-all hover:bg-[var(--bg-hover)] ${
                         downloaded
                           ? "text-emerald-400 opacity-100"
                           : downloading
@@ -248,7 +277,7 @@ export function TrackTable({
                     type="button"
                     aria-label={fav ? "取消收藏" : "收藏"}
                     onClick={(e) => { e.stopPropagation(); toggleFavorite(song); }}
-                    className={`size-7 rounded-md grid place-items-center cursor-pointer transition-opacity ${
+                    className={`size-8 rounded-lg grid place-items-center cursor-pointer transition-all hover:bg-[var(--bg-hover)] ${
                       fav ? "text-[var(--accent)] opacity-100" : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -258,7 +287,7 @@ export function TrackTable({
                     type="button"
                     aria-label={`更多操作 ${song.name}`}
                     onClick={(e) => openMenu(song, e)}
-                    className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)] cursor-pointer transition-opacity"
+                    className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-all"
                   >
                     <MoreHorizontal className="size-4" />
                   </button>
@@ -275,7 +304,7 @@ export function TrackTable({
           <div className="fixed inset-0 z-[110]" onClick={() => setMenuSong(null)} />
           <div
             style={{ left: menuSong.x, top: menuSong.y }}
-            className="fixed z-[111] w-44 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1 text-xs"
+            className="fixed z-[111] w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 text-xs"
           >
             <button
               type="button"
@@ -284,7 +313,7 @@ export function TrackTable({
                 showToast("已加入下一首播放", "info");
                 setMenuSong(null);
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
             >
               <ListEnd className="size-3.5 text-[var(--text-secondary)]" />下一首播放
             </button>
@@ -294,7 +323,7 @@ export function TrackTable({
                 setPlaylistPicker(menuSong.song);
                 setMenuSong(null);
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
             >
               <ListPlus className="size-3.5 text-[var(--text-secondary)]" />添加到歌单
             </button>
@@ -304,7 +333,7 @@ export function TrackTable({
                 toggleFavorite(menuSong.song);
                 setMenuSong(null);
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
             >
               <Heart className="size-3.5 text-[var(--text-secondary)]" />
               {favSet.has(songKey(menuSong.song)) ? "取消收藏" : "收藏"}
@@ -316,7 +345,7 @@ export function TrackTable({
                   void downloadSong(menuSong.song);
                   setMenuSong(null);
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
               >
                 <Download className="size-3.5 text-[var(--text-secondary)]" />
                 {dlSet.has(songKey(menuSong.song)) ? "已离线下载" : "下载离线收听"}
@@ -330,12 +359,12 @@ export function TrackTable({
                   showToast("已从歌单移除", "info");
                   setMenuSong(null);
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] text-rose-400 cursor-pointer text-left"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-rose-500/10 text-rose-400 transition-colors cursor-pointer text-left"
               >
                 <Trash2 className="size-3.5" />从歌单移除
               </button>
             )}
-            <div className="my-1 border-t border-[var(--border-subtle)]" />
+            <div className="my-1.5 border-t border-[var(--border-subtle)]" />
             <button
               type="button"
               onClick={() => {
@@ -343,7 +372,7 @@ export function TrackTable({
                 showToast("已加入黑名单", "info");
                 setMenuSong(null);
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-rose-500/10 text-rose-400 cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-rose-500/10 text-rose-400 transition-colors cursor-pointer text-left"
             >
               <Ban className="size-3.5" />拉黑此曲
             </button>
@@ -359,9 +388,12 @@ export function TrackTable({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] p-4 shadow-2xl space-y-3"
+            className="w-full max-w-xs rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl p-4 shadow-[var(--shadow-elevated)] space-y-3"
           >
-            <h3 className="text-sm font-semibold">添加到歌单</h3>
+            <div>
+              <h3 className="text-sm font-semibold">添加到歌单</h3>
+              <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">{playlistPicker.name}</p>
+            </div>
             {playlists.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)] py-4 text-center">请先在左侧栏新建歌单</p>
             ) : (
@@ -375,10 +407,10 @@ export function TrackTable({
                       showToast(n ? `已添加到「${p.name}」` : `已在「${p.name}」中`, n ? "success" : "info");
                       setPlaylistPicker(null);
                     }}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                   >
                     <span className="truncate font-medium">{p.name}</span>
-                    <span className="text-[var(--text-muted)] tabular-nums">{p.songs.length} 首</span>
+                    <span className="text-[var(--text-muted)] tabular-nums shrink-0 ml-2">{p.songs.length} 首</span>
                   </button>
                 ))}
               </div>

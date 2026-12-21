@@ -227,7 +227,7 @@ export async function openDownloadsFolder(): Promise<void> {
 const chartCache = new Map<string, { data: Song[]; at: number }>();
 const lyricCache = new Map<string, LyricLine[]>();
 const resolvedCache = new Map<string, { data: ResolvedAudio; at: number }>();
-const inFlightResolve = new Map<string, Promise<ResolvedAudio | null>>();
+const inFlightResolve = new Map<string, { fresh: boolean; result: Promise<ResolvedAudio | null> }>();
 const RESOLVED_TTL_MS = 5 * 60 * 1000;
 
 function resolveKey(song: Song, quality: AudioQuality, targetPlatform?: MusicPlatform): string {
@@ -246,6 +246,9 @@ export function getCachedResolvedAudio(
 
 export function invalidateResolvedAudio(song: Song) {
   const prefix = `${song.platform || "netease"}:${song.platformId || song.id}:`;
+  for (const k of inFlightResolve.keys()) {
+    if (k.startsWith(prefix)) inFlightResolve.delete(k);
+  }
   for (const k of resolvedCache.keys()) {
     if (k.startsWith(prefix)) resolvedCache.delete(k);
   }
@@ -340,7 +343,9 @@ export async function resolveSongAudio(
     if (cached) return cached;
   }
   const existing = inFlightResolve.get(key);
-  if (existing) return existing;
+  const fresh = !!opts?.bypassCache;
+  if (existing && (!fresh || existing.fresh)) return existing.result;
+  if (fresh) resolvedCache.delete(key);
 
   const task = (async (): Promise<ResolvedAudio | null> => {
     let resolved: ResolvedAudio | null = null;
@@ -349,14 +354,17 @@ export async function resolveSongAudio(
         song,
         quality,
         targetPlatform: targetPlatform ?? null,
+        bypassCache: fresh,
       });
     } else {
       // 浏览器/Playwright 兼容路径：携带歌名/歌手/时长以便服务端跨平台与 B站公共音频兜底
-      const platform = targetPlatform || song.platform || "netease";
+      const platform = song.platform || "netease";
       const id = song.platformId || String(song.id);
       const artist = (song.artists || []).map((a) => a.name).filter(Boolean).join(" / ");
       const params = new URLSearchParams({
         fn: "song/url",
+        ...(targetPlatform ? { target: targetPlatform } : {}),
+        ...(fresh ? { fresh: "1" } : {}),
         platform,
         id,
         br: AUDIO_QUALITY[quality]?.bitrate ?? "320000",
@@ -369,24 +377,26 @@ export async function resolveSongAudio(
         const data = await res.json();
         const url = data?.data?.[0]?.url || data?.url || "";
         const source = (data?.source || platform) as MusicPlatform;
-        if (url) resolved = { url, rawUrl: url, matched: song, source };
-      }
-    }
-    if (resolved && song.platform !== "local") {
-      if (resolvedCache.size > 100) {
-        const now = Date.now();
-        for (const [k, v] of resolvedCache) {
-          if (now - v.at >= RESOLVED_TTL_MS) resolvedCache.delete(k);
+        if (url && (!targetPlatform || source === targetPlatform)) {
+          const matched = data?.matched ?? song;
+          resolved = { url, rawUrl: url, matched: { ...matched, platform: source }, source };
         }
       }
+    }
+    return resolved;
+  })().then((resolved) => {
+    // A late prefetch must not populate or delete the newer refresh.
+    if (resolved && song.platform !== "local" && inFlightResolve.get(key)?.result === task) {
+      const oldest = resolvedCache.keys().next().value;
+      if (resolvedCache.size >= 100 && oldest !== undefined) resolvedCache.delete(oldest);
       resolvedCache.set(key, { data: resolved, at: Date.now() });
     }
     return resolved;
-  })().finally(() => {
-    inFlightResolve.delete(key);
+  }).finally(() => {
+    if (inFlightResolve.get(key)?.result === task) inFlightResolve.delete(key);
   });
 
-  inFlightResolve.set(key, task);
+  inFlightResolve.set(key, { fresh, result: task });
   return task;
 }
 

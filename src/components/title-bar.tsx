@@ -169,7 +169,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
 
   return (
     <header
-      className="h-[52px] shrink-0 flex items-center gap-3 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-base)]/80 backdrop-blur-md select-none"
+      className="h-[56px] shrink-0 flex items-center gap-3 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-base)]/85 backdrop-blur-md select-none"
       onMouseDown={(e) => {
         if (!desktop) return;
         const target = e.target as HTMLElement;
@@ -181,13 +181,13 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
       }}
     >
       {/* 前进 / 后退 */}
-      <div className="flex items-center gap-0.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
           disabled={navPos <= 0}
           onClick={goBack}
           title="后退"
-          className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+          className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
         >
           <ChevronLeft className="size-4" />
         </button>
@@ -196,7 +196,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
           disabled={navPos >= navLen - 1}
           onClick={goForward}
           title="前进"
-          className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+          className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
         >
           <ChevronRight className="size-4" />
         </button>
@@ -205,13 +205,17 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
       {/* 居中极简搜索框 */}
       <div ref={wrapRef} data-no-drag className="relative flex-1 max-w-md mx-auto">
         <div
-          className={`flex items-center gap-2 h-8 px-3 rounded-lg border transition-colors ${
+          className={`flex items-center gap-2.5 h-9 px-3.5 rounded-xl border transition-all duration-150 ${
             focused
-              ? "bg-[var(--bg-elevated)] border-[var(--border-strong)]"
-              : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+              ? "bg-[var(--bg-elevated)] border-[var(--accent)]/60 ring-2 ring-[var(--accent)]/20 shadow-xs"
+              : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/60"
           }`}
         >
-          <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
+          <Search
+            className={`size-4 shrink-0 transition-colors ${
+              focused ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+            }`}
+          />
           <input
             ref={searchInputRef}
             type="text"
@@ -250,28 +254,28 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             <button
               type="button"
               onClick={() => { setInput(""); searchInputRef.current?.focus(); }}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               aria-label="清空搜索"
             >
               <X className="size-3.5" />
             </button>
           ) : (
-            <kbd className="hidden sm:inline-block text-[10px] text-[var(--text-muted)] px-1.5 py-0.5 rounded bg-[var(--bg-hover)] font-sans">
+            <kbd className="hidden sm:inline-block text-[10px] font-medium text-[var(--text-muted)] px-1.5 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-hover)] font-sans">
               Ctrl K
             </kbd>
           )}
         </div>
 
         {showQuickDrop && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-3 space-y-3 z-50">
+          <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-3.5 space-y-3 z-50">
             {history.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                   <span className="inline-flex items-center gap-1"><Clock className="size-3" />最近搜索</span>
                   <button
                     type="button"
                     onClick={clearHistory}
-                    className="inline-flex items-center gap-0.5 hover:text-rose-400 cursor-pointer"
+                    className="inline-flex items-center gap-0.5 hover:text-rose-400 transition-colors cursor-pointer"
                   >
                     <Trash2 className="size-3" />清空
                   </button>
@@ -305,7 +309,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
                 </div>
               </div>
             )}
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <p className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                 <Flame className="size-3 text-[var(--accent)]" />热门探索
               </p>
@@ -315,7 +319,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
                     key={kw}
                     type="button"
                     onClick={() => submit(kw)}
-                    className="px-2.5 py-1 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer transition-colors"
+                    className="px-2.5 py-1 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] border border-[var(--border-subtle)] hover:border-[var(--accent)]/30 text-xs text-[var(--text-secondary)] cursor-pointer transition-colors"
                   >
                     {kw}
                   </button>
@@ -329,11 +333,11 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
           <div
             role="listbox"
             aria-label="搜索建议"
-            className="absolute left-0 right-0 top-full mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1.5 z-50"
+            className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50"
           >
             {suggest.artists.length > 0 && (
               <div className="mb-1">
-                <p className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">歌手</p>
+                <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">歌手</p>
                 {suggest.artists.map((a, idx) => {
                   const selected = activeIdx === idx;
                   return (
@@ -344,7 +348,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
                       aria-selected={selected}
                       onMouseEnter={() => setActiveIdx(idx)}
                       onClick={() => submit(a.name)}
-                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                      className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-left cursor-pointer transition-colors ${
                         selected ? "bg-[var(--bg-hover)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
                       }`}
                     >
@@ -357,7 +361,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             )}
             {suggest.songs.length > 0 && (
               <div>
-                <p className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">单曲</p>
+                <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">单曲</p>
                 {suggest.songs.map((s, idx) => {
                   const flatIdx = suggest.artists.length + idx;
                   const selected = activeIdx === flatIdx;
@@ -369,7 +373,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
                       aria-selected={selected}
                       onMouseEnter={() => setActiveIdx(flatIdx)}
                       onClick={() => submit(`${s.name} ${s.artist}`.trim())}
-                      className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer transition-colors ${
+                      className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-xs text-left cursor-pointer transition-colors ${
                         selected ? "bg-[var(--bg-hover)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
                       }`}
                     >
@@ -389,12 +393,12 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
 
       {/* 原生风格窗口控制区（仅桌面端） */}
       {desktop ? (
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             title="迷你播放器"
             onClick={() => void handleMini()}
-            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <PictureInPicture2 className="size-3.5" />
           </button>
@@ -402,7 +406,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             type="button"
             title="最小化"
             onClick={() => void windowMinimize()}
-            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <Minus className="size-3.5" />
           </button>
@@ -410,7 +414,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             type="button"
             title={maximized ? "还原" : "最大化"}
             onClick={() => void handleToggleMax()}
-            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
           </button>
@@ -418,13 +422,13 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
             type="button"
             title="关闭"
             onClick={() => void windowClose()}
-            className="size-8 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
+            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
           >
             <X className="size-4" />
           </button>
         </div>
       ) : (
-        <div className="w-16 shrink-0" />
+        <div className="w-[68px] shrink-0" />
       )}
     </header>
   );

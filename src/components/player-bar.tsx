@@ -132,7 +132,7 @@ export function PlayerBar({
       ref={popRef}
       role="region"
       aria-label="播放控制"
-      className="h-[76px] shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bar-bg)] backdrop-blur-xl px-4 grid grid-cols-[minmax(120px,1fr)_minmax(210px,1.5fr)_minmax(120px,1fr)] md:grid-cols-[minmax(180px,1fr)_minmax(300px,1.5fr)_minmax(180px,1fr)] items-center gap-3 md:gap-4 select-none relative z-40"
+      className="h-[80px] shrink-0 border-t border-[var(--border-subtle)] shadow-[0_-1px_0_var(--border-subtle)] bg-[var(--bar-bg)] backdrop-blur-xl px-4 grid grid-cols-[minmax(120px,1fr)_minmax(210px,1.5fr)_minmax(120px,1fr)] md:grid-cols-[minmax(180px,1fr)_minmax(300px,1.5fr)_minmax(180px,1fr)] items-center gap-3 md:gap-4 select-none relative z-40"
     >
       {/* 左区：封面 + 歌名/红心 + 歌手/音源切换 */}
       <div className="flex items-center gap-3 min-w-0">
@@ -142,7 +142,7 @@ export function PlayerBar({
               type="button"
               aria-label="展开全屏播放器"
               onClick={() => setShowFullPlayer(true)}
-              className="relative group size-12 rounded-lg overflow-hidden bg-[var(--bg-elevated)] shrink-0 cursor-pointer shadow-sm"
+              className="relative group size-12.5 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.22)] ring-1 ring-[var(--border-subtle)] transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
             >
               {currentSong.album?.picUrl ? (
                 <img
@@ -175,7 +175,7 @@ export function PlayerBar({
                   type="button"
                   aria-label={fav ? "取消收藏" : "收藏"}
                   onClick={() => toggleFavorite(currentSong)}
-                  className={`size-6 rounded grid place-items-center shrink-0 cursor-pointer transition-colors ${
+                  className={`size-6.5 rounded-md grid place-items-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-hover)] ${
                     fav ? "text-[var(--accent)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -189,7 +189,7 @@ export function PlayerBar({
                       title={isDownloaded ? "已离线下载（断网可播）" : "下载到本地离线听"}
                       aria-label={isDownloaded ? "已下载" : "下载歌曲"}
                       onClick={() => void downloadSong(currentSong)}
-                      className={`size-6 rounded grid place-items-center shrink-0 cursor-pointer transition-colors ${
+                      className={`size-6.5 rounded-md grid place-items-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-hover)] ${
                         isDownloaded ? "text-emerald-400" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       }`}
                     >
@@ -206,7 +206,7 @@ export function PlayerBar({
                       title="查看乐评"
                       aria-label="查看乐评"
                       onClick={onOpenComments}
-                      className="size-6 rounded grid place-items-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      className="size-6.5 rounded-md grid place-items-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                     >
                       <MessageCircle className="size-3.5" />
                     </button>
@@ -219,13 +219,13 @@ export function PlayerBar({
                   <button
                     type="button"
                     onClick={() => setPopover(popover === "source" ? null : "source")}
-                    className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] cursor-pointer"
+                    className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition-colors"
                     title="点击切换音源"
                   >
                     {PLATFORMS[activePlat]?.short ?? activePlat}
                   </button>
                 ) : (
-                  <span className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <span className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
                     {currentSong.format || "本地"}
                   </span>
                 )}
@@ -234,8 +234,8 @@ export function PlayerBar({
                 </span>
 
                 {popover === "source" && (
-                  <div className="absolute bottom-full left-0 mb-2 w-32 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1 z-50">
-                    <p className="px-2 py-1 text-[10px] text-[var(--text-muted)]">切换播放音源</p>
+                  <div className="absolute bottom-full left-0 mb-2.5 w-36 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
+                    <p className="px-2.5 py-1 text-[10px] text-[var(--text-muted)]">切换播放音源</p>
                     {sourceChoices.map((p) => (
                       <button
                         key={p}
@@ -244,7 +244,7 @@ export function PlayerBar({
                           setPopover(null);
                           void switchSource(p);
                         }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
                           activePlat === p ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
                         }`}
                       >
@@ -258,7 +258,7 @@ export function PlayerBar({
           </>
         ) : (
           <div className="flex items-center gap-3 text-[var(--text-muted)]">
-            <div className="size-11 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] grid place-items-center">
+            <div className="size-12.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] grid place-items-center shrink-0">
               <Music2 className="size-4 opacity-50" />
             </div>
             <div className="text-xs">
@@ -271,15 +271,15 @@ export function PlayerBar({
 
       {/* 中区：完全对称的 5 键播控 + 极简细进度条 */}
       <div className="flex flex-col items-center gap-1.5 w-full max-w-xl mx-auto">
-        <div className="flex items-center justify-center gap-4">
+        <div className="flex items-center justify-center gap-3.5">
           <button
             type="button"
             title={MODE_LABEL[playMode]}
             onClick={cycleMode}
-            className={`size-7 rounded-md grid place-items-center cursor-pointer transition-colors ${
+            className={`size-8 rounded-lg grid place-items-center cursor-pointer transition-colors ${
               playMode === "list"
-                ? "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                : "text-[var(--accent)]"
+                ? "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                : "text-[var(--accent)] bg-[var(--accent-soft)]"
             }`}
           >
             <ModeIcon className="size-4" />
@@ -289,7 +289,7 @@ export function PlayerBar({
             aria-label="上一首"
             disabled={!currentSong}
             onClick={prevSong}
-            className="size-8 rounded-full grid place-items-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer transition-colors"
+            className="size-8 rounded-full grid place-items-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-95 disabled:opacity-30 cursor-pointer transition-all"
           >
             <SkipBack className="size-4 fill-current" />
           </button>
@@ -298,7 +298,7 @@ export function PlayerBar({
             aria-label={isLoading ? "取消加载" : isPlaying ? "暂停" : "播放"}
             disabled={!currentSong && !isLoading}
             onClick={togglePlay}
-            className="size-9 rounded-full grid place-items-center bg-[var(--text-primary)] text-[var(--bg-base)] hover:opacity-90 active:scale-95 disabled:opacity-30 cursor-pointer transition-all shadow-sm"
+            className="size-9.5 rounded-full grid place-items-center bg-[var(--text-primary)] text-[var(--bg-base)] hover:opacity-92 hover:scale-[1.04] active:scale-95 disabled:opacity-30 disabled:hover:scale-100 cursor-pointer transition-all duration-150 shadow-[0_4px_14px_rgba(0,0,0,0.22)]"
           >
             {isLoading ? (
               <Loader2 className="size-4 animate-spin" />
@@ -313,7 +313,7 @@ export function PlayerBar({
             aria-label="下一首"
             disabled={!currentSong}
             onClick={() => nextSong(false)}
-            className="size-8 rounded-full grid place-items-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer transition-colors"
+            className="size-8 rounded-full grid place-items-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-95 disabled:opacity-30 cursor-pointer transition-all"
           >
             <SkipForward className="size-4 fill-current" />
           </button>
@@ -322,7 +322,7 @@ export function PlayerBar({
             title="全屏沉浸歌词"
             disabled={!currentSong}
             onClick={() => setShowFullPlayer(true)}
-            className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer transition-colors"
+            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer transition-colors"
           >
             <Maximize2 className="size-3.5" />
           </button>
@@ -381,12 +381,12 @@ export function PlayerBar({
       </div>
 
       {/* 右区：音质 · 均衡器 · 工具 · 队列 · 音量 */}
-      <div className="flex items-center justify-end gap-1.5 relative">
+      <div className="flex items-center justify-end gap-1 relative">
         <div className="relative">
           <button
             type="button"
             onClick={() => setPopover(popover === "quality" ? null : "quality")}
-            className="h-7 px-2 rounded-md text-[11px] font-medium tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="h-8 px-2 rounded-lg text-[11px] font-medium tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
             title="音质偏好"
           >
             {currentSong?.platform === "local"
@@ -394,7 +394,7 @@ export function PlayerBar({
               : AUDIO_QUALITY[quality].short}
           </button>
           {popover === "quality" && (
-            <div className="absolute bottom-full right-0 mb-2 w-32 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-1 z-50">
+            <div className="absolute bottom-full right-0 mb-2.5 w-36 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
               {(Object.entries(AUDIO_QUALITY) as [AudioQuality, (typeof AUDIO_QUALITY)[AudioQuality]][]).map(([k, v]) => (
                 <button
                   key={k}
@@ -403,7 +403,7 @@ export function PlayerBar({
                     setAudioQuality(k);
                     setPopover(null);
                   }}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
                     quality === k ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
                   }`}
                 >
@@ -420,7 +420,7 @@ export function PlayerBar({
           title={floatingLyricsOn ? "关闭悬浮歌词窗" : "开启悬浮歌词窗"}
           aria-pressed={floatingLyricsOn}
           onClick={onToggleFloatingLyrics}
-          className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-all ${
+          className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-all ${
             floatingLyricsOn
               ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
               : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
@@ -433,9 +433,9 @@ export function PlayerBar({
           type="button"
           title="均衡器"
           onClick={onOpenEQ}
-          className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
         >
-          <SlidersHorizontal className="size-3.5" />
+          <SlidersHorizontal className="size-4" />
         </button>
 
         {/* 倍速与睡眠定时收纳 */}
@@ -445,15 +445,15 @@ export function PlayerBar({
             title="倍速与定时"
             aria-label="倍速与定时"
             onClick={() => setPopover(popover === "tools" ? null : "tools")}
-            className={`relative h-7 rounded-md cursor-pointer transition-colors ${
-              sleepMinutes !== 0 ? "px-1.5 inline-flex items-center justify-center gap-1" : "w-7 grid place-items-center"
+            className={`relative rounded-lg cursor-pointer transition-colors ${
+              sleepMinutes !== 0 ? "h-8 px-2 inline-flex items-center justify-center gap-1" : "size-8 grid place-items-center"
             } ${
               speed !== 1 || sleepMinutes !== 0
-                ? "text-[var(--accent)]"
+                ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
             }`}
           >
-            {sleepMinutes !== 0 ? <Timer className="size-3.5 shrink-0" /> : <Gauge className="size-3.5" />}
+            {sleepMinutes !== 0 ? <Timer className="size-3.5 shrink-0" /> : <Gauge className="size-4" />}
             {sleepMinutes !== 0 && (
               <span className="text-[10px] font-semibold tabular-nums leading-none">
                 {sleepMinutes === -1 ? "尾曲" : `${Math.max(1, Math.ceil(sleepRemaining / 60000))}m`}
@@ -461,50 +461,52 @@ export function PlayerBar({
             )}
           </button>
           {popover === "tools" && (
-            <div className="absolute bottom-full right-0 mb-2 w-56 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl p-3 space-y-3 z-50">
-              <div>
-                <p className="text-[11px] text-[var(--text-muted)] mb-1.5">播放倍速</p>
-                <div className="grid grid-cols-5 gap-1">
-                  {SPEEDS.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => setSpeed(s)}
-                      className={`py-1 rounded-md text-[11px] cursor-pointer ${
-                        speed === s ? "bg-[var(--accent)] text-white font-medium" : "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      {s}x
-                    </button>
-                  ))}
+            <div className="absolute bottom-full right-0 mb-2.5 w-60 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
+              <div className="p-2 space-y-3">
+                <div>
+                  <p className="text-[11px] text-[var(--text-muted)] mb-1.5">播放倍速</p>
+                  <div className="grid grid-cols-5 gap-1">
+                    {SPEEDS.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setSpeed(s)}
+                        className={`py-1 rounded-lg text-[11px] cursor-pointer transition-colors ${
+                          speed === s ? "bg-[var(--accent)] text-[var(--accent-fg)] font-medium" : "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        {s}x
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div className="flex items-center justify-between text-[11px] mb-1.5">
-                  <span className="text-[var(--text-muted)]">睡眠定时</span>
-                  {sleepMinutes !== 0 && (
-                    <span className="text-[var(--accent)] font-medium tabular-nums">
-                      {sleepMinutes === -1
-                        ? "播完当前曲后停止"
-                        : `剩余 ${fmtTime(Math.ceil(sleepRemaining / 1000))}`}
-                    </span>
-                  )}
-                </div>
-                <div className="space-y-0.5">
-                  {SLEEPS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => { chooseSleep(opt.value); setPopover(null); }}
-                      className={`w-full text-left px-2 py-1 rounded-md text-xs cursor-pointer ${
-                        sleepMinutes === opt.value
-                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                          : "hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-1.5">
+                    <span className="text-[var(--text-muted)]">睡眠定时</span>
+                    {sleepMinutes !== 0 && (
+                      <span className="text-[var(--accent)] font-medium tabular-nums">
+                        {sleepMinutes === -1
+                          ? "播完当前曲后停止"
+                          : `剩余 ${fmtTime(Math.ceil(sleepRemaining / 1000))}`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    {SLEEPS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => { chooseSleep(opt.value); setPopover(null); }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
+                          sleepMinutes === opt.value
+                            ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                            : "hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -516,13 +518,13 @@ export function PlayerBar({
           title="播放队列"
           aria-expanded={showQueue}
           onClick={() => setShowQueue(!showQueue)}
-          className={`relative size-7 rounded-md grid place-items-center cursor-pointer transition-colors ${
+          className={`relative size-8 rounded-lg grid place-items-center cursor-pointer transition-colors ${
             showQueue ? "text-[var(--accent)] bg-[var(--accent-soft)]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           }`}
         >
           <ListMusic className="size-4" />
           {queueLen > 1 && (
-            <span className="absolute -top-0.5 -right-0.5 text-[9px] leading-none px-1 py-0.5 rounded-full bg-[var(--accent)] text-white tabular-nums">
+            <span className="absolute -top-0.5 -right-0.5 text-[9px] leading-none px-1 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] font-medium tabular-nums shadow-xs">
               {queueLen > 99 ? "99+" : queueLen}
             </span>
           )}
@@ -536,7 +538,7 @@ export function PlayerBar({
             aria-label="调节音量"
             aria-expanded={popover === "volume"}
             onClick={() => setPopover(popover === "volume" ? null : "volume")}
-            className={`size-7 rounded-md grid place-items-center cursor-pointer transition-colors ${
+            className={`size-8 rounded-lg grid place-items-center cursor-pointer transition-colors ${
               popover === "volume"
                 ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -545,42 +547,44 @@ export function PlayerBar({
             {volume > 0 ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
           </button>
           {popover === "volume" && (
-            <div className="absolute bottom-full right-0 mb-2 w-44 rounded-xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-2xl px-3 py-2.5 z-50 flex items-center gap-2">
-              <button
-                type="button"
-                title={volume > 0 ? "静音" : "恢复音量"}
-                aria-label={volume > 0 ? "静音" : "恢复音量"}
-                onClick={toggleMute}
-                className="size-6 rounded grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-              >
-                {volume > 0 ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
-              </button>
-              <div className="fs-range-wrap flex-1 flex items-center">
-                <input
-                  type="range"
-                  aria-label="音量"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  style={{
-                    background: `linear-gradient(to right, var(--text-primary) ${volume * 100}%, var(--border-strong) ${volume * 100}%)`,
-                  }}
-                  className="fs-range w-full h-1 rounded-full"
-                />
+            <div className="absolute bottom-full right-0 mb-2.5 w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
+              <div className="px-2 py-1.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  title={volume > 0 ? "静音" : "恢复音量"}
+                  aria-label={volume > 0 ? "静音" : "恢复音量"}
+                  onClick={toggleMute}
+                  className="size-7 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 transition-colors"
+                >
+                  {volume > 0 ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
+                </button>
+                <div className="fs-range-wrap flex-1 flex items-center">
+                  <input
+                    type="range"
+                    aria-label="音量"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={volume}
+                    onChange={(e) => setVolume(Number(e.target.value))}
+                    style={{
+                      background: `linear-gradient(to right, var(--text-primary) ${volume * 100}%, var(--border-strong) ${volume * 100}%)`,
+                    }}
+                    className="fs-range w-full h-1 rounded-full"
+                  />
+                </div>
               </div>
             </div>
           )}
         </div>
 
         {/* 音量 */}
-        <div className="hidden lg:flex items-center gap-1.5 pl-1">
+        <div className="hidden lg:flex items-center gap-1.5 pl-0.5">
           <button
             type="button"
             title={volume > 0 ? "静音" : "恢复音量"}
             onClick={toggleMute}
-            className="size-7 rounded-md grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
           >
             {volume > 0 ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
           </button>

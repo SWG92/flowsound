@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { X, Trash2, Search, Play, Music2, ArrowUp, ArrowDown, ListPlus, Check } from "lucide-react";
+import { X, Trash2, Search, Play, Music2, ArrowUp, ArrowDown, ListPlus, Check, GripVertical } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
 import { songKey } from "@/lib/song-list";
@@ -95,16 +95,16 @@ export function QueueDrawer() {
 
   return (
     <>
-      <div className="fixed inset-0 z-[100] bg-black/35" onClick={() => setOpen(false)} />
+      <div className="fixed inset-0 z-[100] bg-black/35 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
       <aside
         role="region"
         aria-label="播放队列"
-        className="fixed top-3 right-3 bottom-[88px] z-[101] w-[340px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="fixed top-3 right-3 bottom-[92px] z-[101] w-[348px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-2xl shadow-[var(--shadow-elevated)] flex flex-col overflow-hidden"
       >
         <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">播放队列</h2>
-            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">共 {queue.length} 首</p>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">共 {queue.length} 首</p>
           </div>
           <div className="flex items-center gap-1">
             {queue.length > 0 && (
@@ -121,13 +121,13 @@ export function QueueDrawer() {
                     setSavingPlaylist(true);
                   }
                 }}
-                className={`size-7 rounded-md grid place-items-center cursor-pointer transition-colors ${
+                className={`size-8 rounded-lg grid place-items-center cursor-pointer transition-colors ${
                   savingPlaylist
                     ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 }`}
               >
-                <ListPlus className="size-3.5" />
+                <ListPlus className="size-4" />
               </button>
             )}
             {queue.length > 1 && (
@@ -135,16 +135,16 @@ export function QueueDrawer() {
                 type="button"
                 title="清空队列"
                 onClick={clearQueue}
-                className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-4" />
               </button>
             )}
             <button
               type="button"
               title="关闭"
               onClick={() => setOpen(false)}
-              className="size-7 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
             >
               <X className="size-4" />
             </button>
@@ -168,14 +168,14 @@ export function QueueDrawer() {
                 }
               }}
               placeholder="输入歌单名称…"
-              className="flex-1 min-w-0 h-7 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs outline-none"
+              className="flex-1 min-w-0 h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs outline-none"
             />
             <button
               type="button"
               aria-label="确认另存为歌单"
               onClick={handleSavePlaylist}
               disabled={!playlistName.trim()}
-              className="size-7 rounded-lg grid place-items-center bg-[var(--accent)] text-[var(--accent-fg)] disabled:opacity-40 cursor-pointer shrink-0"
+              className="size-8 rounded-lg grid place-items-center bg-[var(--accent)] text-[var(--accent-fg)] disabled:opacity-40 cursor-pointer shrink-0 transition-opacity"
             >
               <Check className="size-3.5" />
             </button>
@@ -186,16 +186,16 @@ export function QueueDrawer() {
                 setSavingPlaylist(false);
                 setPlaylistName("");
               }}
-              className="size-7 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+              className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 transition-colors"
             >
               <X className="size-3.5" />
             </button>
           </div>
         )}
 
-        <div className="px-3 py-2 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-            <Search className="size-3.5 text-[var(--text-muted)]" />
+        <div className="px-3 py-2.5 border-b border-[var(--border-subtle)]">
+          <div className="flex items-center gap-2 h-8.5 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--border-strong)] transition-colors">
+            <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
             <input
               type="search"
               value={query}
@@ -245,13 +245,21 @@ export function QueueDrawer() {
                   if (active) togglePlay();
                   else void playSong(song, queue);
                 }}
-                className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
+                className={`group flex items-center gap-2 px-2 py-2 rounded-xl cursor-pointer transition-colors ${
                   active ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
                 } ${isDragOver ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50" : ""} ${
                   dragIdx === idx ? "opacity-55" : ""
                 }`}
               >
-                <div className="size-9 rounded-md overflow-hidden bg-[var(--bg-elevated)] shrink-0">
+                {canReorder && (
+                  <span
+                    aria-hidden="true"
+                    className="text-[var(--text-muted)] opacity-25 group-hover:opacity-75 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
+                  >
+                    <GripVertical className="size-3.5" />
+                  </span>
+                )}
+                <div className="size-9 rounded-lg overflow-hidden bg-[var(--bg-elevated)] ring-1 ring-[var(--border-subtle)] shrink-0">
                   {song.album?.picUrl ? (
                     <img
                       src={song.platform === "local" ? song.album.picUrl : coverImage(song, 80)}

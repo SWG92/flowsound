@@ -26,7 +26,20 @@ const tracks = Array.from({ length: 6 }, (_, i) => ({
   platformId: String(500 + i),
 }));
 
-async function setupRapidRoutes(page: Page) {
+interface RapidRouteOptions {
+  delayMap?: Record<number, number>;
+  staggerLyrics?: boolean;
+}
+
+async function setupRapidRoutes(page: Page, options: RapidRouteOptions = {}) {
+  const getDelay = (id: number) => {
+    if (options.delayMap && id in options.delayMap) {
+      return options.delayMap[id];
+    }
+    // 刻意让较早曲目比后面曲目返回更慢，验证乱序回包不会覆盖最后一次点击
+    return id === 501 ? 350 : id === 502 ? 220 : id === 503 ? 120 : 20;
+  };
+
   await page.route(/\/rapid-\d+\.wav$/, async (route) => {
     await route.fulfill({ status: 200, contentType: "audio/wav", body: wav });
   });
@@ -38,12 +51,15 @@ async function setupRapidRoutes(page: Page) {
       return route.fulfill({ json: { playlist: { name: "快切测试榜", tracks } } });
     }
     if (fn === "song/url") {
-      // 刻意让较早曲目比后面曲目返回更慢，验证乱序回包不会覆盖最后一次点击
-      const delayMs = id === 501 ? 350 : id === 502 ? 220 : id === 503 ? 120 : 20;
+      const delayMs = getDelay(id);
       await new Promise((r) => setTimeout(r, delayMs));
       return route.fulfill({ json: { data: [{ url: `${origin}/rapid-${id}.wav` }] } });
     }
     if (fn === "lyric") {
+      if (options.staggerLyrics) {
+        const delayMs = getDelay(id);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
       return route.fulfill({
         json: [
           { time: 0, endTime: 4, text: `歌词-${id}-第一句` },
@@ -97,4 +113,110 @@ test("连续快切防乱序覆盖与播放模式稳定性", async ({ page }) => 
   const trackIdx = Number(finalTitle?.replace("快切曲目", "") || 1) - 1;
   const expectedId = 500 + trackIdx;
   await expect(page.getByRole("region", { name: "同步歌词" }).getByText(`歌词-${expectedId}-第一句`)).toBeVisible();
+});
+
+test("高频连续切歌 20 次稳定性与 DOM 节点无泄漏基准", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setupRapidRoutes(page, {
+    // 刻意错开各曲目返回延迟，末次落点曲目(505)最快返回，确保前序慢回包不会覆盖最终态
+    delayMap: {
+      500: 260,
+      501: 350,
+      502: 220,
+      503: 120,
+      504: 280,
+      505: 25,
+    },
+    staggerLyrics: true,
+  });
+  await page.goto("/");
+
+  await expect(page.getByText("快切曲目1").first()).toBeVisible();
+  await page.getByRole("button", { name: "播放 快切曲目1" }).click();
+  const bar = page.getByRole("region", { name: "播放控制" });
+  await expect(bar.getByText("快切曲目1")).toBeVisible();
+  await expect(bar.getByRole("button", { name: "暂停", exact: true })).toBeVisible();
+
+  const nextBtn = bar.getByRole("button", { name: "下一首" });
+  const prevBtn = bar.getByRole("button", { name: "上一首" });
+
+  // 在稳态下采样基准 DOM 节点总数
+  const domBefore = await page.evaluate(() => document.querySelectorAll("*").length);
+
+  type SwitchStep = { type: "next" } | { type: "prev" } | { type: "track"; index: number };
+  // 20 次混合切歌（下一首 / 上一首 / 列表直点），从 index=0 起最终精确落在 index=5（快切曲目6 / id=505）
+  const steps: SwitchStep[] = [
+    { type: "next" },            // 1 -> 1
+    { type: "next" },            // 2 -> 2
+    { type: "prev" },            // 3 -> 1
+    { type: "track", index: 4 }, // 4 -> 4
+    { type: "next" },            // 5 -> 5
+    { type: "prev" },            // 6 -> 4
+    { type: "track", index: 1 }, // 7 -> 1
+    { type: "next" },            // 8 -> 2
+    { type: "track", index: 0 }, // 9 -> 0
+    { type: "prev" },            // 10 -> 5
+    { type: "prev" },            // 11 -> 4
+    { type: "track", index: 3 }, // 12 -> 3
+    { type: "next" },            // 13 -> 4
+    { type: "prev" },            // 14 -> 3
+    { type: "track", index: 2 }, // 15 -> 2
+    { type: "next" },            // 16 -> 3
+    { type: "track", index: 1 }, // 17 -> 1 (350ms slow)
+    { type: "prev" },            // 18 -> 0 (260ms slow)
+    { type: "track", index: 4 }, // 19 -> 4 (280ms slow)
+    { type: "next" },            // 20 -> 5 (25ms fast)
+  ];
+
+  let expectedIdx = 0;
+  const started = Date.now();
+  for (const step of steps) {
+    if (step.type === "next") {
+      await nextBtn.click();
+      expectedIdx = (expectedIdx + 1) % tracks.length;
+    } else if (step.type === "prev") {
+      await prevBtn.click();
+      expectedIdx = (expectedIdx - 1 + tracks.length) % tracks.length;
+    } else {
+      const targetName = tracks[step.index].name;
+      await page.getByRole("button", { name: `播放 ${targetName}` }).click();
+      expectedIdx = step.index;
+    }
+  }
+  const switchElapsedMs = Date.now() - started;
+
+  // 等待全部在途慢回包（最长 350ms）落定，验证无乱序回写
+  await page.waitForTimeout(600);
+  const domAfter = await page.evaluate(() => document.querySelectorAll("*").length);
+  const domDelta = domAfter - domBefore;
+  console.log(
+    `[Rapid Switch Benchmark] 20 switches elapsed=${switchElapsedMs}ms, DOM before=${domBefore}, after=${domAfter}, delta=${domDelta}`
+  );
+
+  // 1) DOM 节点增长严格受控，无泄漏
+  expect(domDelta).toBeLessThan(80);
+
+  // 2) 当前曲目严格匹配最终落点（快切曲目6），未被前序慢请求覆盖
+  const expectedTrack = tracks[expectedIdx];
+  expect(expectedTrack.id).toBe(505);
+  await expect(bar.locator("button[title]").first()).toHaveAttribute("title", expectedTrack.name);
+  await expect(bar.getByRole("button", { name: "暂停", exact: true })).toBeVisible();
+
+  // 3) 播放持续响应：进度条推进 > 0.3s，且暂停/恢复正常切换
+  const slider = bar.getByRole("slider", { name: "播放进度" });
+  await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(0.3);
+
+  await bar.getByRole("button", { name: "暂停", exact: true }).click();
+  await expect(bar.getByRole("button", { name: "播放", exact: true })).toBeVisible();
+  const pausedAt = Number(await slider.inputValue());
+
+  await bar.getByRole("button", { name: "播放", exact: true }).click();
+  await expect(bar.getByRole("button", { name: "暂停", exact: true })).toBeVisible();
+  await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(pausedAt + 0.2);
+
+  // 4) 展开全屏确认歌词严格匹配最终曲目（无旧曲慢回包歌词残留）
+  await bar.getByRole("button", { name: "展开全屏播放器" }).click();
+  await expect(
+    page.getByRole("region", { name: "同步歌词" }).getByText(`歌词-${expectedTrack.id}-第一句`)
+  ).toBeVisible();
 });

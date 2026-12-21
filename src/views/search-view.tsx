@@ -229,31 +229,31 @@ export function SearchView() {
               <button
                 type="button"
                 onClick={() => handlePlayAll(false)}
-                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 cursor-pointer shadow-sm"
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] cursor-pointer transition-all shadow-sm"
               >
                 <Play className="size-3.5 fill-current" />播放全部
               </button>
               <button
                 type="button"
                 onClick={() => handlePlayAll(true)}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] cursor-pointer transition-all"
               >
                 <Shuffle className="size-3.5" />随机
               </button>
             </>
           )}
 
-          <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+          <div className="inline-flex items-center h-9 p-1 gap-0.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
             {tabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 aria-pressed={tab === t.id}
                 onClick={() => setTab(t.id)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                className={`h-7 px-3 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer ${
                   tab === t.id
-                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/70"
                 }`}
               >
                 {t.label}
@@ -271,12 +271,12 @@ export function SearchView() {
       />
 
       {canLoadMore && !loading && (
-        <div className="shrink-0 flex justify-center py-1.5">
+        <div className="shrink-0 flex justify-center py-2">
           <button
             type="button"
             disabled={loadingMore}
             onClick={() => void loadMore()}
-            className="inline-flex items-center gap-1.5 h-8 px-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 h-9 px-6 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] disabled:opacity-45 cursor-pointer transition-all"
           >
             {loadingMore && <Loader2 className="size-3.5 animate-spin" />}
             {loadingMore ? "加载中…" : "加载更多"}

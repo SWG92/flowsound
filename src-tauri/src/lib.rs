@@ -277,8 +277,14 @@ async fn music_resolve_audio(
     song: Song,
     quality: String,
     target_platform: Option<String>,
+    bypass_cache: Option<bool>,
 ) -> Result<Option<ResolvedAudio>, String> {
     let cfg = state.sources.read().await.clone();
+    if bypass_cache.unwrap_or(false) {
+        return Ok(providers::resolve_audio_fresh(
+            &state.client, &state.proxy, &song, &quality, target_platform.as_deref(), &cfg,
+        ).await);
+    }
     Ok(providers::resolve_audio_fast(
         &state.client,
         &state.proxy,

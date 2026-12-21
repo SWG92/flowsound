@@ -43,7 +43,7 @@ export function FavoritesView() {
         </div>
         {songs.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-44">
+            <div className="flex items-center gap-2 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:bg-[var(--bg-elevated)] focus-within:border-[var(--accent)]/60 focus-within:ring-2 focus-within:ring-[var(--accent)]/20 transition-all w-48">
               <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
               <input
                 type="text"
@@ -57,17 +57,17 @@ export function FavoritesView() {
               aria-label="排序方式"
               value={order}
               onChange={(e) => setOrder(e.target.value as Order)}
-              className="h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] outline-none cursor-pointer"
+              className="h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none cursor-pointer transition-colors"
             >
               {SORT_OPTIONS.map((o) => (
-                <option key={o.id} value={o.id}>{o.label}</option>
+                <option key={o.id} value={o.id} className="bg-[var(--bg-elevated)] text-[var(--text-primary)]">{o.label}</option>
               ))}
             </select>
             <button
               type="button"
               disabled={!tracks.length}
               onClick={() => tracks.length && void playSong(tracks[0], tracks, tracks)}
-              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all shadow-sm"
             >
               <Play className="size-3.5 fill-current" />播放全部
             </button>
@@ -75,7 +75,7 @@ export function FavoritesView() {
               type="button"
               disabled={!tracks.length}
               onClick={() => { if (!tracks.length) return; const q = shuffle(tracks); void playSong(q[0], q, q); }}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all"
             >
               <Shuffle className="size-3.5" />随机
             </button>
@@ -109,13 +109,13 @@ export function HistoryView() {
           <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">{history.length} 首记录</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+          <div className="inline-flex items-center h-9 p-1 gap-0.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
             <button
               type="button"
               aria-pressed={mode === "recent"}
               onClick={() => setMode("recent")}
-              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                mode === "recent" ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className={`h-7 px-3 rounded-lg text-xs font-medium cursor-pointer transition-all duration-150 ${
+                mode === "recent" ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/70"
               }`}
             >
               最近播放
@@ -124,8 +124,8 @@ export function HistoryView() {
               type="button"
               aria-pressed={mode === "top"}
               onClick={() => setMode("top")}
-              className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                mode === "top" ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className={`h-7 px-3 rounded-lg text-xs font-medium cursor-pointer transition-all duration-150 ${
+                mode === "top" ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/70"
               }`}
             >
               最常播放
@@ -135,7 +135,7 @@ export function HistoryView() {
             <button
               type="button"
               onClick={() => { if (window.confirm("清空最近播放记录？累计播放次数会保留。")) clearHistory(); }}
-              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg text-xs text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30 cursor-pointer transition-all"
             >
               <Trash2 className="size-3.5" />清空
             </button>
@@ -277,7 +277,7 @@ export function DailyView() {
             type="button"
             disabled={refreshing}
             onClick={() => void load(true)}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] disabled:opacity-45 cursor-pointer transition-all"
           >
             <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />换一批
           </button>
@@ -285,7 +285,7 @@ export function DailyView() {
             type="button"
             disabled={!visible?.length}
             onClick={() => visible?.length && void playSong(visible[0], visible, visible)}
-            className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all shadow-sm"
           >
             <Play className="size-3.5 fill-current" />播放全部
           </button>
@@ -293,7 +293,7 @@ export function DailyView() {
       </div>
       {visible === null ? (
         <div className="flex-1 space-y-2 py-2">
-          {Array.from({ length: 8 }, (_, i) => <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />)}
+          {Array.from({ length: 8 }, (_, i) => <div key={i} className="h-13 rounded-xl bg-[var(--bg-surface)] animate-pulse" />)}
         </div>
       ) : (
         <TrackTable songs={visible} emptyText="暂时无法加载每日推荐，点击右上角「换一批」重试" />
@@ -398,14 +398,14 @@ export function RoamingView() {
             </p>
           </div>
           {currentSong && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs">
+            <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs">
               <span className={`size-1.5 rounded-full ${isPlaying ? "bg-emerald-400 animate-pulse" : "bg-[var(--text-muted)]"}`} />
               <span className="max-w-[140px] truncate font-medium">{currentSong.name}</span>
               <button
                 type="button"
                 title={curFav ? "取消喜欢" : "喜欢这首"}
                 onClick={() => toggleFavorite(currentSong)}
-                className={`size-6 rounded-md grid place-items-center cursor-pointer ${curFav ? "text-rose-400" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"}`}
+                className={`size-7 rounded-lg grid place-items-center hover:bg-[var(--bg-hover)] transition-colors cursor-pointer ${curFav ? "text-rose-400" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"}`}
               >
                 <Heart className={`size-3.5 ${curFav ? "fill-current" : ""}`} />
               </button>
@@ -417,7 +417,7 @@ export function RoamingView() {
                   showToast("已拉黑并切至下一首", "info");
                   nextSong(false);
                 }}
-                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                className="size-7 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               >
                 <Ban className="size-3.5" />
               </button>
@@ -425,7 +425,7 @@ export function RoamingView() {
                 type="button"
                 title="下一首"
                 onClick={() => nextSong(false)}
-                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="size-7 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               >
                 <SkipForward className="size-3.5" />
               </button>
@@ -433,7 +433,7 @@ export function RoamingView() {
                 type="button"
                 title="沉浸全屏歌词"
                 onClick={() => setShowFullPlayer(true)}
-                className="size-6 rounded-md grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="size-7 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               >
                 <Maximize2 className="size-3.5" />
               </button>
@@ -508,7 +508,7 @@ export function RoamingView() {
               type="button"
               disabled={!visiblePool?.length || loading}
               onClick={() => startRoaming(false)}
-              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all shadow-sm"
             >
               <Play className="size-3.5 fill-current" />开始漫游
             </button>
@@ -516,7 +516,7 @@ export function RoamingView() {
               type="button"
               disabled={!visiblePool?.length || loading}
               onClick={() => startRoaming(true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)]/90 border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all"
             >
               <Shuffle className="size-3.5" />洗牌直播
             </button>
@@ -524,7 +524,7 @@ export function RoamingView() {
               type="button"
               disabled={loading}
               onClick={() => void loadGenre(genreId, true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)]/90 border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all"
             >
               <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />换一批
             </button>
@@ -536,7 +536,7 @@ export function RoamingView() {
       {visiblePool === null || loading ? (
         <div className="flex-1 space-y-2 py-1 overflow-hidden">
           {Array.from({ length: 7 }, (_, i) => (
-            <div key={i} className="h-12 rounded-lg bg-[var(--bg-surface)] animate-pulse" />
+            <div key={i} className="h-13 rounded-xl bg-[var(--bg-surface)] animate-pulse" />
           ))}
         </div>
       ) : (
@@ -626,7 +626,7 @@ export function PlaylistView() {
                     }
                     if (e.key === "Escape") setRenaming(false);
                   }}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm font-semibold outline-none"
+                  className="h-9 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--accent)]/60 ring-2 ring-[var(--accent)]/20 text-sm font-semibold outline-none"
                 />
                 <button
                   type="button"
@@ -638,7 +638,7 @@ export function PlaylistView() {
                       showToast("歌单名称不能为空或与已有歌单重复", "warning");
                     }
                   }}
-                  className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-xs cursor-pointer"
+                  className="h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 cursor-pointer transition-all"
                 >
                   保存
                 </button>
@@ -654,7 +654,7 @@ export function PlaylistView() {
           <div className="flex flex-wrap items-center gap-2">
             {current.songs.length > 0 && (
               <>
-                <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-40">
+                <div className="flex items-center gap-2 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:bg-[var(--bg-elevated)] focus-within:border-[var(--accent)]/60 focus-within:ring-2 focus-within:ring-[var(--accent)]/20 transition-all w-44">
                   <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
                   <input
                     type="text"
@@ -668,17 +668,17 @@ export function PlaylistView() {
                   aria-label="歌单排序"
                   value={order}
                   onChange={(e) => setOrder(e.target.value as Order)}
-                  className="h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] outline-none cursor-pointer"
+                  className="h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none cursor-pointer transition-colors"
                 >
                   {SORT_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>{o.label}</option>
+                    <option key={o.id} value={o.id} className="bg-[var(--bg-elevated)] text-[var(--text-primary)]">{o.label}</option>
                   ))}
                 </select>
                 <button
                   type="button"
                   disabled={!filteredTracks.length}
                   onClick={() => filteredTracks.length && void playSong(filteredTracks[0], filteredTracks, filteredTracks)}
-                  className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-35 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-35 cursor-pointer transition-all shadow-sm"
                 >
                   <Play className="size-3.5 fill-current" />播放全部
                 </button>
@@ -687,7 +687,7 @@ export function PlaylistView() {
             <button
               type="button"
               onClick={() => { setNameInput(current.name); setRenaming(true); }}
-              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] cursor-pointer transition-all"
             >
               <Pencil className="size-3" />重命名
             </button>
@@ -699,7 +699,7 @@ export function PlaylistView() {
                   navigate("playlist", { playlistId: null });
                 }
               }}
-              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg text-xs text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30 cursor-pointer transition-all"
             >
               <Trash2 className="size-3.5" />删除
             </button>
@@ -727,7 +727,7 @@ export function PlaylistView() {
         <button
           type="button"
           onClick={() => setImportOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] cursor-pointer transition-all shadow-sm"
         >
           <Link2 className="size-3.5" />导入网易云歌单
         </button>
@@ -745,13 +745,13 @@ export function PlaylistView() {
               if (e.key === "Escape") setImportOpen(false);
             }}
             placeholder="粘贴网易云公开歌单链接或数字 ID（如 3778678）…"
-            className="flex-1 min-w-[240px] h-9 px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs outline-none focus:border-[var(--border-strong)]"
+            className="flex-1 min-w-[240px] h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs outline-none focus:border-[var(--accent)]/60 focus:ring-2 focus:ring-[var(--accent)]/20 transition-all"
           />
           <button
             type="button"
             disabled={importing || !importInput.trim()}
             onClick={() => void handleImportExternal()}
-            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:brightness-105 active:scale-[0.98] disabled:opacity-40 cursor-pointer transition-all shadow-sm"
           >
             {importing && <Loader2 className="size-3.5 animate-spin" />}
             {importing ? "导入中…" : "确认导入"}
@@ -759,7 +759,7 @@ export function PlaylistView() {
           <button
             type="button"
             onClick={() => setImportOpen(false)}
-            className="h-9 px-3 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
           >
             取消
           </button>
@@ -819,7 +819,7 @@ export function BlacklistView() {
           <button
             type="button"
             onClick={() => { if (window.confirm("确定清空黑名单吗？")) clearBlacklist(); }}
-            className="inline-flex items-center gap-1 h-8 px-3 rounded-lg text-xs text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30 cursor-pointer transition-all"
           >
             <Trash2 className="size-3.5" />清空全部
           </button>
@@ -831,11 +831,11 @@ export function BlacklistView() {
           黑名单为空
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto space-y-1">
+        <div className="flex-1 overflow-y-auto space-y-1.5">
           {songs.map((song) => (
             <div
               key={songKey(song)}
-              className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+              className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors"
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{song.name}</p>
@@ -846,7 +846,7 @@ export function BlacklistView() {
               <button
                 type="button"
                 onClick={() => removeFromBlacklist(song)}
-                className="h-7 px-3 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                className="h-8 px-3 rounded-lg text-xs font-medium text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0 transition-colors"
               >
                 移出
               </button>
