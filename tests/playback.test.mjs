@@ -640,3 +640,152 @@ test("点击下载先进入确认弹窗待确认，不直接触发网络请求�
   state().requestDownload(song(802, { platform: "local", platformId: "loc-1" }));
   assert.equal(state().pendingDownloadSong, null);
 });
+
+test("多选批量：批量收藏/取消收藏只变更差异，批量移出歌单返回实际数量", () => {
+  const a = song(901);
+  const b = song(902);
+  const c = song(903, { url: "https://example.test/tmp.mp3" });
+  state().toggleFavorite(a);
+  assert.equal(state().setFavoriteMany([a, b, c], true), 2);
+  assert.deepEqual(state().favoriteKeys, ["netease:901", "netease:902", "netease:903"]);
+  // 持久化时去掉临时播放地址
+  assert.equal(state().favoriteSongs.some((s) => s.url), false);
+  assert.equal(state().setFavoriteMany([a, b], false), 2);
+  assert.deepEqual(state().favoriteKeys, ["netease:903"]);
+  assert.equal(state().setFavoriteMany([a], false), 0);
+
+  const pl = state().createPlaylist("批量歌单");
+  assert.equal(state().addSongsToPlaylist(pl.id, [a, b, c]), 3);
+  assert.equal(state().removeSongsFromPlaylist(pl.id, [a, c, song(999)]), 2);
+  assert.deepEqual(state().playlists.find((p) => p.id === pl.id).songs.map((s) => s.id), [902]);
+});
+
+test("批量下载请求过滤本地/已下载/下载中曲目，仅 1 首时退化为单曲确认", () => {
+  usePlayerStore.setState({ downloadedKeys: ["netease:912"], downloadingKeys: ["netease:913"] });
+  const list = [
+    song(911),
+    song(911),
+    song(912),
+    song(913),
+    song(914, { platform: "local", platformId: "loc-914" }),
+    song(915),
+  ];
+  state().requestBatchDownload(list);
+  assert.deepEqual(state().pendingBatchDownload.map((s) => s.id), [911, 915]);
+  assert.equal(state().pendingDownloadSong, null);
+  state().cancelDownloadConfirm();
+  assert.equal(state().pendingBatchDownload, null);
+
+  state().requestBatchDownload([song(912), song(916)]);
+  assert.equal(state().pendingBatchDownload, null);
+  assert.equal(state().pendingDownloadSong?.id, 916);
+
+  state().cancelDownloadConfirm();
+  state().requestBatchDownload([song(912), song(913)]);
+  assert.equal(state().pendingBatchDownload, null);
+  assert.equal(state().pendingDownloadSong, null);
+});
+
+test("网页端批量下载逐首触发并统计成功/失败，结束后清理下载中状态与进度", async (t) => {
+  let clicks = 0;
+  globalThis.document = { createElement: () => ({ click() { clicks++; } }) };
+  respond = ({ fn, id }) => {
+    if (fn === "song/url") return { data: [{ url: id === "922" ? "" : `https://example.test/${id}.mp3` }] };
+    return [];
+  };
+  try {
+    const run = state().downloadSongs([song(921), song(922), song(923)], "standard");
+    assert.equal(state().pendingBatchDownload, null);
+    assert.deepEqual(state().batchDownload, { total: 3, done: 0, failed: 0 });
+    assert.equal(state().downloadingKeys.length, 3);
+    for (let i = 0; i < 20 && state().batchDownload; i++) {
+      await setImmediate();
+      t.mock.timers.tick(700);
+    }
+    await run;
+    assert.equal(clicks, 2);
+    assert.equal(state().batchDownload, null);
+    assert.deepEqual(state().downloadingKeys, []);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test("parseKRC 解析酷狗毫秒级逐字音节、对齐内嵌双语翻译并彻底过滤头部 0ms 制作人横幅", async () => {
+  const { parseKRC } = await import("@/lib/parse-lrc");
+  const langJson = JSON.stringify({
+    content: [
+      {
+        type: 1,
+        lyricContent: [
+          [" "],
+          [" "],
+          ["When we first felt nervous"],
+          ["Lost in thought"],
+        ],
+      },
+    ],
+  });
+  const langB64 = Buffer.from(langJson, "utf8").toString("base64");
+  const krc = [
+    "[ar:郑润泽]",
+    "[ti:遐想]",
+    "[offset:0]",
+    `[language:${langB64}]`,
+    "[0,0]<0,0,0>郑润泽 - 遐想",
+    "[0,500]<0,100,0>音编修音：谭玉堂",
+    "[1119,3206]<0,285,0>想<285,286,0>起<571,355,0>我<926,356,0>们",
+    "[4752,1776]<0,496,0>越<496,428,0>迷<924,852,0>茫",
+  ].join("\n");
+
+  const lines = parseKRC(krc);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].text, "想起我们");
+  assert.ok(Math.abs(lines[0].time - 1.119) < 1e-4);
+  assert.equal(lines[0].transText, "When we first felt nervous");
+  assert.equal(lines[0].syllables?.length, 4);
+  assert.ok(Math.abs(lines[0].syllables[1].time - (1.119 + 0.285)) < 1e-4);
+  assert.equal(lines[1].text, "越迷茫");
+  assert.equal(lines[1].transText, "Lost in thought");
+});
+
+test("单曲记忆歌词时间偏移校准：按 songKey 独立持久化、立即刷新高亮行并校准点击跳播落点", async () => {
+  const { effectiveLyricTime, lyricSeekTarget, LYRIC_LEAD_SEC } = await import("@/lib/lyric-time");
+  const trackA = song(951);
+  const trackB = song(952);
+  respond = ({ fn, id }) => {
+    if (fn === "song/url") return { data: [{ url: `https://example.test/${id}.mp3` }] };
+    if (fn === "lyric") {
+      return [
+        { time: 2.0, text: "第一句" },
+        { time: 5.0, text: "第二句" },
+      ];
+    }
+    return [];
+  };
+
+  await state().playSong(trackA, [trackA, trackB]);
+  await setImmediate();
+  state().setCurrentTime(4.5);
+  assert.equal(state().currentLyricIndex, 0);
+
+  // 提前 +0.6s 后，4.5s + 0.08s + 0.6s = 5.18s >= 5.0s，立即切至第二句并写入单曲记忆
+  state().adjustLyricOffset(0.6);
+  assert.equal(state().lyricOffset, 0.6);
+  assert.equal(state().currentLyricIndex, 1);
+  assert.equal(state().lyricOffsets["netease:951"], 0.6);
+  // 点击 5.0s 歌词行时，目标音频落点应抵消 +0.6s 偏移 -> 4.4s
+  assert.ok(Math.abs(lyricSeekTarget(5.0, state().lyricOffset) - 4.4) < 1e-6);
+  // 倍速 1.5x 时提前量按倍速线性缩放
+  assert.ok(Math.abs(effectiveLyricTime(10, 1.5, -0.4) - (10 + LYRIC_LEAD_SEC * 1.5 - 0.4)) < 1e-6);
+
+  // 切到 trackB 时偏移自动归 0；切回 trackA 时自动恢复 +0.6s
+  await state().playSong(trackB, [trackA, trackB]);
+  assert.equal(state().lyricOffset, 0);
+  await state().playSong(trackA, [trackA, trackB]);
+  assert.equal(state().lyricOffset, 0.6);
+
+  state().resetLyricOffset();
+  assert.equal(state().lyricOffset, 0);
+  assert.equal(state().lyricOffsets["netease:951"], undefined);
+});

@@ -15,7 +15,7 @@ interface ToastStore {
   removeToast: (id: string) => void;
 }
 
-const MAX_VISIBLE_TOASTS = 2;
+const MAX_VISIBLE_TOASTS = 1;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function scheduleDismiss(id: string, remove: (id: string) => void) {

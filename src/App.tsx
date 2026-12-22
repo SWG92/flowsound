@@ -10,6 +10,7 @@ import {
   toggleDesktopLyrics,
 } from "@/lib/backend";
 import { Sidebar } from "@/components/sidebar";
+import { AmbientBackdrop } from "@/components/ambient-backdrop";
 import { TitleBar } from "@/components/title-bar";
 import { PlayerBar } from "@/components/player-bar";
 import { FullPlayer } from "@/components/full-player";
@@ -19,6 +20,7 @@ import { EQModal } from "@/components/eq-modal";
 import { CommentsModal } from "@/components/comments-modal";
 import { ShortcutsModal } from "@/components/shortcuts-modal";
 import { DownloadConfirmModal } from "@/components/download-confirm-modal";
+import { BatchDownloadProgress } from "@/components/batch-download-progress";
 import { WebFloatingLyrics } from "@/components/web-floating-lyrics";
 import { ToastViewport } from "@/components/toast";
 import { DiscoverView } from "@/views/discover-view";
@@ -121,11 +123,13 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
-      {/* 上半部分：固定侧栏 + 右侧主视图 */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+    <div className="relative h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)] md:p-2 md:gap-2">
+      <AmbientBackdrop />
+
+      {/* 上半部分：悬浮毛玻璃侧栏岛 + 悬浮主内容舞台岛 */}
+      <div className="relative z-10 flex-1 min-h-0 flex md:gap-2 overflow-hidden">
         <Sidebar />
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden md:rounded-2xl md:border md:border-[var(--border-subtle)] bg-[var(--stage-bg)] backdrop-blur-2xl shadow-xs">
           <TitleBar searchInputRef={searchRef} />
           <main className="flex-1 min-h-0 overflow-hidden">
             {route === "discover" && <DiscoverView />}
@@ -173,6 +177,7 @@ export function App() {
       )}
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       <DownloadConfirmModal />
+      <BatchDownloadProgress />
       <ToastViewport />
     </div>
   );

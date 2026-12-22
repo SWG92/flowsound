@@ -13,6 +13,7 @@ import {
   Clock,
   Flame,
   Trash2,
+  Sparkles,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { MAX_SEARCH_HISTORY, STORAGE_KEYS } from "@/lib/constants";
@@ -57,6 +58,8 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
   const goForward = usePlayerStore((s) => s.goForward);
   const navigate = usePlayerStore((s) => s.navigate);
   const searchQuery = usePlayerStore((s) => s.searchQuery);
+  const currentSong = usePlayerStore((s) => s.currentSong);
+  const setShowFullPlayer = usePlayerStore((s) => s.setShowFullPlayer);
   const setMiniStore = usePlayerStore((s) => s.setMiniMode);
 
   const [input, setInput] = useState(searchQuery);
@@ -169,7 +172,7 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
 
   return (
     <header
-      className="h-[56px] shrink-0 flex items-center gap-3 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-base)]/85 backdrop-blur-md select-none"
+      className="h-[54px] shrink-0 flex items-center gap-3 px-4 border-b border-[var(--border-subtle)]/70 bg-transparent select-none relative z-30"
       onMouseDown={(e) => {
         if (!desktop) return;
         const target = e.target as HTMLElement;
@@ -391,45 +394,56 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
         )}
       </div>
 
-      {/* 原生风格窗口控制区（仅桌面端） */}
-      {desktop ? (
-        <div className="flex items-center gap-1 shrink-0">
+      {/* 右侧快捷沉浸入口 + 原生风格窗口控制区 */}
+      <div className="flex items-center justify-end gap-1 shrink-0 min-w-[68px]">
+        {currentSong && (
           <button
             type="button"
-            title="迷你播放器"
-            onClick={() => void handleMini()}
-            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            title="打开沉浸歌词舞台 (L)"
+            onClick={() => setShowFullPlayer(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] hover:border-[var(--accent)]/35 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] transition-all cursor-pointer"
           >
-            <PictureInPicture2 className="size-3.5" />
+            <Sparkles className="size-3.5" />
+            <span className="hidden xl:inline">沉浸歌词</span>
           </button>
-          <button
-            type="button"
-            title="最小化"
-            onClick={() => void windowMinimize()}
-            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-          >
-            <Minus className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            title={maximized ? "还原" : "最大化"}
-            onClick={() => void handleToggleMax()}
-            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-          >
-            {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
-          </button>
-          <button
-            type="button"
-            title="关闭"
-            onClick={() => void windowClose()}
-            className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-      ) : (
-        <div className="w-[68px] shrink-0" />
-      )}
+        )}
+        {desktop && (
+          <>
+            <button
+              type="button"
+              title="迷你播放器"
+              onClick={() => void handleMini()}
+              className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            >
+              <PictureInPicture2 className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              title="最小化"
+              onClick={() => void windowMinimize()}
+              className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            >
+              <Minus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              title={maximized ? "还原" : "最大化"}
+              onClick={() => void handleToggleMax()}
+              className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            >
+              {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
+            </button>
+            <button
+              type="button"
+              title="关闭"
+              onClick={() => void windowClose()}
+              className="size-8 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-white hover:bg-rose-600 transition-colors cursor-pointer"
+            >
+              <X className="size-4" />
+            </button>
+          </>
+        )}
+      </div>
     </header>
   );
 }

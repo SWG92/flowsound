@@ -310,18 +310,36 @@ export async function fetchPlaylistSongs(id: string, force = false): Promise<Son
 
 export async function fetchLyrics(song: Song): Promise<LyricLine[]> {
   const platform = song.platform || "netease";
-  if (platform === "custom" || platform === "bilibili") return [];
+  if (platform === "custom") return [];
   if (platform === "local" && !isTauri()) return [];
+  if (platform === "bilibili" && !song.name?.trim()) return [];
   const id = song.platformId || String(song.id);
+  const name = song.name?.trim() || "";
+  const artist = (song.artists || []).map((a) => a.name).filter(Boolean).join(" / ");
+  const duration = Number.isFinite(song.duration) && song.duration > 0 ? Math.round(song.duration) : 0;
   const key = `${platform}:${id}`;
   const cached = lyricCache.get(key);
   if (cached) return cached;
 
   let lines: LyricLine[] = [];
   if (isTauri()) {
-    lines = await tauriInvoke<LyricLine[]>("music_lyric", { platform, id }).catch(() => []);
+    lines = await tauriInvoke<LyricLine[]>("music_lyric", {
+      platform,
+      id,
+      name: name || null,
+      artist: artist || null,
+      duration: duration > 0 ? duration : null,
+    }).catch(() => []);
   } else {
-    const res = await fetch(`/api/music?fn=lyric&platform=${platform}&id=${encodeURIComponent(id)}`);
+    const params = new URLSearchParams({
+      fn: "lyric",
+      platform,
+      id,
+      ...(name ? { name } : {}),
+      ...(artist ? { artist } : {}),
+      ...(duration > 0 ? { duration: String(duration) } : {}),
+    });
+    const res = await fetch(`/api/music?${params.toString()}`);
     if (res.ok) lines = await res.json().catch(() => []);
   }
   if (lines.length > 0) {

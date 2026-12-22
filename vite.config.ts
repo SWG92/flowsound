@@ -21,5 +21,23 @@ export default defineConfig({
     outDir: "dist",
     target: "es2022",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, "/");
+          if (!norm.includes("node_modules")) return;
+          if (norm.includes("lucide-react")) return "icons";
+          if (
+            norm.includes("/react/") ||
+            norm.includes("/react-dom/") ||
+            norm.includes("/scheduler/") ||
+            norm.includes("/zustand/") ||
+            norm.includes("@tanstack/react-virtual")
+          ) {
+            return "vendor";
+          }
+        },
+      },
+    },
   },
 });

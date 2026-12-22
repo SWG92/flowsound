@@ -5,28 +5,94 @@ import { AUDIO_QUALITY, type AudioQuality } from "@/lib/constants";
 import { PLATFORMS } from "@/lib/platforms/types";
 import { isTauri } from "@/lib/backend";
 import { coverImage, fallbackCover } from "@/lib/utils";
+import type { Song } from "@/lib/types";
 
 const QUALITY_ENTRIES = Object.entries(AUDIO_QUALITY) as [
   AudioQuality,
   (typeof AUDIO_QUALITY)[AudioQuality],
 ][];
 
+function Cover({ song, className }: { song: Song; className: string }) {
+  return (
+    <div className={`rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm ${className}`}>
+      {song.album?.picUrl ? (
+        <img src={coverImage(song, 120)} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
+      ) : (
+        <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
+          <Music2 className="size-5 opacity-50" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SinglePreview({ song }: { song: Song }) {
+  const artists = song.artists?.map((a) => a.name).join(" / ") || "未知歌手";
+  const plat = PLATFORMS[song.platform || "netease"];
+  return (
+    <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+      <Cover song={song} className="size-12" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <p className="text-sm font-semibold truncate">{song.name}</p>
+          {plat?.short && (
+            <span className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+              {plat.short}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+          {artists}
+          {song.album?.name ? ` · ${song.album.name}` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function BatchPreview({ songs }: { songs: Song[] }) {
+  const names = songs.slice(0, 3).map((s) => `「${s.name}」`).join("");
+  return (
+    <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+      <div className="relative h-12 w-[4.5rem] shrink-0" aria-hidden="true">
+        {songs.slice(0, 3).map((s, i) => (
+          <div key={i} className="absolute top-0" style={{ left: i * 12, zIndex: 3 - i }}>
+            <Cover song={s} className="size-12 ring-2 ring-[var(--modal-bg)]" />
+          </div>
+        ))}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">
+          共 <span className="text-[var(--accent)] tabular-nums">{songs.length}</span> 首歌曲
+        </p>
+        <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+          {names}
+          {songs.length > 3 ? " 等" : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function DownloadConfirmModal() {
   const song = usePlayerStore((s) => s.pendingDownloadSong);
+  const batch = usePlayerStore((s) => s.pendingBatchDownload);
   const defaultQuality = usePlayerStore((s) => s.audioQuality);
   const downloadsDir = usePlayerStore((s) => s.downloadsDir);
   const configDir = usePlayerStore((s) => s.sourcesConfig.downloadDir);
   const cancel = usePlayerStore((s) => s.cancelDownloadConfirm);
   const downloadSong = usePlayerStore((s) => s.downloadSong);
+  const downloadSongs = usePlayerStore((s) => s.downloadSongs);
 
   const [quality, setQuality] = useState<AudioQuality>(defaultQuality);
+  const open = !!song || !!batch?.length;
 
   useEffect(() => {
-    if (song) setQuality(defaultQuality);
-  }, [song, defaultQuality]);
+    if (open) setQuality(defaultQuality);
+  }, [open, song, batch, defaultQuality]);
 
   useEffect(() => {
-    if (!song) return;
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -35,19 +101,24 @@ export function DownloadConfirmModal() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [song, cancel]);
+  }, [open, cancel]);
 
-  if (!song) return null;
+  if (!open) return null;
 
   const desktop = isTauri();
-  const artists = song.artists?.map((a) => a.name).join(" / ") || "未知歌手";
-  const plat = PLATFORMS[song.platform || "netease"];
   const saveDir = downloadsDir || configDir || "系统音乐目录 / FlowSound / Downloads";
+  const isBatch = !song && !!batch;
 
   const handleConfirm = () => {
-    const target = song;
-    cancel();
-    void downloadSong(target, quality);
+    if (song) {
+      const target = song;
+      cancel();
+      void downloadSong(target, quality);
+    } else if (batch) {
+      const targets = batch;
+      cancel();
+      void downloadSongs(targets, quality);
+    }
   };
 
   return (
@@ -58,14 +129,14 @@ export function DownloadConfirmModal() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="确认下载歌曲"
+        aria-label={isBatch ? "确认批量下载" : "确认下载歌曲"}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] text-[var(--text-primary)] backdrop-blur-2xl shadow-[var(--shadow-elevated)] p-5 space-y-4"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold flex items-center gap-2">
             <Download className="size-4 text-[var(--accent)]" />
-            确认离线下载
+            {isBatch ? "确认批量离线下载" : "确认离线下载"}
           </h2>
           <button
             type="button"
@@ -78,36 +149,7 @@ export function DownloadConfirmModal() {
         </div>
 
         {/* 曲目信息预览 */}
-        <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-          <div className="size-12 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm">
-            {song.album?.picUrl ? (
-              <img
-                src={coverImage(song, 120)}
-                onError={fallbackCover}
-                alt=""
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
-                <Music2 className="size-5 opacity-50" />
-              </div>
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <p className="text-sm font-semibold truncate">{song.name}</p>
-              {plat?.short && (
-                <span className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
-                  {plat.short}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
-              {artists}
-              {song.album?.name ? ` · ${song.album.name}` : ""}
-            </p>
-          </div>
-        </div>
+        {song ? <SinglePreview song={song} /> : batch ? <BatchPreview songs={batch} /> : null}
 
         {/* 下载音质选择 */}
         <div className="space-y-2">
@@ -140,8 +182,10 @@ export function DownloadConfirmModal() {
           <FolderOpen className="size-3.5 shrink-0 mt-0.5" />
           <span className="min-w-0 break-all">
             {desktop
-              ? `将连同同步 LRC 歌词与封面保存至：${saveDir}`
-              : "将解析所选音质音频流并通过浏览器保存到本地"}
+              ? `将连同同步 LRC 歌词与封面保存至：${saveDir}${isBatch ? "（同时下载 2 首，已下载的自动跳过）" : ""}`
+              : isBatch
+                ? "将依次解析所选音质音频流并通过浏览器保存，浏览器可能询问是否允许多个下载"
+                : "将解析所选音质音频流并通过浏览器保存到本地"}
           </span>
         </div>
 
@@ -161,7 +205,7 @@ export function DownloadConfirmModal() {
             className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 active:scale-[0.98] shadow-sm cursor-pointer transition-all"
           >
             <Download className="size-3.5" />
-            确认下载
+            {isBatch ? `下载 ${batch!.length} 首` : "确认下载"}
           </button>
         </div>
       </div>

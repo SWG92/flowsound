@@ -99,7 +99,7 @@ export function QueueDrawer() {
       <aside
         role="region"
         aria-label="播放队列"
-        className="fixed top-3 right-3 bottom-[92px] z-[101] w-[348px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-2xl shadow-[var(--shadow-elevated)] flex flex-col overflow-hidden"
+        className="fixed top-3 right-3 bottom-[96px] z-[101] w-[348px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-2xl shadow-[var(--shadow-elevated)] flex flex-col overflow-hidden"
       >
         <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>

@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Trash2,
   CheckCircle2,
+  Loader2,
   Music2,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
@@ -30,6 +31,8 @@ export function LocalView() {
   const localSongs = usePlayerStore((s) => s.localSongs);
   const scanning = usePlayerStore((s) => s.localScanning);
   const downloads = usePlayerStore((s) => s.downloads);
+  const downloadingKeys = usePlayerStore((s) => s.downloadingKeys);
+  const batchDownload = usePlayerStore((s) => s.batchDownload);
   const downloadsDir = usePlayerStore((s) => s.downloadsDir);
   const downloadsTotalBytes = usePlayerStore((s) => s.downloadsTotalBytes);
   const folders = usePlayerStore((s) => s.sourcesConfig.localFolders);
@@ -113,53 +116,59 @@ export function LocalView() {
   };
 
   return (
-    <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
-      {/* 顶部标题 + 分段标签 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2.5">
-            本地与下载
-            <span className="text-xs font-normal text-[var(--text-muted)] tabular-nums">
-              已下载 {downloads.length} 首 · 本地 {localSongs.length} 首
-            </span>
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            下载歌曲自动保存音频、同步 LRC 歌词与封面，断网时也能直接秒播
-          </p>
+    <div className="h-full flex flex-col min-h-0 px-5 md:px-6 pt-4 pb-2 gap-3.5">
+      {/* 顶部玻璃 Hero 标题 + 分段标签 + 工具栏 */}
+      <div className="shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-gradient-to-r from-[var(--accent)]/10 via-[var(--bg-surface)] to-[var(--bg-surface)] px-4.5 py-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="size-12 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[var(--accent)] grid place-items-center shrink-0">
+              {tab === "downloads" ? <Download className="size-5" /> : <HardDrive className="size-5" />}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold tracking-tight flex items-center gap-2.5">
+                本地与下载
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">
+                  下载 {downloads.length} · 本地 {localSongs.length}
+                </span>
+              </h1>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                下载歌曲自动保存音频、同步 LRC 歌词与封面，断网时也能直接秒播
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-elevated)]/80 border border-[var(--border-subtle)]">
+            <button
+              type="button"
+              aria-pressed={tab === "downloads"}
+              onClick={() => setTab("downloads")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                tab === "downloads"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Download className="size-3.5" />离线下载
+              {downloads.length > 0 && <span className={`tabular-nums ${tab === "downloads" ? "opacity-85" : "opacity-60"}`}>{downloads.length}</span>}
+            </button>
+            <button
+              type="button"
+              aria-pressed={tab === "folders"}
+              onClick={() => setTab("folders")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                tab === "folders"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <HardDrive className="size-3.5" />本地文件夹
+              {localSongs.length > 0 && <span className={`tabular-nums ${tab === "folders" ? "opacity-85" : "opacity-60"}`}>{localSongs.length}</span>}
+            </button>
+          </div>
         </div>
 
-        <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-          <button
-            type="button"
-            aria-pressed={tab === "downloads"}
-            onClick={() => setTab("downloads")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-              tab === "downloads"
-                ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Download className="size-3.5" />离线下载
-            {downloads.length > 0 && <span className={`tabular-nums ${tab === "downloads" ? "opacity-85" : "opacity-60"}`}>{downloads.length}</span>}
-          </button>
-          <button
-            type="button"
-            aria-pressed={tab === "folders"}
-            onClick={() => setTab("folders")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-              tab === "folders"
-                ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <HardDrive className="size-3.5" />本地文件夹
-            {localSongs.length > 0 && <span className={`tabular-nums ${tab === "folders" ? "opacity-85" : "opacity-60"}`}>{localSongs.length}</span>}
-          </button>
-        </div>
-      </div>
-
-      {/* 工具条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        {/* 工具条 */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
         <div className="flex flex-wrap items-center gap-2">
           {tab === "downloads" ? (
             <>
@@ -234,7 +243,7 @@ export function LocalView() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] w-52">
+        <div className="flex items-center gap-2 h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)]/80 border border-[var(--border-subtle)] w-52">
           <Search className="size-3.5 text-[var(--text-muted)] shrink-0" />
           <input
             type="text"
@@ -244,6 +253,7 @@ export function LocalView() {
             className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
           />
         </div>
+        </div>
       </div>
 
       {/* 下载目录提示 */}
@@ -251,6 +261,24 @@ export function LocalView() {
         <p className="text-[11px] text-[var(--text-muted)] truncate shrink-0" title={downloadsDir}>
           保存目录：{downloadsDir}
         </p>
+      )}
+
+      {/* 正在进行的下载任务提示 */}
+      {tab === "downloads" && downloadingKeys.length > 0 && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-xs shrink-0"
+        >
+          <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+            <Loader2 className="size-3.5 animate-spin text-[var(--accent)] shrink-0" />
+            {batchDownload
+              ? `批量下载进行中（已完成 ${batchDownload.done + batchDownload.failed} / ${batchDownload.total} 首）`
+              : `正在下载 ${downloadingKeys.length} 首歌曲…`}
+          </span>
+          {batchDownload && batchDownload.failed > 0 && (
+            <span className="text-rose-400 tabular-nums shrink-0">失败 {batchDownload.failed} 首</span>
+          )}
+        </div>
       )}
 
       {/* 文件夹标签 */}

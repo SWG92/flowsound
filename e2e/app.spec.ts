@@ -259,12 +259,25 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(page.getByRole("slider", { name: "全屏音量" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // 验证纯净禅意歌词模式（Z 键），确认已删除多余的手动歌词校准按钮
+  // 验证纯净禅意歌词模式（Z 键）与单曲记忆歌词时间偏移校准弹层
   await page.keyboard.press("z");
   await expect(page.getByRole("button", { name: "退出纯净模式" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("full-player-zen.png") });
   await page.keyboard.press("z");
-  await expect(page.getByTitle("校准歌词时间偏移")).toHaveCount(0);
+
+  const calibBtn = page.getByRole("button", { name: "校准歌词时间偏移" });
+  await expect(calibBtn).toBeVisible();
+  await calibBtn.click();
+  const calibDlg = page.getByRole("dialog", { name: "歌词时间校准" });
+  await expect(calibDlg).toBeVisible();
+  await expect(calibDlg.getByText("逐字毫秒")).toBeVisible();
+  await calibDlg.getByRole("button", { name: "+0.5s" }).click();
+  await expect(calibBtn).toContainText("+0.5s");
+  await page.screenshot({ path: info.outputPath("lyric-calibration.png") });
+  await calibDlg.getByRole("button", { name: "重置歌词偏移" }).click();
+  await expect(calibBtn).toContainText("校准");
+  await page.keyboard.press("Escape");
+  await expect(calibDlg).toHaveCount(0);
 
   // 点击带 YRC 逐字时间戳的歌词行跳转，验证 .fs-syl 逐字连续渐变元素正常渲染
   await lyrics.getByRole("button", { name: /落单的恋人最害怕圣诞节/ }).click();
@@ -433,4 +446,63 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await page.screenshot({ path: info.outputPath("desktop-lyrics-locked.png") });
   await unlockBtn.click();
   await expect(page.getByRole("button", { name: "锁定歌词位置" })).toBeVisible();
+});
+
+test("歌曲列表多选：批量收藏、就地新建歌单添加、批量下载二次确认与批量移除", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setupRoutes(page);
+  await page.goto("/");
+
+  await expect(page.getByText("落单恋人").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "多选歌曲" }).click();
+  const toolbar = page.getByRole("toolbar", { name: "批量操作" });
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar).toContainText("已选 0 / 3");
+
+  await page.getByRole("checkbox", { name: "选择 落单恋人" }).click();
+  await page.getByRole("checkbox", { name: "选择 海屿你" }).click({ modifiers: ["Shift"] });
+  await expect(toolbar).toContainText("已选 3 / 3");
+  await page.getByRole("checkbox", { name: "选择 海屿你" }).click();
+  await expect(toolbar).toContainText("已选 2 / 3");
+  await page.screenshot({ path: info.outputPath("track-multi-select.png") });
+
+  // 批量收藏
+  await toolbar.getByRole("button", { name: "批量收藏" }).click();
+  await expect(page.getByText("已收藏 2 首")).toBeVisible();
+
+  // 批量下载二次确认弹窗：取消后保留当前多选状态
+  await toolbar.getByRole("button", { name: "批量下载" }).click();
+  const batchDlg = page.getByRole("dialog", { name: "确认批量下载" });
+  await expect(batchDlg).toBeVisible();
+  await expect(batchDlg).toContainText("共 2 首歌曲");
+  await expect(batchDlg.getByRole("button", { name: "下载 2 首" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("batch-download-confirm.png") });
+  await batchDlg.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(batchDlg).toHaveCount(0);
+  await expect(toolbar).toContainText("已选 2 / 3");
+
+  // 批量添加到歌单（就地新建歌单并添加，完成后自动退出多选）
+  await toolbar.getByRole("button", { name: "批量添加到歌单" }).click();
+  const picker = page.getByRole("dialog", { name: "添加到歌单" });
+  await expect(picker).toBeVisible();
+  await picker.getByRole("textbox", { name: "新歌单名称" }).fill("多选精选");
+  await picker.getByRole("button", { name: "新建歌单并添加" }).click();
+  await expect(page.getByText("已添加 2 首到「多选精选」")).toBeVisible();
+  await expect(toolbar).toHaveCount(0);
+
+  // 验证歌曲列表中点击歌手名称可直接联动跳转到对应歌手检索页
+  await page.getByTitle("搜索歌手：周杰伦").first().click();
+  await expect(page.getByRole("heading", { name: "「周杰伦」" })).toBeVisible();
+
+  // 进入刚建的歌单，验证全选 + 批量从歌单移除
+  await page.getByTitle("多选精选").click();
+  await expect(page.getByRole("heading", { name: "多选精选" })).toBeVisible();
+  await page.getByRole("button", { name: "多选歌曲" }).click();
+  const plToolbar = page.getByRole("toolbar", { name: "批量操作" });
+  await plToolbar.getByRole("button", { name: /全选/ }).click();
+  await expect(plToolbar).toContainText("已选 2 / 2");
+  await plToolbar.getByRole("button", { name: "批量从歌单移除" }).click();
+  await expect(page.getByText("已从歌单移除 2 首")).toBeVisible();
+  await expect(page.getByText(/歌单还是空的/)).toBeVisible();
 });

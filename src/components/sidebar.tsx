@@ -87,8 +87,8 @@ export function Sidebar() {
   return (
     <aside
       data-compact={compact}
-      className={`shrink-0 h-full flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-[width] duration-200 ${
-        compact ? "w-[62px]" : "w-[216px]"
+      className={`shrink-0 h-full flex flex-col border-r md:border border-[var(--border-subtle)] md:rounded-2xl bg-[var(--bg-sidebar)] backdrop-blur-2xl shadow-xs transition-[width] duration-200 ${
+        compact ? "w-[64px]" : "w-[218px]"
       }`}
     >
       {/* 顶部品牌栏（桌面端空白处可拖动窗口） */}
@@ -302,7 +302,7 @@ export function Sidebar() {
       </div>
 
       {/* 底部固定操作 */}
-      <div className="shrink-0 p-2.5 border-t border-[var(--border-subtle)] space-y-1">
+      <div className="shrink-0 p-2.5 border-t border-[var(--border-subtle)]/70 space-y-1">
         <button
           type="button"
           title="音源与设置"

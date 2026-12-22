@@ -149,13 +149,18 @@ export function SettingsView({
   };
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5">
-      <div className="max-w-2xl mx-auto space-y-6 pb-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">音源与设置</h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            配置外部音源、本机平台 Cookie、本地曲库与界面外观
-          </p>
+    <div className="h-full overflow-y-auto px-5 md:px-6 py-4">
+      <div className="max-w-2xl mx-auto space-y-5 pb-8">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-gradient-to-r from-[var(--accent)]/10 via-[var(--bg-surface)] to-[var(--bg-surface)] px-5 py-4 flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">音源与设置</h1>
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
+              配置外部音源、本机平台 Cookie、本地曲库与界面外观
+            </p>
+          </div>
+          <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums shrink-0">
+            v{version}
+          </span>
         </div>
 
         {/* 1. 自定义外部音源 */}

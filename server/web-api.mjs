@@ -4,10 +4,22 @@
  * 可独立访问发现榜单、多平台搜索、乐评、歌词自动校准与音频流代理。
  */
 
+import dns from "node:dns";
 import { Readable } from "node:stream";
+import { inflateSync } from "node:zlib";
+
+// Windows 双栈环境下部分音乐源域名 IPv6 路由不通会引发 2~3 秒 Happy Eyeballs 退避，优先走 IPv4
+try {
+  dns.setDefaultResultOrder?.("ipv4first");
+} catch { /* ignore */ }
+
+const krcUpgradeCache = new Map();
+const KRC_CACHE_TTL_MS = 15 * 60 * 1000;
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const KRC_XOR_KEY = [64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105];
 
 const META_PATTERNS = [
   /^网易云音乐特别企划/,
@@ -15,10 +27,12 @@ const META_PATTERNS = [
   /^本歌曲出自/,
   /^纯音乐，请欣赏$/,
   /^纯音乐,请欣赏$/,
+  /^腾讯音乐人/,
+  /^酷狗音乐人/,
 ];
 
 const CREDIT_ROLE_RE =
-  /^(作词|作詞|作曲|填词|填詞|编曲|編曲|制作|製作|监制|監製|混音|母带|母帶|录音|錄音|和声|和聲|和音|配唱|人声|人聲|吉他|贝斯|貝斯|鼓|键盘|鍵盤|钢琴|鋼琴|弦乐|弦樂|管弦|指挥|指揮|萨克斯|小提琴|大提琴|出品|联合出品|策划|宣发|發行|发行|统筹|統籌|封面|文案|企划|企劃|经纪公司|經紀公司|版权|版權|OP|SP|原唱|翻唱|演唱|原曲|改编|改編|Lyrics|Composed|Written|Produced|Arranged|Mixed|Mastered|Programmed|Drums|Bass|Guitar|Piano|Strings|Backing)/i;
+  /^(作词|作詞|作曲|填词|填詞|编曲|編曲|制作人?|製作人?|监制|監製|混音师?|混音室|母带师?|母帶|母带工程师|录音师?|錄音|录音棚|录音室|音编|修音|音编修音|和声|和聲|和声编写|和声设计|和音|配唱|配唱制作人|人声|人聲|人声编辑|吉他|贝斯|貝斯|鼓|键盘|鍵盤|钢琴|鋼琴|弦乐|弦樂|管弦|指挥|指揮|萨克斯|小提琴|大提琴|出品人?|联合出品|音乐总监|艺人经纪|策划|宣发|發行|发行|统筹|統籌|封面|封面设计|文案|企划|企劃|经纪公司|經紀公司|版权|版權|词|曲|唱|OP|SP|原唱|翻唱|演唱|原曲|改编|改編|Lyrics|Composed|Written|Produced|Arranged|Mixed|Mastered|Programmed|Drums|Bass|Guitar|Piano|Strings|Backing|Vocal|Recording)/i;
 
 function isMetaLine(text = "") {
   const t = text.trim();
@@ -158,6 +172,213 @@ function parseYrcServer(yrc = "", tlrc = "") {
     });
   }
   return out.sort((a, b) => a.time - b.time);
+}
+
+function isZeroBanner(text, lineIdx, startMs, durMs) {
+  if (lineIdx !== 0 || startMs > 600) return false;
+  if (durMs === 0) return true;
+  return /\s[-—–]\s/.test(text.trim());
+}
+
+function decodeKrcBase64(b64 = "") {
+  try {
+    const buf = Buffer.from(b64, "base64");
+    if (buf.length <= 4 || buf.subarray(0, 4).toString("ascii") !== "krc1") return "";
+    const payload = Buffer.allocUnsafe(buf.length - 4);
+    for (let i = 4; i < buf.length; i++) {
+      payload[i - 4] = buf[i] ^ KRC_XOR_KEY[(i - 4) & 15];
+    }
+    return inflateSync(payload).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+function parseKrcServer(krc = "", fallbackTlrc = "") {
+  if (!krc || !krc.trim()) return [];
+  const offsetMatch = krc.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
+  const offsetMs = offsetMatch ? Math.max(-15000, Math.min(15000, Number(offsetMatch[1]))) : 0;
+
+  let krcTrans = [];
+  const langMatch = krc.match(/\[language:([A-Za-z0-9+/=]+)\]/);
+  if (langMatch) {
+    try {
+      const langJson = JSON.parse(Buffer.from(langMatch[1], "base64").toString("utf8"));
+      const block = (langJson?.content || []).find((c) => c?.type === 1 && Array.isArray(c.lyricContent));
+      if (block) {
+        krcTrans = block.lyricContent.map((row) => (Array.isArray(row) ? row.join("").trim() : ""));
+      }
+    } catch { /* ignore */ }
+  }
+
+  const transMap = new Map();
+  for (const line of fallbackTlrc.split(/\r?\n/)) {
+    const stamps = [...line.matchAll(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g)];
+    const text = line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "").trim();
+    if (!stamps.length || !text || text === "//") continue;
+    for (const m of stamps) {
+      const t = Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / (m[3].length === 3 ? 1000 : 100);
+      transMap.set(Math.round(t * 100), text);
+    }
+  }
+
+  const out = [];
+  let rawIdx = 0;
+  for (const rawLine of krc.split(/\r?\n/)) {
+    const line = rawLine.replace(/^\uFEFF/, "").trim();
+    const hm = line.match(/^\[(\d+),(\d+)\](.*)$/);
+    if (!hm) continue;
+    const idx = rawIdx++;
+    const rawStart = Number(hm[1]);
+    const lineDur = Number(hm[2]);
+    const body = hm[3];
+    if (rawStart === 0 && lineDur === 0) continue;
+
+    const lineStart = Math.max(0, rawStart - offsetMs);
+    const syllables = [];
+    let full = "";
+    for (const m of body.matchAll(/<(\d+),(\d+),\d+>([^<]*)/g)) {
+      const rel = Number(m[1]);
+      const dur = Number(m[2]);
+      const seg = m[3];
+      if (!seg) continue;
+      const absMs = Math.max(0, rawStart + rel - offsetMs);
+      syllables.push({ time: absMs / 1000, duration: Math.max(0.01, dur / 1000), text: seg });
+      full += seg;
+    }
+    if (!full) full = body.replace(/<\d+,\d+,\d+>/g, "");
+    const text = full.trim();
+    if (isMetaLine(text) || isZeroBanner(text, idx, rawStart, lineDur)) continue;
+
+    const sec = lineStart / 1000;
+    let transText = krcTrans[idx] && krcTrans[idx] !== "//" ? krcTrans[idx] : undefined;
+    if (!transText && transMap.size) {
+      const key = Math.round((rawStart / 1000) * 100);
+      if (transMap.has(key)) transText = transMap.get(key);
+      else {
+        for (const [k, v] of transMap) {
+          if (Math.abs(k - key) <= 75) { transText = v; break; }
+        }
+      }
+    }
+    out.push({
+      time: sec,
+      endTime: Math.max(sec, (lineStart + Math.max(0, lineDur)) / 1000),
+      text,
+      ...(transText ? { transText } : {}),
+      ...(syllables.length ? { syllables } : {}),
+    });
+  }
+  return out.sort((a, b) => a.time - b.time);
+}
+
+function extractCleanLookupMeta(rawName = "", rawArtist = "", isBilibili = false) {
+  const fullTitle = String(rawName || "").trim();
+  let name = fullTitle;
+  let artist = String(rawArtist || "").trim();
+  const book = fullTitle.match(/《([^》]{1,48})》/);
+  if (book) {
+    const afterBook = fullTitle.slice((book.index || 0) + book[0].length);
+    const artMatch = afterBook.match(/^\s*[-—–]\s*([^\s\-—–|｜'‘"“【\[(]{1,24})/);
+    if (artMatch) {
+      artist = artMatch[1].trim();
+    } else if (isBilibili && artist && !fullTitle.includes(artist)) {
+      // B站 UP 主昵称通常并非原唱歌手，若标题未出现该名字则清空以免误筛
+      artist = "";
+    }
+    name = book[1].trim();
+  } else {
+    name = fullTitle
+      .replace(/【[^】]*】|\[[^\]]*\]/g, " ")
+      .replace(/[“"‘'][^”"’']{6,}[”"’']/g, " ")
+      .split(/[|｜#]/)[0]
+      .trim();
+    if (isBilibili && artist && !fullTitle.includes(artist)) {
+      artist = "";
+    }
+  }
+  return { name, artist };
+}
+
+async function fetchKugouKrcByHash(hash, keyword = "", durationMs = 0, fallbackTlrc = "") {
+  if (!KUGOU_HASH_RE.test(hash)) return [];
+  const dur = durationMs > 0 ? Math.round(durationMs) : 200000;
+  const kw = keyword.trim() || hash;
+  const search = await fetchJson(
+    `https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${encodeURIComponent(kw)}&duration=${dur}&hash=${hash}`,
+    { Referer: "https://m.kugou.com/" }
+  );
+  const cand = search?.candidates?.[0];
+  if (!cand?.id || !cand?.accesskey) return [];
+  const dl = await fetchJson(
+    `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=krc&charset=utf8`,
+    { Referer: "https://m.kugou.com/" }
+  );
+  const decoded = decodeKrcBase64(dl?.content || "");
+  if (decoded) {
+    const lines = parseKrcServer(decoded, fallbackTlrc);
+    if (lines.length) return lines;
+  }
+  const dlLrc = await fetchJson(
+    `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=lrc&charset=utf8`,
+    { Referer: "https://m.kugou.com/" }
+  );
+  const lrcRaw = dlLrc?.content ? Buffer.from(dlLrc.content, "base64").toString("utf8") : "";
+  return parseLrcServer(lrcRaw, fallbackTlrc);
+}
+
+async function tryKugouKrcUpgrade(rawName, rawArtist, durationMs = 0, fallbackTlrc = "", maxDiffMs = 4500, isBilibili = false) {
+  const { name, artist } = extractCleanLookupMeta(rawName, rawArtist, isBilibili);
+  if (!name) return [];
+  const firstArtist = (artist || "").split(/[\/,&、]/)[0]?.trim() || "";
+  const q = `${name} ${firstArtist}`.trim();
+  const cacheKey = `${q.toLowerCase()}|${Math.round((durationMs || 0) / 1000)}`;
+  const cached = krcUpgradeCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < KRC_CACHE_TTL_MS) {
+    return cached.lines.map((l) => ({ ...l }));
+  }
+  try {
+    const task = (async () => {
+      const data = await fetchJson(
+        `https://mobiles.kugou.com/api/v3/search/song?format=json&keyword=${encodeURIComponent(q)}&page=1&pagesize=8&showtype=1`,
+        { Referer: "https://m.kugou.com/" }
+      );
+      const candidates = (data?.data?.info || [])
+        .filter((it) => it?.hash && it?.songname)
+        .map((it) => {
+          const song = {
+            name: it.songname || "",
+            artists: String(it.singername || "")
+              .split(/[、,，/／&]/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((n) => ({ name: n })),
+            duration: (it.duration || 0) * 1000,
+            hash: it.hash,
+          };
+          const durDiff = durationMs > 0 && song.duration > 0 ? Math.abs(durationMs - song.duration) : 0;
+          const score = scoreCrossPlatformSong(name, firstArtist, durationMs, song) - Math.floor(durDiff / 600);
+          return { score, durDiff, song };
+        })
+        .filter((x) => x.score >= 52 && (durationMs <= 0 || x.song.duration <= 0 || x.durDiff <= maxDiffMs))
+        .sort((a, b) => b.score - a.score);
+      if (!candidates.length) return [];
+      const best = candidates[0].song;
+      const lines = await fetchKugouKrcByHash(best.hash, q, best.duration || durationMs, fallbackTlrc);
+      const valid = lines.some((l) => l.syllables?.length) ? lines : [];
+      if (valid.length) {
+        if (krcUpgradeCache.size > 240) krcUpgradeCache.clear();
+        krcUpgradeCache.set(cacheKey, { lines: valid, at: Date.now() });
+      }
+      return valid;
+    })();
+    return await Promise.race([
+      task,
+      new Promise((resolve) => setTimeout(() => resolve([]), 5600)),
+    ]);
+  } catch {
+    return [];
+  }
 }
 
 function mapNeteaseTrack(v) {
@@ -1010,8 +1231,14 @@ export async function handleWebApiRequest(req, res) {
     if (fn === "lyric") {
       const platform = parsed.searchParams.get("platform") || "netease";
       const id = parsed.searchParams.get("id") || "";
+      const name = parsed.searchParams.get("name") || "";
+      const artist = parsed.searchParams.get("artist") || "";
+      const durationMs = Number(parsed.searchParams.get("duration") || 0);
+
       if (platform === "netease") {
         if (!/^\d{1,16}$/.test(id)) return sendJson(res, 200, []);
+        // 并行启动 KRC 检索：若网易云自带 YRC 则立即返回不等酷狗；若无 YRC 则省去一半串行等待耗时
+        const krcPromise = name ? tryKugouKrcUpgrade(name, artist, durationMs, "", 4500) : Promise.resolve([]);
         const data = await fetchJson(
           `https://music.163.com/api/song/lyric?lv=1&tv=-1&yv=1&id=${id}`,
           { Referer: "https://music.163.com/" }
@@ -1021,6 +1248,19 @@ export async function handleWebApiRequest(req, res) {
         if (yrcRaw.trim()) {
           const parsedYrc = parseYrcServer(yrcRaw, tlrcRaw);
           if (parsedYrc.length) return sendJson(res, 200, parsedYrc);
+        }
+        if (name) {
+          const upgraded = await krcPromise;
+          if (upgraded.length) {
+            if (tlrcRaw && !upgraded.some((l) => l.transText)) {
+              const tLines = parseLrcServer(tlrcRaw);
+              for (const line of upgraded) {
+                const hit = tLines.find((t) => Math.abs(t.time - line.time) <= 0.75);
+                if (hit?.text) line.transText = hit.text;
+              }
+            }
+            return sendJson(res, 200, upgraded);
+          }
         }
         return sendJson(res, 200, parseLrcServer(data?.lrc?.lyric || "", tlrcRaw));
       }
@@ -1032,7 +1272,48 @@ export async function handleWebApiRequest(req, res) {
         );
         const lrc = data?.lyric ? Buffer.from(data.lyric, "base64").toString("utf8") : "";
         const tlrc = data?.trans ? Buffer.from(data.trans, "base64").toString("utf8") : "";
-        return sendJson(res, 200, parseLrcServer(lrc, tlrc));
+        const parsedLrc = parseLrcServer(lrc, tlrc);
+        if (name && !parsedLrc.some((l) => l.syllables?.length)) {
+          const upgraded = await tryKugouKrcUpgrade(name, artist, durationMs, tlrc, 4500);
+          if (upgraded.length) return sendJson(res, 200, upgraded);
+        }
+        return sendJson(res, 200, parsedLrc);
+      }
+      if (platform === "kugou") {
+        if (!KUGOU_HASH_RE.test(id)) return sendJson(res, 200, []);
+        const lines = await fetchKugouKrcByHash(id, `${name} ${artist}`.trim(), durationMs);
+        return sendJson(res, 200, lines);
+      }
+      if (platform === "bilibili" && name) {
+        const krcLines = await tryKugouKrcUpgrade(name, artist, durationMs, "", 5500, true);
+        if (krcLines.length) return sendJson(res, 200, krcLines);
+        // KRC 未命中时回退检索网易云同曲歌词
+        const { name: cleanName, artist: cleanArtist } = extractCleanLookupMeta(name, artist, true);
+        if (cleanName) {
+          const q = `${cleanName} ${(cleanArtist || "").split(/[\/,&、]/)[0] || ""}`.trim();
+          const search = await fetchJson(
+            `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=1&offset=0&limit=5`,
+            { Referer: "https://music.163.com/" }
+          ).catch(() => null);
+          const cand = (search?.result?.songs || [])
+            .map(mapNeteaseTrack)
+            .filter(Boolean)
+            .find((s) => durationMs <= 0 || !s.duration || Math.abs(s.duration - durationMs) <= 5500);
+          if (cand) {
+            const neData = await fetchJson(
+              `https://music.163.com/api/song/lyric?lv=1&tv=-1&yv=1&id=${cand.id}`,
+              { Referer: "https://music.163.com/" }
+            ).catch(() => null);
+            const yrc = neData?.yrc?.lyric || "";
+            const tlrc = neData?.tlyric?.lyric || "";
+            if (yrc.trim()) {
+              const py = parseYrcServer(yrc, tlrc);
+              if (py.length) return sendJson(res, 200, py);
+            }
+            const pl = parseLrcServer(neData?.lrc?.lyric || "", tlrc);
+            if (pl.length) return sendJson(res, 200, pl);
+          }
+        }
       }
       return sendJson(res, 200, []);
     }

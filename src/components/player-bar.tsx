@@ -1,34 +1,41 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Play,
+  CheckCircle2,
+  Download,
+  Gauge,
+  Heart,
+  ListMusic,
+  Loader2,
+  Maximize2,
+  MessageCircle,
+  Music2,
   Pause,
-  SkipBack,
-  SkipForward,
+  Play,
   Repeat,
   Repeat1,
   Shuffle,
-  Heart,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Timer,
   Volume2,
   VolumeX,
-  ListMusic,
-  SlidersHorizontal,
-  Maximize2,
-  Loader2,
-  Music2,
-  Timer,
-  Gauge,
-  MessageCircle,
-  Download,
-  CheckCircle2,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 import { songKey } from "@/lib/song-list";
 import { PLATFORMS } from "@/lib/platforms/types";
-import { AUDIO_QUALITY, type AudioQuality } from "@/lib/constants";
+import { AUDIO_QUALITY } from "@/lib/constants";
 import { coverImage, fallbackCover } from "@/lib/utils";
+import { isMetaLyricLine } from "@/lib/parse-lrc";
 import { useSleepTimer } from "@/hooks/use-sleep-timer";
 import type { MusicPlatform, PlayMode } from "@/lib/types";
+import {
+  NarrowVolumePopover,
+  QualitySwitchPopover,
+  SourceSwitchPopover,
+  SpeedAndSleepPopover,
+} from "./player/player-bar-popovers";
 
 function fmtTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -47,14 +54,6 @@ const MODE_LABEL: Record<PlayMode, string> = {
   single: "单曲循环",
   shuffle: "随机播放",
 };
-const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-const SLEEPS = [
-  { label: "关闭定时", value: 0 },
-  { label: "播完当前曲", value: -1 },
-  { label: "15 分钟", value: 15 },
-  { label: "30 分钟", value: 30 },
-  { label: "60 分钟", value: 60 },
-];
 
 interface PlayerBarProps {
   onOpenEQ: () => void;
@@ -79,6 +78,8 @@ export function PlayerBar({
   const playMode = usePlayerStore((s) => s.playMode);
   const speed = usePlayerStore((s) => s.speed);
   const quality = usePlayerStore((s) => s.audioQuality);
+  const lyrics = usePlayerStore((s) => s.lyrics);
+  const lyricIdx = usePlayerStore((s) => s.currentLyricIndex);
   const queueLen = usePlayerStore((s) => s.queue.length);
   const showQueue = usePlayerStore((s) => s.showQueue);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -92,6 +93,7 @@ export function PlayerBar({
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
   const setShowQueue = usePlayerStore((s) => s.setShowQueue);
   const setShowFullPlayer = usePlayerStore((s) => s.setShowFullPlayer);
+  const navigate = usePlayerStore((s) => s.navigate);
   const switchSource = usePlayerStore((s) => s.switchSource);
   const hasCustom = usePlayerStore((s) => !!s.sourcesConfig.customSourceUrl.trim());
   const fav = usePlayerStore((s) => (s.currentSong ? s.favoriteKeys.includes(songKey(s.currentSong)) : false));
@@ -122,6 +124,8 @@ export function PlayerBar({
   const displayTime = draggingTime ?? currentTime;
   const pct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
   const activePlat = (audioSource?.platform || currentSong?.platform || "netease") as MusicPlatform;
+  const rawLyricText = lyricIdx >= 0 ? lyrics[lyricIdx]?.text?.trim() ?? "" : "";
+  const activeLyricText = rawLyricText && !isMetaLyricLine(rawLyricText) ? rawLyricText : "";
 
   const sourceChoices: MusicPlatform[] = hasCustom
     ? ["netease", "qq", "kugou", "bilibili", "custom"]
@@ -132,34 +136,58 @@ export function PlayerBar({
       ref={popRef}
       role="region"
       aria-label="播放控制"
-      className="h-[80px] shrink-0 border-t border-[var(--border-subtle)] shadow-[0_-1px_0_var(--border-subtle)] bg-[var(--bar-bg)] backdrop-blur-xl px-4 grid grid-cols-[minmax(120px,1fr)_minmax(210px,1.5fr)_minmax(120px,1fr)] md:grid-cols-[minmax(180px,1fr)_minmax(300px,1.5fr)_minmax(180px,1fr)] items-center gap-3 md:gap-4 select-none relative z-40"
+      className="h-[80px] shrink-0 border-t md:border border-[var(--border-subtle)] md:rounded-2xl shadow-[var(--shadow-deck)] bg-[var(--bar-bg)] backdrop-blur-2xl px-4 grid grid-cols-[minmax(120px,1fr)_minmax(210px,1.5fr)_minmax(120px,1fr)] md:grid-cols-[minmax(190px,1.05fr)_minmax(300px,1.45fr)_minmax(190px,1.05fr)] items-center gap-3 md:gap-4 select-none relative z-40"
     >
-      {/* 左区：封面 + 歌名/红心 + 歌手/音源切换 */}
+      {/* 顶部边缘微流光进度丝线 */}
+      {currentSong && pct > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none hidden md:block absolute top-0 left-4 right-4 h-[1.5px] overflow-hidden rounded-full"
+        >
+          <div
+            className="h-full bg-gradient-to-r from-transparent via-[var(--accent)]/65 to-[var(--accent)] transition-[width] duration-200"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      )}
+
+      {/* 左区：封面 + 歌名/操作 + 歌手/实时单行同步歌词预览 */}
       <div className="flex items-center gap-3 min-w-0">
         {currentSong ? (
           <>
-            <button
-              type="button"
-              aria-label="展开全屏播放器"
-              onClick={() => setShowFullPlayer(true)}
-              className="relative group size-12.5 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.22)] ring-1 ring-[var(--border-subtle)] transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
-            >
-              {currentSong.album?.picUrl ? (
+            <div className="relative shrink-0">
+              {currentSong.album?.picUrl && isPlaying && (
                 <img
                   src={currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 120)}
                   onError={fallbackCover}
                   alt=""
-                  className="w-full h-full object-cover"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-1 w-14 h-14 object-cover rounded-2xl blur-md opacity-45 saturate-150"
                 />
-              ) : (
-                <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
-                  <Music2 className="size-5 opacity-50" />
-                </div>
               )}
-              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 grid place-items-center transition-opacity">
-                <Maximize2 className="size-4 text-white" />
-              </div>
-            </button>
+              <button
+                type="button"
+                aria-label="展开全屏播放器"
+                onClick={() => setShowFullPlayer(true)}
+                className="relative group size-12.5 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.22)] ring-1 ring-[var(--border-subtle)] transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+              >
+                {currentSong.album?.picUrl ? (
+                  <img
+                    src={currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 120)}
+                    onError={fallbackCover}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
+                    <Music2 className="size-5 opacity-50" />
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 grid place-items-center transition-opacity">
+                  <Maximize2 className="size-4 text-white" />
+                </div>
+              </button>
+            </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -167,7 +195,7 @@ export function PlayerBar({
                   type="button"
                   onClick={() => setShowFullPlayer(true)}
                   title={currentSong.name}
-                  className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate hover:underline cursor-pointer"
+                  className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate hover:text-[var(--accent)] transition-colors cursor-pointer"
                 >
                   {currentSong.name}
                 </button>
@@ -214,7 +242,7 @@ export function PlayerBar({
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 mt-0.5 relative">
+              <div className="flex items-center gap-1.5 mt-0.5 relative min-w-0">
                 {currentSong.platform !== "local" ? (
                   <button
                     type="button"
@@ -229,29 +257,53 @@ export function PlayerBar({
                     {currentSong.format || "本地"}
                   </span>
                 )}
-                <span className="text-xs text-[var(--text-secondary)] truncate">
-                  {currentSong.artists?.map((a) => a.name).join(" / ") || "未知歌手"}
+                <span className="text-xs text-[var(--text-secondary)] truncate shrink-0 max-w-[44%]">
+                  {currentSong.artists?.length
+                    ? currentSong.artists.map((a, idx) => (
+                        <span key={`${a.id}-${a.name}-${idx}`}>
+                          {idx > 0 && " / "}
+                          <span
+                            title={`搜索歌手：${a.name}`}
+                            onClick={() => {
+                              if (a.name.trim()) navigate("search", { query: a.name.trim() });
+                            }}
+                            className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 cursor-pointer transition-colors"
+                          >
+                            {a.name}
+                          </span>
+                        </span>
+                      ))
+                    : "未知歌手"}
                 </span>
+                {activeLyricText ? (
+                  <button
+                    key={lyricIdx}
+                    type="button"
+                    onClick={() => setShowFullPlayer(true)}
+                    title="点击展开沉浸歌词"
+                    className="fs-deck-lyric hidden xl:inline-block min-w-0 flex-1 text-left text-xs text-[var(--accent)]/90 hover:text-[var(--accent)] font-medium truncate cursor-pointer"
+                  >
+                    · {activeLyricText}
+                  </button>
+                ) : currentSong.album?.name && currentSong.album.name !== currentSong.name ? (
+                  <span
+                    title={`搜索专辑：${currentSong.album.name}`}
+                    onClick={() => navigate("search", { query: currentSong.album.name.trim() })}
+                    className="hidden xl:inline-block min-w-0 flex-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] truncate cursor-pointer transition-colors"
+                  >
+                    · {currentSong.album.name}
+                  </span>
+                ) : null}
 
                 {popover === "source" && (
-                  <div className="absolute bottom-full left-0 mb-2.5 w-36 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
-                    <p className="px-2.5 py-1 text-[10px] text-[var(--text-muted)]">切换播放音源</p>
-                    {sourceChoices.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => {
-                          setPopover(null);
-                          void switchSource(p);
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
-                          activePlat === p ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
-                        }`}
-                      >
-                        {PLATFORMS[p].name}
-                      </button>
-                    ))}
-                  </div>
+                  <SourceSwitchPopover
+                    choices={sourceChoices}
+                    activePlat={activePlat}
+                    onSelect={(p) => {
+                      setPopover(null);
+                      void switchSource(p);
+                    }}
+                  />
                 )}
               </div>
             </div>
@@ -269,7 +321,7 @@ export function PlayerBar({
         )}
       </div>
 
-      {/* 中区：完全对称的 5 键播控 + 极简细进度条 */}
+      {/* 中区：对称 5 键播控 + 进度条 */}
       <div className="flex flex-col items-center gap-1.5 w-full max-w-xl mx-auto">
         <div className="flex items-center justify-center gap-3.5">
           <button
@@ -328,7 +380,6 @@ export function PlayerBar({
           </button>
         </div>
 
-        {/* 进度条 */}
         <div className="fs-range-wrap w-full flex items-center gap-2.5">
           <span className="text-[11px] tabular-nums text-[var(--text-muted)] w-9 text-right">
             {fmtTime(displayTime)}
@@ -380,7 +431,7 @@ export function PlayerBar({
         </div>
       </div>
 
-      {/* 右区：音质 · 均衡器 · 工具 · 队列 · 音量 */}
+      {/* 右区：音质 · 悬浮词 · 均衡器 · 倍速定时 · 队列 · 音量 */}
       <div className="flex items-center justify-end gap-1 relative">
         <div className="relative">
           <button
@@ -390,28 +441,17 @@ export function PlayerBar({
             title="音质偏好"
           >
             {currentSong?.platform === "local"
-              ? (currentSong.format || "无损")
+              ? currentSong.format || "无损"
               : AUDIO_QUALITY[quality].short}
           </button>
           {popover === "quality" && (
-            <div className="absolute bottom-full right-0 mb-2.5 w-36 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
-              {(Object.entries(AUDIO_QUALITY) as [AudioQuality, (typeof AUDIO_QUALITY)[AudioQuality]][]).map(([k, v]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => {
-                    setAudioQuality(k);
-                    setPopover(null);
-                  }}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
-                    quality === k ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium" : "hover:bg-[var(--bg-hover)]"
-                  }`}
-                >
-                  <span>{v.label}</span>
-                  <span className="text-[10px] opacity-70">{v.short}</span>
-                </button>
-              ))}
-            </div>
+            <QualitySwitchPopover
+              quality={quality}
+              onSelect={(k) => {
+                setAudioQuality(k);
+                setPopover(null);
+              }}
+            />
           )}
         </div>
 
@@ -438,7 +478,6 @@ export function PlayerBar({
           <SlidersHorizontal className="size-4" />
         </button>
 
-        {/* 倍速与睡眠定时收纳 */}
         <div className="relative">
           <button
             type="button"
@@ -446,7 +485,9 @@ export function PlayerBar({
             aria-label="倍速与定时"
             onClick={() => setPopover(popover === "tools" ? null : "tools")}
             className={`relative rounded-lg cursor-pointer transition-colors ${
-              sleepMinutes !== 0 ? "h-8 px-2 inline-flex items-center justify-center gap-1" : "size-8 grid place-items-center"
+              sleepMinutes !== 0
+                ? "h-8 px-2 inline-flex items-center justify-center gap-1"
+                : "size-8 grid place-items-center"
             } ${
               speed !== 1 || sleepMinutes !== 0
                 ? "text-[var(--accent)] bg-[var(--accent-soft)]"
@@ -461,55 +502,16 @@ export function PlayerBar({
             )}
           </button>
           {popover === "tools" && (
-            <div className="absolute bottom-full right-0 mb-2.5 w-60 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
-              <div className="p-2 space-y-3">
-                <div>
-                  <p className="text-[11px] text-[var(--text-muted)] mb-1.5">播放倍速</p>
-                  <div className="grid grid-cols-5 gap-1">
-                    {SPEEDS.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => setSpeed(s)}
-                        className={`py-1 rounded-lg text-[11px] cursor-pointer transition-colors ${
-                          speed === s ? "bg-[var(--accent)] text-[var(--accent-fg)] font-medium" : "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
-                        }`}
-                      >
-                        {s}x
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between text-[11px] mb-1.5">
-                    <span className="text-[var(--text-muted)]">睡眠定时</span>
-                    {sleepMinutes !== 0 && (
-                      <span className="text-[var(--accent)] font-medium tabular-nums">
-                        {sleepMinutes === -1
-                          ? "播完当前曲后停止"
-                          : `剩余 ${fmtTime(Math.ceil(sleepRemaining / 1000))}`}
-                      </span>
-                    )}
-                  </div>
-                  <div className="space-y-0.5">
-                    {SLEEPS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => { chooseSleep(opt.value); setPopover(null); }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
-                          sleepMinutes === opt.value
-                            ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                            : "hover:bg-[var(--bg-hover)]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <SpeedAndSleepPopover
+              speed={speed}
+              onSelectSpeed={setSpeed}
+              sleepMinutes={sleepMinutes}
+              sleepRemaining={sleepRemaining}
+              onSelectSleep={(val) => {
+                chooseSleep(val);
+                setPopover(null);
+              }}
+            />
           )}
         </div>
 
@@ -519,7 +521,9 @@ export function PlayerBar({
           aria-expanded={showQueue}
           onClick={() => setShowQueue(!showQueue)}
           className={`relative size-8 rounded-lg grid place-items-center cursor-pointer transition-colors ${
-            showQueue ? "text-[var(--accent)] bg-[var(--accent-soft)]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            showQueue
+              ? "text-[var(--accent)] bg-[var(--accent-soft)]"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           }`}
         >
           <ListMusic className="size-4" />
@@ -547,38 +551,15 @@ export function PlayerBar({
             {volume > 0 ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
           </button>
           {popover === "volume" && (
-            <div className="absolute bottom-full right-0 mb-2.5 w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
-              <div className="px-2 py-1.5 flex items-center gap-2">
-                <button
-                  type="button"
-                  title={volume > 0 ? "静音" : "恢复音量"}
-                  aria-label={volume > 0 ? "静音" : "恢复音量"}
-                  onClick={toggleMute}
-                  className="size-7 rounded-lg grid place-items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 transition-colors"
-                >
-                  {volume > 0 ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
-                </button>
-                <div className="fs-range-wrap flex-1 flex items-center">
-                  <input
-                    type="range"
-                    aria-label="音量"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={volume}
-                    onChange={(e) => setVolume(Number(e.target.value))}
-                    style={{
-                      background: `linear-gradient(to right, var(--text-primary) ${volume * 100}%, var(--border-strong) ${volume * 100}%)`,
-                    }}
-                    className="fs-range w-full h-1 rounded-full"
-                  />
-                </div>
-              </div>
-            </div>
+            <NarrowVolumePopover
+              volume={volume}
+              onToggleMute={toggleMute}
+              onChangeVolume={setVolume}
+            />
           )}
         </div>
 
-        {/* 音量 */}
+        {/* 桌面宽屏直出音量条 */}
         <div className="hidden lg:flex items-center gap-1.5 pl-0.5">
           <button
             type="button"

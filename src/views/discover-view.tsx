@@ -83,25 +83,48 @@ export function DiscoverView() {
     <div className="relative h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4 overflow-hidden">
       {/* 柔和封面顶部氛围光晕 */}
       {hero?.album?.picUrl && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden opacity-22 dark:opacity-18">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-64 overflow-hidden opacity-28 dark:opacity-22">
           <img
             src={coverImage(hero, 240)}
             alt=""
             aria-hidden="true"
-            className="w-full h-full object-cover blur-[80px] scale-125 saturate-150"
+            className="w-full h-full object-cover blur-[86px] scale-125 saturate-150"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--bg-base)]/70 to-[var(--bg-base)]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--stage-bg)]/65 to-transparent" />
         </div>
       )}
 
-      {/* 顶部标题 + 播放操作 */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">发现音乐</h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            全平台实时热榜与精选可播好歌 · 当前：{currentMeta.label}
-            {songs && songs.length > 0 ? `（${songs.length} 首）` : ""}
-          </p>
+      {/* 顶部沉浸式 Hero 横幅卡片 */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 backdrop-blur-xl px-4.5 py-3.5 shadow-xs">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="relative size-13 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-sm">
+            {hero?.album?.picUrl ? (
+              <img
+                src={coverImage(hero, 160)}
+                onError={fallbackCover}
+                alt=""
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full grid place-items-center text-[var(--accent)] bg-[var(--accent-soft)]">
+                <Music2 className="size-5" />
+              </div>
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold tracking-tight">发现音乐</h1>
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
+                {currentMeta.label}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+              {hero
+                ? `榜首热播：${hero.name} · ${hero.artists.map((a) => a.name).join(" / ")}`
+                : "全平台实时热榜与精选可播好歌"}
+              {songs && songs.length > 0 ? ` · 共 ${songs.length} 首` : ""}
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button

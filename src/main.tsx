@@ -1,8 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/app.css";
-import { App } from "./App";
-import { DesktopLyricsWindow } from "./components/desktop-lyrics";
 
 // 主动注销 v1.x 网页端遗留的旧版 Service Worker 并清理过期 Cache Storage，防止一直命中旧图标与旧静态资源
 if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
@@ -26,8 +24,23 @@ const isLyricsWindow =
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("window") === "lyrics";
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {isLyricsWindow ? <DesktopLyricsWindow /> : <App />}
-  </StrictMode>
-);
+async function bootstrap() {
+  const root = createRoot(document.getElementById("root")!);
+  if (isLyricsWindow) {
+    const { DesktopLyricsWindow } = await import("./components/desktop-lyrics");
+    root.render(
+      <StrictMode>
+        <DesktopLyricsWindow />
+      </StrictMode>
+    );
+  } else {
+    const { App } = await import("./App");
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+  }
+}
+
+void bootstrap();

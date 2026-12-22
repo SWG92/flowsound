@@ -85,7 +85,7 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
       onPointerUp={() => { dragRef.current = null; }}
       onPointerCancel={() => { dragRef.current = null; }}
       style={{ transform: `translate(calc(-50% + ${pos.x}px), ${pos.y}px)` }}
-      className={`group fixed left-1/2 bottom-[92px] z-[95] w-[min(660px,calc(100vw-32px))] rounded-2xl border border-white/15 bg-[#10121b]/82 text-white backdrop-blur-2xl shadow-[0_16px_48px_rgba(0,0,0,0.48)] px-5 py-2.5 select-none ${
+      className={`group fixed left-1/2 bottom-[96px] z-[95] w-[min(660px,calc(100vw-32px))] rounded-2xl border border-white/15 bg-[#10121b]/82 text-white backdrop-blur-2xl shadow-[0_16px_48px_rgba(0,0,0,0.48)] px-5 py-2.5 select-none ${
         locked ? "cursor-default" : "cursor-grab active:cursor-grabbing"
       }`}
     >

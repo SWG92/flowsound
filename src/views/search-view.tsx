@@ -202,30 +202,39 @@ export function SearchView() {
   }
 
   return (
-    <div className="h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <h1 className="text-xl font-bold truncate">「{query}」</h1>
-          {loading && <Loader2 className="size-4 animate-spin text-[var(--accent)]" />}
-          {failed.length > 0 && !loading && (
-            <div className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-              <span>{failed.map((p) => PLATFORMS[p]?.short ?? p).join("、")} 响应超时</span>
-              <button
-                type="button"
-                disabled={retrying}
-                onClick={() => void retryFailed()}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer"
-              >
-                <RotateCw className={`size-3 ${retrying ? "animate-spin" : ""}`} />
-                重试
-              </button>
+    <div className="h-full flex flex-col min-h-0 px-5 md:px-6 pt-4 pb-2 gap-3.5">
+      <div className="shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-gradient-to-r from-[var(--accent)]/10 via-[var(--bg-surface)] to-[var(--bg-surface)] px-4.5 py-3.5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="size-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] grid place-items-center shrink-0">
+              {loading ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}
             </div>
-          )}
-        </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-lg md:text-xl font-bold tracking-tight truncate">「{query}」</h1>
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                  {loading ? "聚合检索中…" : `共 ${allMerged.length} 首结果`}
+                </span>
+              </div>
+              {failed.length > 0 && !loading && (
+                <div className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] mt-0.5">
+                  <span>{failed.map((p) => PLATFORMS[p]?.short ?? p).join("、")} 响应超时</span>
+                  <button
+                    type="button"
+                    disabled={retrying}
+                    onClick={() => void retryFailed()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    <RotateCw className={`size-3 ${retrying ? "animate-spin" : ""}`} />
+                    重试
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
           {playableDisplayed.length > 0 && (
-            <>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => handlePlayAll(false)}
@@ -236,31 +245,31 @@ export function SearchView() {
               <button
                 type="button"
                 onClick={() => handlePlayAll(true)}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] cursor-pointer transition-all"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)]/85 border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] active:scale-[0.98] cursor-pointer transition-all"
               >
                 <Shuffle className="size-3.5" />随机
               </button>
-            </>
+            </div>
           )}
+        </div>
 
-          <div className="inline-flex items-center h-9 p-1 gap-0.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                aria-pressed={tab === t.id}
-                onClick={() => setTab(t.id)}
-                className={`h-7 px-3 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer ${
-                  tab === t.id
-                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/70"
-                }`}
-              >
-                {t.label}
-                {t.count > 0 && <span className={`ml-1 tabular-nums ${tab === t.id ? "opacity-85" : "opacity-55"}`}>{t.count}</span>}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={`h-7.5 px-3 rounded-lg text-xs font-medium shrink-0 transition-all duration-150 cursor-pointer border ${
+                tab === t.id
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-xs"
+                  : "bg-[var(--bg-elevated)]/55 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {t.label}
+              {t.count > 0 && <span className={`ml-1 tabular-nums ${tab === t.id ? "opacity-90" : "opacity-60"}`}>{t.count}</span>}
+            </button>
+          ))}
         </div>
       </div>
 
