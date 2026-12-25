@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Lock,
   LockOpen,
@@ -11,6 +11,7 @@ import {
   Type,
   Check,
 } from "lucide-react";
+import { interpolateAnchorLyricTime } from "@/lib/audio-transitions";
 import {
   getDesktopLyricsState,
   sendDesktopLyricsCommand,
@@ -25,11 +26,11 @@ import {
   LYRICS_SIZE_PRESETS,
   clampLyricsSize,
   loadFloatingLyricsPref,
-  lyricsTextStyle,
   normalizeLyricsColor,
   saveFloatingLyricsPref,
   type FloatingLyricsPref,
 } from "@/lib/floating-lyrics-pref";
+import { FloatingKaraokeText } from "./player/floating-karaoke-text";
 
 const INITIAL: DesktopLyricsPayload = {
   songName: "FlowSound",
@@ -124,9 +125,20 @@ export function DesktopLyricsWindow() {
     data.line ||
     (data.songName ? `${data.songName}${data.artist ? ` - ${data.artist}` : ""}` : "FlowSound");
   const secondary = data.trans || data.nextLine;
-  const textVisual = lyricsTextStyle(pref);
   const customHex = pref.color.startsWith("#") ? pref.color : "#ffffff";
   const panelOpen = !locked && panel !== null;
+
+  const getTime = useCallback(
+    () =>
+      interpolateAnchorLyricTime(
+        data.lyricTime,
+        data.sentAtMs,
+        Date.now(),
+        data.playing,
+        data.speed
+      ),
+    [data.lyricTime, data.sentAtMs, data.playing, data.speed]
+  );
 
   return (
     <div
@@ -352,12 +364,16 @@ export function DesktopLyricsWindow() {
       </div>
 
       {/* 主行歌词 */}
-      <p
-        className={`w-full text-center font-bold tracking-wide leading-tight truncate px-2 ${textVisual.className}`}
-        style={textVisual.style}
-      >
-        {primary}
-      </p>
+      <FloatingKaraokeText
+        key={`${data.songName}-${data.line}-${data.endTime ?? ""}`}
+        text={primary}
+        syllables={data.line ? data.syllables : undefined}
+        endTime={data.endTime}
+        playing={data.playing}
+        pref={pref}
+        getTime={getTime}
+        className="w-full text-center font-bold tracking-wide leading-tight truncate px-2 py-0.5"
+      />
 
       {/* 译文或下一句预览 */}
       {secondary && (

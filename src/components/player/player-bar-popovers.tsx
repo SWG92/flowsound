@@ -1,9 +1,17 @@
 import { Volume2, VolumeX } from "lucide-react";
 import { AUDIO_QUALITY, type AudioQuality } from "@/lib/constants";
 import { PLATFORMS } from "@/lib/platforms/types";
+import { usePlayerStore } from "@/lib/store";
 import type { MusicPlatform } from "@/lib/types";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+const CROSSFADE_PRESETS = [
+  { label: "关闭", value: 0 },
+  { label: "2s", value: 2 },
+  { label: "4s", value: 4 },
+  { label: "6s", value: 6 },
+  { label: "8s", value: 8 },
+] as const;
 const SLEEPS = [
   { label: "关闭定时", value: 0 },
   { label: "播完当前曲", value: -1 },
@@ -94,8 +102,14 @@ export function SpeedAndSleepPopover({
   sleepRemaining: number;
   onSelectSleep: (val: number) => void;
 }) {
+  const crossfadeSec = usePlayerStore((s) => s.crossfadeSec);
+  const setCrossfadeSec = usePlayerStore((s) => s.setCrossfadeSec);
+  const softFade = usePlayerStore((s) => s.softFade);
+  const setSoftFade = usePlayerStore((s) => s.setSoftFade);
+  const cfPct = Math.min(100, Math.max(0, (crossfadeSec / 8) * 100));
+
   return (
-    <div className="absolute bottom-full right-0 mb-2.5 w-60 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-2xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
+    <div className="absolute bottom-full right-0 mb-2.5 w-64 rounded-2xl border border-[var(--border-strong)] bg-[var(--modal-bg)] backdrop-blur-2xl shadow-[var(--shadow-elevated)] p-1.5 z-50">
       <div className="p-2 space-y-3">
         <div>
           <p className="text-[11px] text-[var(--text-muted)] mb-1.5">播放倍速</p>
@@ -116,7 +130,78 @@ export function SpeedAndSleepPopover({
             ))}
           </div>
         </div>
-        <div>
+
+        <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+          <div>
+            <div className="flex items-center justify-between text-[11px] mb-1.5">
+              <span className="text-[var(--text-muted)]">曲间交叉淡入淡出</span>
+              <span
+                className={`font-medium tabular-nums ${
+                  crossfadeSec > 0 ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+                }`}
+              >
+                {crossfadeSec > 0 ? `${crossfadeSec}s` : "关闭"}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1 mb-2">
+              {CROSSFADE_PRESETS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={crossfadeSec === opt.value}
+                  onClick={() => setCrossfadeSec(opt.value)}
+                  className={`py-1 rounded-lg text-[11px] tabular-nums cursor-pointer transition-colors ${
+                    crossfadeSec === opt.value
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] font-medium"
+                      : "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="fs-range-wrap flex items-center px-0.5">
+              <input
+                type="range"
+                aria-label="曲间交叉淡入淡出秒数"
+                min={0}
+                max={8}
+                step={1}
+                value={crossfadeSec}
+                onChange={(e) => setCrossfadeSec(Number(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--accent) ${cfPct}%, var(--border-strong) ${cfPct}%)`,
+                }}
+                className="fs-range w-full h-1 rounded-full"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={softFade}
+            aria-label="柔和暂停渐变"
+            onClick={() => setSoftFade(!softFade)}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-xs cursor-pointer transition-colors"
+          >
+            <span className="text-[var(--text-primary)]">柔和暂停渐变</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex w-8 h-4.5 rounded-full transition-colors duration-150 ${
+                softFade ? "bg-[var(--accent)]" : "bg-[var(--border-strong)]"
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 size-3.5 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                  softFade ? "translate-x-3.5" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+
+        <div className="pt-2.5 border-t border-[var(--border-subtle)]">
           <div className="flex items-center justify-between text-[11px] mb-1.5">
             <span className="text-[var(--text-muted)]">睡眠定时</span>
             {sleepMinutes !== 0 && (

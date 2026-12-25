@@ -40,6 +40,8 @@ export const STORAGE_KEYS = {
   playCounts: "flowsound_play_counts",
   lyricTrans: "flowsound_lyric_trans",
   lyricOffsets: "flowsound_lyric_offsets",
+  crossfadeSec: "flowsound_crossfade_sec",
+  softFade: "flowsound_soft_fade",
   blacklist: "flowsound_blacklist",
   blacklistSongs: "flowsound_blacklist_songs",
 } as const;
@@ -50,6 +52,6 @@ export const MAX_SEARCH_HISTORY = 20;
 
 export const APP_INFO = {
   name: "FlowSound",
-  version: "2.12.0",
+  version: "2.13.0",
   tech: "Tauri v2 (Rust) + Vite + React 19",
 } as const;

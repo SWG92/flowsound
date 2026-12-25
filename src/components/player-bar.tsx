@@ -263,9 +263,17 @@ export function PlayerBar({
                         <span key={`${a.id}-${a.name}-${idx}`}>
                           {idx > 0 && " / "}
                           <span
-                            title={`搜索歌手：${a.name}`}
+                            title={`查看歌手：${a.name}`}
                             onClick={() => {
-                              if (a.name.trim()) navigate("search", { query: a.name.trim() });
+                              if (a.name.trim()) {
+                                navigate("artist", {
+                                  artist: {
+                                    id: !currentSong.platform || currentSong.platform === "netease" ? a.id : 0,
+                                    name: a.name.trim(),
+                                    picUrl: a.picUrl,
+                                  },
+                                });
+                              }
                             }}
                             className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 cursor-pointer transition-colors"
                           >
@@ -287,8 +295,19 @@ export function PlayerBar({
                   </button>
                 ) : currentSong.album?.name && currentSong.album.name !== currentSong.name ? (
                   <span
-                    title={`搜索专辑：${currentSong.album.name}`}
-                    onClick={() => navigate("search", { query: currentSong.album.name.trim() })}
+                    title={`查看专辑：${currentSong.album.name}`}
+                    onClick={() => {
+                      if (currentSong.album.name.trim()) {
+                        navigate("album", {
+                          album: {
+                            id: !currentSong.platform || currentSong.platform === "netease" ? currentSong.album.id : 0,
+                            name: currentSong.album.name.trim(),
+                            artist: currentSong.artists?.[0]?.name?.trim() || "",
+                            picUrl: currentSong.album.picUrl,
+                          },
+                        });
+                      }
+                    }}
                     className="hidden xl:inline-block min-w-0 flex-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] truncate cursor-pointer transition-colors"
                   >
                     · {currentSong.album.name}

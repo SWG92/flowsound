@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -8,10 +8,11 @@ use tokio::sync::RwLock;
 
 use crate::lyrics_parser::{parse_lrc, parse_yrc};
 use crate::models::{
-    Album, Artist, LyricLine, SearchResult, Song, SourcesConfig, SuggestArtist, SuggestResult,
-    SuggestSong,
+    Album, AlbumDetail, Artist, ArtistAlbumSummary, ArtistDetail, CloudPlaylistDetail,
+    CloudPlaylistSummary, LyricLine, SearchResult, Song, SourcesConfig, SuggestArtist,
+    SuggestResult, SuggestSong, TopPlaylistsResp,
 };
-use crate::providers::{bitrate_for, clean_https, UA};
+use crate::providers::{bitrate_for, clean_https, normalize_artist, normalize_title, UA};
 
 static VERIFIED_NETEASE_URLS: OnceLock<RwLock<HashMap<i64, (Instant, String)>>> = OnceLock::new();
 const VERIFIED_URL_TTL: Duration = Duration::from_secs(600);
@@ -605,6 +606,742 @@ pub async fn netease_comments(
     let url =
         format!("https://music.163.com/api/v1/resource/comments/R_SO_4_{song_id}?limit=30&offset=0");
     fetch_netease(client, &url, &cfg.netease_cookie).await
+}
+
+/// 专辑曲目专用批量预热：预热免费直链缓存但严格保持专辑原始 1..N 曲序且绝不丢弃任何曲目。
+async fn warm_netease_preserve_order(
+    client: &reqwest::Client,
+    mut tracks: Vec<Song>,
+    cfg: &SourcesConfig,
+) -> Vec<Song> {
+    for s in &mut tracks {
+        s.fee = Some(0);
+    }
+    if tracks.is_empty() || !cfg.custom_source_url.trim().is_empty() {
+        return tracks;
+    }
+
+    let has_cookie = !cfg.netease_cookie.trim().is_empty();
+    let br = if has_cookie { "320000" } else { "128000" };
+    let mut verified_map: HashMap<i64, String> = HashMap::new();
+
+    for chunk in tracks.chunks(200) {
+        let ids: Vec<String> = chunk.iter().map(|s| s.id.to_string()).collect();
+        let url = format!(
+            "https://music.163.com/api/song/enhance/player/url?ids=[{}]&br={br}",
+            ids.join(",")
+        );
+        let resp = tokio::time::timeout(
+            Duration::from_millis(2400),
+            fetch_netease(client, &url, &cfg.netease_cookie),
+        )
+        .await;
+        let Ok(Ok(data)) = resp else {
+            continue;
+        };
+        let Some(arr) = data.get("data").and_then(|d| d.as_array()) else {
+            continue;
+        };
+        for item in arr {
+            let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+                continue;
+            };
+            let is_trial = item
+                .get("freeTrialInfo")
+                .map(|v| !v.is_null())
+                .unwrap_or(false);
+            if is_trial {
+                continue;
+            }
+            if let Some(u) = item.get("url").and_then(|u| u.as_str()) {
+                if !u.is_empty() {
+                    verified_map.insert(id, clean_https(u));
+                }
+            }
+        }
+    }
+
+    if !verified_map.is_empty() {
+        let now = Instant::now();
+        let mut cache = verified_netease_urls().write().await;
+        if cache.len() > 800 {
+            cache.retain(|_, (at, _)| at.elapsed() < VERIFIED_URL_TTL);
+        }
+        for (id, u) in &verified_map {
+            cache.insert(*id, (now, u.clone()));
+        }
+    }
+
+    tracks
+}
+
+pub async fn netease_artist_detail(
+    client: &reqwest::Client,
+    id: Option<&str>,
+    name: Option<&str>,
+    cfg: &SourcesConfig,
+) -> Result<ArtistDetail, String> {
+    let raw_id = id.unwrap_or("").trim();
+    let raw_name = name.unwrap_or("").trim();
+
+    let mut artist_id = if is_numeric_id(raw_id) && raw_id != "0" {
+        raw_id.to_string()
+    } else {
+        String::new()
+    };
+
+    if artist_id.is_empty() && !raw_name.is_empty() {
+        let search_url = format!(
+            "https://music.163.com/api/cloudsearch/pc?s={}&type=100&offset=0&limit=4",
+            urlencoding::encode(raw_name)
+        );
+        if let Ok(search_data) = fetch_netease(client, &search_url, &cfg.netease_cookie).await {
+            if let Some(list) = search_data
+                .get("result")
+                .and_then(|r| r.get("artists"))
+                .and_then(|a| a.as_array())
+            {
+                let target_norm = normalize_artist(raw_name);
+                let matched = list
+                    .iter()
+                    .find(|a| {
+                        a.get("name")
+                            .and_then(|n| n.as_str())
+                            .map(|n| !target_norm.is_empty() && normalize_artist(n) == target_norm)
+                            .unwrap_or(false)
+                    })
+                    .or_else(|| list.first());
+                if let Some(found_id) = matched
+                    .and_then(|a| a.get("id"))
+                    .and_then(|v| v.as_i64())
+                    .filter(|&n| n > 0)
+                {
+                    artist_id = found_id.to_string();
+                }
+            }
+        }
+    }
+
+    let build_fallback_artist = |fallback_name: String| async move {
+        let search = netease_search(client, &fallback_name, 1, 30, cfg)
+            .await
+            .unwrap_or(SearchResult {
+                songs: vec![],
+                total: 0,
+                has_more: false,
+                limited: None,
+            });
+        let hot_songs = search.songs;
+        let mut albums = Vec::new();
+        let mut seen_albums = HashSet::new();
+        for s in &hot_songs {
+            if s.album.id > 0 && !s.album.name.is_empty() && seen_albums.insert(s.album.id) {
+                albums.push(ArtistAlbumSummary {
+                    id: s.album.id,
+                    name: s.album.name.clone(),
+                    pic_url: s.album.pic_url.clone(),
+                    publish_time: None,
+                    size: None,
+                    sub_type: None,
+                });
+                if albums.len() >= 24 {
+                    break;
+                }
+            }
+        }
+        let pic_url = hot_songs
+            .first()
+            .map(|s| s.album.pic_url.clone())
+            .unwrap_or_default();
+        let music_size = hot_songs.len() as i64;
+        let album_size = albums.len() as i64;
+        ArtistDetail {
+            id: 0,
+            name: fallback_name,
+            alias: vec![],
+            pic_url,
+            brief_desc: String::new(),
+            music_size,
+            album_size,
+            hot_songs,
+            albums,
+        }
+    };
+
+    if artist_id.is_empty() {
+        if !raw_name.is_empty() {
+            return Ok(build_fallback_artist(raw_name.to_string()).await);
+        }
+        return Err("缺少歌手 ID 或名称".to_string());
+    }
+
+    let artist_url = format!("https://music.163.com/api/v1/artist/{artist_id}");
+    let data = match fetch_netease(client, &artist_url, &cfg.netease_cookie).await {
+        Ok(d) => d,
+        Err(e) => {
+            if !raw_name.is_empty() {
+                return Ok(build_fallback_artist(raw_name.to_string()).await);
+            }
+            return Err(e);
+        }
+    };
+
+    let ar = data.get("artist").cloned().unwrap_or(Value::Null);
+    let ar_num_id = ar
+        .get("id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| artist_id.parse::<i64>().unwrap_or(0));
+    let ar_name = ar
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if raw_name.is_empty() { "未知歌手" } else { raw_name })
+        .to_string();
+
+    let raw_hot_songs: Vec<Song> = data
+        .get("hotSongs")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| parse_netease_track(item, true))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let album_search_url = format!(
+        "https://music.163.com/api/cloudsearch/pc?s={}&type=10&offset=0&limit=20",
+        urlencoding::encode(&ar_name)
+    );
+
+    let (hot_songs, album_search_res) = tokio::join!(
+        warm_and_prioritize_netease(client, raw_hot_songs, cfg),
+        fetch_netease(client, &album_search_url, &cfg.netease_cookie)
+    );
+
+    let mut albums: Vec<ArtistAlbumSummary> = Vec::new();
+    let mut seen_albums: HashSet<i64> = HashSet::new();
+    let ar_norm = normalize_artist(&ar_name);
+
+    if let Ok(album_data) = album_search_res {
+        if let Some(arr) = album_data
+            .get("result")
+            .and_then(|r| r.get("albums"))
+            .and_then(|a| a.as_array())
+        {
+            for alb in arr {
+                let alb_id = alb.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let alb_name = alb
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if alb_id <= 0 || alb_name.is_empty() {
+                    continue;
+                }
+                let owner_id = alb
+                    .get("artist")
+                    .and_then(|a| a.get("id"))
+                    .and_then(|v| v.as_i64())
+                    .or_else(|| {
+                        alb.get("artists")
+                            .and_then(|a| a.as_array())
+                            .and_then(|a| a.first())
+                            .and_then(|x| x.get("id"))
+                            .and_then(|v| v.as_i64())
+                    })
+                    .unwrap_or(0);
+                let owner_name = alb
+                    .get("artist")
+                    .and_then(|a| a.get("name"))
+                    .and_then(|v| v.as_str())
+                    .or_else(|| {
+                        alb.get("artists")
+                            .and_then(|a| a.as_array())
+                            .and_then(|a| a.first())
+                            .and_then(|x| x.get("name"))
+                            .and_then(|v| v.as_str())
+                    })
+                    .unwrap_or("");
+
+                let owner_matches = if ar_num_id > 0 && owner_id > 0 {
+                    owner_id == ar_num_id
+                        || (!owner_name.is_empty()
+                            && !ar_norm.is_empty()
+                            && normalize_artist(owner_name) == ar_norm)
+                } else if !owner_name.is_empty() && !ar_norm.is_empty() {
+                    normalize_artist(owner_name) == ar_norm
+                } else {
+                    true
+                };
+
+                if !owner_matches || !seen_albums.insert(alb_id) {
+                    continue;
+                }
+
+                albums.push(ArtistAlbumSummary {
+                    id: alb_id,
+                    name: alb_name.to_string(),
+                    pic_url: alb
+                        .get("picUrl")
+                        .and_then(|v| v.as_str())
+                        .map(clean_https)
+                        .unwrap_or_default(),
+                    publish_time: alb
+                        .get("publishTime")
+                        .and_then(|v| v.as_i64())
+                        .filter(|&t| t > 0),
+                    size: alb.get("size").and_then(|v| v.as_i64()).filter(|&n| n > 0),
+                    sub_type: alb
+                        .get("subType")
+                        .or_else(|| alb.get("type"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned),
+                });
+            }
+        }
+    }
+
+    for s in &hot_songs {
+        if s.album.id > 0 && !s.album.name.is_empty() && seen_albums.insert(s.album.id) {
+            albums.push(ArtistAlbumSummary {
+                id: s.album.id,
+                name: s.album.name.clone(),
+                pic_url: s.album.pic_url.clone(),
+                publish_time: None,
+                size: None,
+                sub_type: None,
+            });
+        }
+    }
+    albums.truncate(24);
+
+    let alias = ar
+        .get("alias")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let pic_url = ar
+        .get("picUrl")
+        .or_else(|| ar.get("img1v1Url"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(clean_https)
+        .or_else(|| hot_songs.first().map(|s| s.album.pic_url.clone()))
+        .unwrap_or_default();
+
+    let brief_desc = ar
+        .get("briefDesc")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let music_size = ar
+        .get("musicSize")
+        .and_then(|v| v.as_i64())
+        .filter(|&n| n > 0)
+        .unwrap_or(hot_songs.len() as i64);
+    let album_size = ar
+        .get("albumSize")
+        .and_then(|v| v.as_i64())
+        .filter(|&n| n > 0)
+        .unwrap_or(albums.len() as i64);
+
+    Ok(ArtistDetail {
+        id: ar_num_id,
+        name: ar_name,
+        alias,
+        pic_url,
+        brief_desc,
+        music_size,
+        album_size,
+        hot_songs,
+        albums,
+    })
+}
+
+pub async fn netease_album_detail(
+    client: &reqwest::Client,
+    id: Option<&str>,
+    name: Option<&str>,
+    artist: Option<&str>,
+    cfg: &SourcesConfig,
+) -> Result<AlbumDetail, String> {
+    let raw_id = id.unwrap_or("").trim();
+    let raw_name = name.unwrap_or("").trim();
+    let raw_artist = artist.unwrap_or("").trim();
+
+    let mut album_id = if is_numeric_id(raw_id) && raw_id != "0" {
+        raw_id.to_string()
+    } else {
+        String::new()
+    };
+
+    if album_id.is_empty() && !raw_name.is_empty() {
+        let query = format!("{raw_name} {raw_artist}").trim().to_string();
+        let search_url = format!(
+            "https://music.163.com/api/cloudsearch/pc?s={}&type=10&offset=0&limit=6",
+            urlencoding::encode(&query)
+        );
+        if let Ok(search_data) = fetch_netease(client, &search_url, &cfg.netease_cookie).await {
+            if let Some(list) = search_data
+                .get("result")
+                .and_then(|r| r.get("albums"))
+                .and_then(|a| a.as_array())
+            {
+                let name_norm = normalize_title(raw_name);
+                let artist_norm = normalize_artist(raw_artist);
+                let exact_both = list.iter().find(|a| {
+                    let an = a
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(normalize_title)
+                        .unwrap_or_default();
+                    let ar = a
+                        .get("artist")
+                        .and_then(|ar| ar.get("name"))
+                        .and_then(|v| v.as_str())
+                        .map(normalize_artist)
+                        .unwrap_or_default();
+                    !name_norm.is_empty()
+                        && an == name_norm
+                        && (artist_norm.is_empty() || ar == artist_norm)
+                });
+                let exact_name = || {
+                    list.iter().find(|a| {
+                        a.get("name")
+                            .and_then(|v| v.as_str())
+                            .map(|s| !name_norm.is_empty() && normalize_title(s) == name_norm)
+                            .unwrap_or(false)
+                    })
+                };
+                if let Some(found_id) = exact_both
+                    .or_else(exact_name)
+                    .or_else(|| list.first())
+                    .and_then(|a| a.get("id"))
+                    .and_then(|v| v.as_i64())
+                    .filter(|&n| n > 0)
+                {
+                    album_id = found_id.to_string();
+                }
+            }
+        }
+    }
+
+    if album_id.is_empty() {
+        return Err("缺少专辑 ID 或名称".to_string());
+    }
+
+    let url = format!("https://music.163.com/api/v1/album/{album_id}");
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let alb = data.get("album").cloned().unwrap_or(Value::Null);
+
+    let alb_num_id = alb
+        .get("id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| album_id.parse::<i64>().unwrap_or(0));
+    let alb_name = alb
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if raw_name.is_empty() { "未知专辑" } else { raw_name })
+        .to_string();
+    let alb_pic = alb
+        .get("picUrl")
+        .and_then(|v| v.as_str())
+        .map(clean_https)
+        .unwrap_or_default();
+
+    let artist_id = alb
+        .get("artist")
+        .and_then(|a| a.get("id"))
+        .and_then(|v| v.as_i64())
+        .or_else(|| {
+            alb.get("artists")
+                .and_then(|a| a.as_array())
+                .and_then(|a| a.first())
+                .and_then(|x| x.get("id"))
+                .and_then(|v| v.as_i64())
+        })
+        .unwrap_or(0);
+    let artist_name = alb
+        .get("artist")
+        .and_then(|a| a.get("name"))
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            alb.get("artists")
+                .and_then(|a| a.as_array())
+                .and_then(|a| a.first())
+                .and_then(|x| x.get("name"))
+                .and_then(|v| v.as_str())
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_artist)
+        .to_string();
+
+    let publish_time = alb.get("publishTime").and_then(|v| v.as_i64()).unwrap_or(0);
+    let company = alb
+        .get("company")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let sub_type = alb
+        .get("subType")
+        .or_else(|| alb.get("type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let description = alb
+        .get("description")
+        .or_else(|| alb.get("briefDesc"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let raw_songs: Vec<Song> = data
+        .get("songs")
+        .and_then(|s| s.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| {
+                    let mut track = parse_netease_track(v, true)?;
+                    if track.album.id == 0 {
+                        track.album.id = alb_num_id;
+                    }
+                    if track.album.name.is_empty() {
+                        track.album.name = alb_name.clone();
+                    }
+                    if track.album.pic_url.is_empty() {
+                        track.album.pic_url = alb_pic.clone();
+                    }
+                    Some(track)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let songs = warm_netease_preserve_order(client, raw_songs, cfg).await;
+
+    Ok(AlbumDetail {
+        id: alb_num_id,
+        name: alb_name,
+        pic_url: alb_pic,
+        artist_id,
+        artist_name,
+        publish_time,
+        company,
+        sub_type,
+        description,
+        songs,
+    })
+}
+
+fn clean_netease_cover(url: &str) -> String {
+    let s = clean_https(url);
+    if s.contains("music.126.net/") {
+        s.split('?').next().unwrap_or(&s).to_string()
+    } else {
+        s
+    }
+}
+
+pub async fn netease_top_playlists(
+    client: &reqwest::Client,
+    cat: &str,
+    page: i64,
+    limit: i64,
+    cfg: &SourcesConfig,
+) -> Result<TopPlaylistsResp, String> {
+    let clean_cat = {
+        let trimmed = cat.trim();
+        if trimmed.is_empty() {
+            "全部"
+        } else {
+            trimmed
+        }
+    };
+    let safe_limit = limit.clamp(1, 48);
+    let offset = (page - 1).max(0) * safe_limit;
+    let url = format!(
+        "https://music.163.com/api/playlist/list?cat={}&order=hot&offset={}&limit={}",
+        urlencoding::encode(clean_cat),
+        offset,
+        safe_limit
+    );
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let playlists: Vec<CloudPlaylistSummary> = data
+        .get("playlists")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let id = p
+                        .get("id")
+                        .and_then(|v| {
+                            v.as_i64()
+                                .map(|n| n.to_string())
+                                .or_else(|| v.as_str().map(ToOwned::to_owned))
+                        })
+                        .filter(|s| !s.is_empty())?;
+                    let name = p
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    let cover_url = p
+                        .get("coverImgUrl")
+                        .and_then(|v| v.as_str())
+                        .map(clean_netease_cover)
+                        .unwrap_or_default();
+                    let play_count = p.get("playCount").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let track_count = p.get("trackCount").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let creator = p
+                        .get("creator")
+                        .and_then(|c| c.get("nickname"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let description = p
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let tags = p
+                        .get("tags")
+                        .and_then(|v| v.as_array())
+                        .map(|t| {
+                            t.iter()
+                                .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(CloudPlaylistSummary {
+                        id,
+                        name,
+                        cover_url,
+                        play_count,
+                        track_count,
+                        creator,
+                        description,
+                        tags,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let total = data.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
+    let more = data.get("more").and_then(|v| v.as_bool()).unwrap_or(false);
+    let has_more = more || (total > 0 && offset + (playlists.len() as i64) < total);
+
+    Ok(TopPlaylistsResp {
+        playlists,
+        has_more,
+    })
+}
+
+pub async fn netease_playlist_full(
+    client: &reqwest::Client,
+    list_id: &str,
+    cfg: &SourcesConfig,
+) -> Result<CloudPlaylistDetail, String> {
+    let clean_id = list_id.trim();
+    if !is_numeric_id(clean_id) {
+        return Err("无效的歌单 ID".to_string());
+    }
+    let url = format!("https://music.163.com/api/v6/playlist/detail?id={clean_id}&n=200");
+    let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
+    let pl = data.get("playlist").ok_or("未找到对应歌单")?;
+
+    let raw_tracks: Vec<Song> = pl
+        .get("tracks")
+        .and_then(|t| t.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| parse_netease_track(v, true))
+                .collect()
+        })
+        .unwrap_or_default();
+    let tracks = warm_and_prioritize_netease(client, raw_tracks, cfg).await;
+
+    let id = pl
+        .get("id")
+        .and_then(|v| {
+            v.as_i64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(ToOwned::to_owned))
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| clean_id.to_string());
+    let name = pl
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("精选歌单")
+        .to_string();
+    let cover_url = pl
+        .get("coverImgUrl")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(clean_netease_cover)
+        .or_else(|| tracks.first().map(|s| s.album.pic_url.clone()))
+        .unwrap_or_default();
+    let play_count = pl.get("playCount").and_then(|v| v.as_i64()).unwrap_or(0);
+    let track_count = pl
+        .get("trackCount")
+        .and_then(|v| v.as_i64())
+        .filter(|&n| n > 0)
+        .unwrap_or(tracks.len() as i64);
+    let creator = pl
+        .get("creator")
+        .and_then(|c| c.get("nickname"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("FlowSound 精选")
+        .to_string();
+    let description = pl
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let tags = pl
+        .get("tags")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(CloudPlaylistDetail {
+        id,
+        name,
+        cover_url,
+        play_count,
+        track_count,
+        creator,
+        description,
+        tags,
+        tracks,
+    })
 }
 
 pub async fn netease_artist(

@@ -116,3 +116,95 @@ pub struct SuggestResult {
     pub artists: Vec<SuggestArtist>,
     pub songs: Vec<SuggestSong>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPlaylistSummary {
+    pub id: String,
+    pub name: String,
+    pub cover_url: String,
+    pub play_count: i64,
+    pub track_count: i64,
+    pub creator: String,
+    pub description: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPlaylistDetail {
+    pub id: String,
+    pub name: String,
+    pub cover_url: String,
+    pub play_count: i64,
+    pub track_count: i64,
+    pub creator: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    pub tracks: Vec<Song>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopPlaylistsResp {
+    pub playlists: Vec<CloudPlaylistSummary>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistAlbumSummary {
+    pub id: i64,
+    pub name: String,
+    pub pic_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publish_time: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistDetail {
+    pub id: i64,
+    pub name: String,
+    pub alias: Vec<String>,
+    pub pic_url: String,
+    pub brief_desc: String,
+    pub music_size: i64,
+    pub album_size: i64,
+    pub hot_songs: Vec<Song>,
+    pub albums: Vec<ArtistAlbumSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumDetail {
+    pub id: i64,
+    pub name: String,
+    pub pic_url: String,
+    pub artist_id: i64,
+    pub artist_name: String,
+    pub publish_time: i64,
+    pub company: String,
+    pub sub_type: String,
+    pub description: String,
+    pub songs: Vec<Song>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryStorageInfo {
+    pub engine: String,
+    pub db_path: String,
+    pub db_size_bytes: u64,
+    pub favorites_count: usize,
+    pub playlists_count: usize,
+    pub playlist_tracks_count: usize,
+    pub history_count: usize,
+    pub revision: i64,
+    pub updated_at: i64,
+    pub migrated_from: Option<String>,
+}

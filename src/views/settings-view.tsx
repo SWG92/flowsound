@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Globe,
-  KeyRound,
-  HardDrive,
-  Palette,
+  AudioWaveform,
+  Check,
   Database,
   Download,
-  Upload,
   Eye,
   EyeOff,
-  Check,
-  Loader2,
-  Trash2,
   FolderOpen,
+  Globe,
+  HardDrive,
   Keyboard,
+  KeyRound,
+  Loader2,
+  Palette,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
@@ -21,6 +22,7 @@ import { APP_INFO, MAX_HISTORY, PERFORMANCE_KEY } from "@/lib/constants";
 import {
   clearMemoryCaches,
   getAppVersion,
+  getLibraryStorageInfo,
   isTauri,
   openDownloadsFolder,
   pickLocalFolder,
@@ -29,7 +31,7 @@ import {
 import { applyMerge, BackupError, exportBackup, parseBackup, previewMerge, readLibrary } from "@/lib/library-backup";
 import { scheduleDesktopLibrarySave } from "@/lib/desktop-library";
 import { SourceHealthCard } from "@/components/source-health-card";
-import type { AccentPreset } from "@/lib/types";
+import type { AccentPreset, LibraryStorageInfo } from "@/lib/types";
 
 const ACCENTS: { id: AccentPreset; label: string; color: string }[] = [
   { id: "rose", label: "绯红", color: "#fa2d48" },
@@ -37,6 +39,21 @@ const ACCENTS: { id: AccentPreset; label: string; color: string }[] = [
   { id: "amber", label: "琥珀", color: "#f59e0b" },
   { id: "violet", label: "鸢尾", color: "#8b5cf6" },
 ];
+
+const CROSSFADE_PRESETS: { sec: number; label: string }[] = [
+  { sec: 0, label: "关闭" },
+  { sec: 2, label: "2s" },
+  { sec: 3, label: "3s" },
+  { sec: 5, label: "5s" },
+  { sec: 8, label: "8s" },
+];
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 interface SettingsViewProps {
   floatingLyricsOn?: boolean;
@@ -56,6 +73,12 @@ export function SettingsView({
   const setTheme = usePlayerStore((s) => s.setTheme);
   const accent = usePlayerStore((s) => s.accent);
   const setAccent = usePlayerStore((s) => s.setAccent);
+  const crossfadeSec = usePlayerStore((s) => s.crossfadeSec);
+  const setCrossfadeSec = usePlayerStore((s) => s.setCrossfadeSec);
+  const softFade = usePlayerStore((s) => s.softFade);
+  const setSoftFade = usePlayerStore((s) => s.setSoftFade);
+  const favCount = usePlayerStore((s) => s.favoriteSongs.length);
+  const playlistCount = usePlayerStore((s) => s.playlists.length);
   const refreshLibrary = usePlayerStore((s) => s.refreshLibraryFromStorage);
   const showToast = useToastStore((s) => s.showToast);
 
@@ -65,6 +88,7 @@ export function SettingsView({
   const [showCookies, setShowCookies] = useState(false);
   const [testing, setTesting] = useState(false);
   const [version, setVersion] = useState<string>(APP_INFO.version);
+  const [storageInfo, setStorageInfo] = useState<LibraryStorageInfo | null>(null);
   const [perfOn, setPerfOn] = useState(() => {
     try { return localStorage.getItem(PERFORMANCE_KEY) === "1"; } catch { return false; }
   });
@@ -79,6 +103,16 @@ export function SettingsView({
   useEffect(() => {
     void getAppVersion().then(setVersion).catch(() => {});
   }, []);
+
+  const refreshStorageInfo = useCallback(() => {
+    void getLibraryStorageInfo()
+      .then(setStorageInfo)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshStorageInfo();
+  }, [refreshStorageInfo, favCount, playlistCount]);
 
   const saveSourceSettings = async () => {
     await updateSourcesConfig({
@@ -142,11 +176,14 @@ export function SettingsView({
       applyMerge(localStorage, local, merged.data);
       refreshLibrary();
       scheduleDesktopLibrarySave();
+      setTimeout(refreshStorageInfo, 300);
       showToast("已增量合并到本机音乐库", "success");
     } catch (e) {
       showToast(e instanceof BackupError ? e.message : "导入失败，请检查 JSON 备份文件", "error");
     }
   };
+
+  const crossfadePct = Math.max(0, Math.min(100, (crossfadeSec / 8) * 100));
 
   return (
     <div className="h-full overflow-y-auto px-5 md:px-6 py-4">
@@ -155,7 +192,7 @@ export function SettingsView({
           <div>
             <h1 className="text-xl font-bold tracking-tight">音源与设置</h1>
             <p className="text-xs text-[var(--text-secondary)] mt-1">
-              配置外部音源、本机平台 Cookie、本地曲库与界面外观
+              配置外部音源、本机平台 Cookie、播放听感与界面外观
             </p>
           </div>
           <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums shrink-0">
@@ -342,6 +379,86 @@ export function SettingsView({
           )}
         </section>
 
+        {/* 3.5 播放与听感 */}
+        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
+            <AudioWaveform className="size-3.5 text-[var(--accent)]" />播放与听感
+          </h2>
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-medium">曲间交叉淡入淡出（Crossfade）</p>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] tabular-nums">
+                    {crossfadeSec === 0 ? "已关闭" : `${crossfadeSec} 秒`}
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  曲末自动等功率平滑混音过渡到下一首
+                </p>
+              </div>
+
+              <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                {CROSSFADE_PRESETS.map((opt) => (
+                  <button
+                    key={opt.sec}
+                    type="button"
+                    aria-pressed={crossfadeSec === opt.sec}
+                    onClick={() => setCrossfadeSec(opt.sec)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium tabular-nums cursor-pointer transition-colors ${
+                      crossfadeSec === opt.sec
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="fs-range-wrap flex items-center gap-3 pt-0.5">
+              <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">0s</span>
+              <input
+                type="range"
+                aria-label="曲间交叉淡入淡出时长"
+                min={0}
+                max={8}
+                step={1}
+                value={crossfadeSec}
+                onChange={(e) => setCrossfadeSec(Number(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--accent) ${crossfadePct}%, var(--border-strong) ${crossfadePct}%)`,
+                }}
+                className="fs-range flex-1 h-1 rounded-full"
+              />
+              <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">8s</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-3 border-t border-[var(--border-subtle)]">
+            <div>
+              <p className="text-sm font-medium">暂停与恢复柔和渐变</p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                暂停 180ms 渐隐、恢复 220ms 渐显，消除耳机爆音与突兀断音
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="暂停与恢复柔和渐变"
+              aria-checked={softFade}
+              onClick={() => setSoftFade(!softFade)}
+              className={`h-6 w-10 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                softFade ? "bg-[var(--accent)]" : "bg-[var(--bg-active)]"
+              }`}
+            >
+              <span className={`block size-5 rounded-full bg-white shadow transition-transform ${softFade ? "translate-x-4" : ""}`} />
+            </button>
+          </div>
+        </section>
+
         {/* 4. 外观与沉浸 */}
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
@@ -453,9 +570,39 @@ export function SettingsView({
 
         {/* 5. 备份与桌面壳 */}
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
-            <Database className="size-3.5 text-[var(--accent)]" />数据与桌面版
-          </h2>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
+              <Database className="size-3.5 text-[var(--accent)]" />数据与桌面版
+            </h2>
+            {storageInfo && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] tabular-nums">
+                <span className="size-1.5 rounded-full bg-[var(--accent)]" />
+                {storageInfo.engine === "sqlite" ? "SQLite (WAL)" : "LocalStorage"}
+                <span className="opacity-75">· rev #{storageInfo.revision}</span>
+              </span>
+            )}
+          </div>
+
+          {storageInfo && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3.5 py-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[var(--text-primary)]">
+                  {storageInfo.engine === "sqlite" ? "SQLite (WAL) 本机统一存储引擎" : "浏览器 LocalStorage 存储引擎"}
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {formatBytes(storageInfo.dbSizeBytes)}
+                </span>
+              </div>
+              <p className="text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                收藏 {storageInfo.favoritesCount} 首 · 歌单 {storageInfo.playlistsCount} 个（共 {storageInfo.playlistTracksCount} 首） · 历史 {storageInfo.historyCount} 首
+              </p>
+              {storageInfo.dbPath && (
+                <p className="text-[11px] text-[var(--text-muted)] truncate" title={storageInfo.dbPath}>
+                  {storageInfo.dbPath}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-4">
             <div>

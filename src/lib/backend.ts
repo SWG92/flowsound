@@ -1,6 +1,13 @@
 import type {
+  AlbumDetail,
+  AlbumTarget,
+  ArtistDetail,
+  ArtistTarget,
+  CloudPlaylistDetail,
+  CloudPlaylistSummary,
   DownloadedRecord,
   DownloadsSummary,
+  LibraryStorageInfo,
   LyricLine,
   MusicPlatform,
   PlatformHealthSnapshot,
@@ -76,6 +83,11 @@ export interface DesktopLyricsPayload {
   line: string;
   trans: string;
   nextLine: string;
+  syllables?: { time: number; duration?: number; text: string }[];
+  endTime?: number;
+  lyricTime?: number;
+  sentAtMs?: number;
+  speed?: number;
 }
 
 export interface DesktopLyricsState {
@@ -149,6 +161,56 @@ export async function readDiskLibrary(): Promise<Record<string, string> | null> 
 export async function writeDiskLibrary(payload: Record<string, string>): Promise<boolean> {
   if (!isTauri()) return false;
   return tauriInvoke<boolean>("write_library", { payload });
+}
+
+export async function getLibraryStorageInfo(): Promise<LibraryStorageInfo> {
+  if (!isTauri()) {
+    let bytes = 0;
+    let favs = 0;
+    let pls = 0;
+    let plTracks = 0;
+    let hist = 0;
+    let rev = 0;
+    let updatedAt = 0;
+    try {
+      for (const k of [
+        "flowsound_playlists",
+        "flowsound_favorite_songs",
+        "flowsound_blacklist",
+        "flowsound_blacklist_songs",
+        "flowsound_history",
+        "flowsound_play_counts",
+        "flowsound_library_meta",
+      ]) {
+        bytes += (localStorage.getItem(k) || "").length * 2;
+      }
+      favs = JSON.parse(localStorage.getItem("flowsound_favorite_songs") || "[]").length || 0;
+      const parsedPls = JSON.parse(localStorage.getItem("flowsound_playlists") || "[]");
+      if (Array.isArray(parsedPls)) {
+        pls = parsedPls.length;
+        plTracks = parsedPls.reduce((acc, p) => acc + (Array.isArray(p?.songs) ? p.songs.length : 0), 0);
+      }
+      hist = JSON.parse(localStorage.getItem("flowsound_history") || "[]").length || 0;
+      const meta = JSON.parse(localStorage.getItem("flowsound_library_meta") || "null");
+      if (meta) {
+        rev = Number(meta.revision) || 0;
+        updatedAt = Number(meta.updatedAt) || 0;
+      }
+    } catch { /* ignore */ }
+    return {
+      engine: "localStorage",
+      dbPath: "WebView / Browser LocalStorage",
+      dbSizeBytes: bytes,
+      favoritesCount: favs,
+      playlistsCount: pls,
+      playlistTracksCount: plTracks,
+      historyCount: hist,
+      revision: rev,
+      updatedAt,
+      migratedFrom: null,
+    };
+  }
+  return tauriInvoke<LibraryStorageInfo>("get_library_storage_info");
 }
 
 const DEFAULT_SOURCES: SourcesConfig = {
@@ -479,8 +541,132 @@ export async function resetSourceHealth(): Promise<PlatformHealthSnapshot[]> {
   return tauriInvoke<PlatformHealthSnapshot[]>("reset_source_health").catch(() => []);
 }
 
+const artistCache = new Map<string, { data: ArtistDetail; at: number }>();
+const albumCache = new Map<string, { data: AlbumDetail; at: number }>();
+const topPlaylistsCache = new Map<string, { data: { playlists: CloudPlaylistSummary[]; hasMore: boolean }; at: number }>();
+const cloudPlaylistCache = new Map<string, { data: CloudPlaylistDetail; at: number }>();
+
+export async function fetchArtistDetail(target: ArtistTarget): Promise<ArtistDetail> {
+  const cleanId = target.id && target.id > 0 ? Math.floor(target.id) : 0;
+  const cleanName = (target.name || "").trim();
+  const cacheKey = `${cleanId}:${cleanName.toLowerCase()}`;
+  const hit = artistCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+
+  let detail: ArtistDetail;
+  if (isTauri()) {
+    detail = await tauriInvoke<ArtistDetail>("music_artist_detail", {
+      id: cleanId > 0 ? String(cleanId) : null,
+      name: cleanName || null,
+    });
+  } else {
+    const params = new URLSearchParams({
+      fn: "artist/detail",
+      ...(cleanId > 0 ? { id: String(cleanId) } : {}),
+      ...(cleanName ? { name: cleanName } : {}),
+    });
+    const res = await fetch(`/api/music?${params.toString()}`);
+    if (!res.ok) throw new Error(`Artist HTTP ${res.status}`);
+    detail = await res.json();
+  }
+  if (detail && (detail.hotSongs?.length || detail.name)) {
+    if (artistCache.size > 40) artistCache.clear();
+    artistCache.set(cacheKey, { data: detail, at: Date.now() });
+  }
+  return detail;
+}
+
+export async function fetchAlbumDetail(target: AlbumTarget): Promise<AlbumDetail> {
+  const cleanId = target.id && target.id > 0 ? Math.floor(target.id) : 0;
+  const cleanName = (target.name || "").trim();
+  const cleanArtist = (target.artist || "").trim();
+  const cacheKey = `${cleanId}:${cleanName.toLowerCase()}:${cleanArtist.toLowerCase()}`;
+  const hit = albumCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+
+  let detail: AlbumDetail;
+  if (isTauri()) {
+    detail = await tauriInvoke<AlbumDetail>("music_album_detail", {
+      id: cleanId > 0 ? String(cleanId) : null,
+      name: cleanName || null,
+      artist: cleanArtist || null,
+    });
+  } else {
+    const params = new URLSearchParams({
+      fn: "album/detail",
+      ...(cleanId > 0 ? { id: String(cleanId) } : {}),
+      ...(cleanName ? { name: cleanName } : {}),
+      ...(cleanArtist ? { artist: cleanArtist } : {}),
+    });
+    const res = await fetch(`/api/music?${params.toString()}`);
+    if (!res.ok) throw new Error(`Album HTTP ${res.status}`);
+    detail = await res.json();
+  }
+  if (detail && (detail.songs?.length || detail.name)) {
+    if (albumCache.size > 40) albumCache.clear();
+    albumCache.set(cacheKey, { data: detail, at: Date.now() });
+  }
+  return detail;
+}
+
+export async function fetchTopPlaylists(
+  cat = "全部",
+  page = 1,
+  limit = 24
+): Promise<{ playlists: CloudPlaylistSummary[]; hasMore: boolean }> {
+  const cleanCat = cat.trim() || "全部";
+  const cacheKey = `${cleanCat}:${page}:${limit}`;
+  const hit = topPlaylistsCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+
+  let data: { playlists: CloudPlaylistSummary[]; hasMore: boolean };
+  if (isTauri()) {
+    data = await tauriInvoke<{ playlists: CloudPlaylistSummary[]; hasMore: boolean }>("music_top_playlists", {
+      cat: cleanCat,
+      page,
+      limit,
+    });
+  } else {
+    const offset = Math.max(0, (page - 1) * limit);
+    const res = await fetch(
+      `/api/music?fn=top/playlist&cat=${encodeURIComponent(cleanCat)}&offset=${offset}&limit=${limit}`
+    );
+    if (!res.ok) throw new Error(`Top playlists HTTP ${res.status}`);
+    data = await res.json();
+  }
+  if (data?.playlists?.length) {
+    if (topPlaylistsCache.size > 30) topPlaylistsCache.clear();
+    topPlaylistsCache.set(cacheKey, { data, at: Date.now() });
+  }
+  return data;
+}
+
+export async function fetchCloudPlaylistDetail(id: string, force = false): Promise<CloudPlaylistDetail> {
+  const cleanId = parseNeteasePlaylistId(id) || id.trim();
+  const hit = cloudPlaylistCache.get(cleanId);
+  if (!force && hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+
+  let detail: CloudPlaylistDetail;
+  if (isTauri()) {
+    detail = await tauriInvoke<CloudPlaylistDetail>("music_playlist_full", { id: cleanId });
+  } else {
+    const res = await fetch(`/api/music?fn=playlist/full&id=${encodeURIComponent(cleanId)}`);
+    if (!res.ok) throw new Error(`Playlist detail HTTP ${res.status}`);
+    detail = await res.json();
+  }
+  if (detail?.tracks?.length) {
+    if (cloudPlaylistCache.size > 30) cloudPlaylistCache.clear();
+    cloudPlaylistCache.set(cleanId, { data: detail, at: Date.now() });
+  }
+  return detail;
+}
+
 export function clearMemoryCaches() {
   chartCache.clear();
   lyricCache.clear();
   resolvedCache.clear();
+  artistCache.clear();
+  albumCache.clear();
+  topPlaylistsCache.clear();
+  cloudPlaylistCache.clear();
 }

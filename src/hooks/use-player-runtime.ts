@@ -1,9 +1,45 @@
 import { useEffect, useRef } from "react";
 import { audioPlayer } from "@/lib/audio-player";
+import { effectiveLyricTime } from "@/lib/lyric-time";
 import { flushPlaybackSnapshot, markTrackUnplayable, usePlayerStore } from "@/lib/store";
-import { flushDesktopLibrarySave, initDesktopLibrarySync } from "@/lib/desktop-library";
-import { fetchLyrics, pushDesktopLyrics, subscribeMediaCommands } from "@/lib/backend";
+import {
+  flushDesktopLibrarySave,
+  initDesktopLibrarySync,
+  registerLibrarySnapshotProvider,
+} from "@/lib/desktop-library";
+import { songKey, type BlacklistEntry, type PlayCounts } from "@/lib/song-list";
+import type { Playlist } from "@/lib/playlists";
+import type { Song } from "@/lib/types";
+import {
+  fetchLyrics,
+  pushDesktopLyrics,
+  subscribeMediaCommands,
+  type DesktopLyricsPayload,
+} from "@/lib/backend";
 import { PERFORMANCE_KEY } from "@/lib/constants";
+
+function buildDesktopLyricsPayload(
+  s: ReturnType<typeof usePlayerStore.getState>,
+  rawTime: number,
+  sentAtMs: number
+): DesktopLyricsPayload {
+  const cur = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex] : undefined;
+  const nxt = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex + 1] : s.lyrics[0];
+  const endTime = cur?.endTime ?? nxt?.time;
+  return {
+    songName: s.currentSong?.name ?? "",
+    artist: s.currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
+    playing: s.isPlaying,
+    line: cur?.text ?? "",
+    trans: s.lyricTrans ? (cur?.transText ?? "") : "",
+    nextLine: nxt?.text ?? "",
+    syllables: cur?.syllables,
+    endTime: typeof endTime === "number" && Number.isFinite(endTime) ? endTime : undefined,
+    lyricTime: effectiveLyricTime(rawTime, s.speed, s.lyricOffset),
+    sentAtMs,
+    speed: s.speed,
+  };
+}
 
 export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: () => void) {
   const currentSong = usePlayerStore((s) => s.currentSong);
@@ -16,9 +52,11 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
   const lyrics = usePlayerStore((s) => s.lyrics);
   const currentLyricIndex = usePlayerStore((s) => s.currentLyricIndex);
   const lyricTrans = usePlayerStore((s) => s.lyricTrans);
+  const lyricOffset = usePlayerStore((s) => s.lyricOffset);
   const theme = usePlayerStore((s) => s.theme);
   const accent = usePlayerStore((s) => s.accent);
   const handledNonce = useRef(0);
+  const lyricAnchorRef = useRef({ rawTime: 0, atMs: 0, playing: false, speed: 1 });
 
   // 初始化主题、性能模式、桌面库同步与本地音源
   useEffect(() => {
@@ -33,6 +71,37 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
         document.documentElement.classList.add("performance");
       }
     } catch { /* ignore */ }
+
+    registerLibrarySnapshotProvider(
+      () => {
+        const s = usePlayerStore.getState();
+        return {
+          flowsound_playlists: JSON.stringify(s.playlists),
+          flowsound_favorite_songs: JSON.stringify(s.favoriteSongs),
+          flowsound_blacklist: JSON.stringify(s.blacklist),
+          flowsound_blacklist_songs: JSON.stringify(s.blacklistSongs),
+          flowsound_history: JSON.stringify(s.playHistory),
+          flowsound_play_counts: JSON.stringify(s.playCounts),
+        };
+      },
+      (snapshot) => {
+        const parseOr = <T,>(raw: string | undefined, fb: T): T => {
+          if (!raw) return fb;
+          try { return JSON.parse(raw) as T; } catch { return fb; }
+        };
+        const favoriteSongs = parseOr<Song[]>(snapshot.flowsound_favorite_songs, []);
+        usePlayerStore.setState({
+          favoriteSongs,
+          favorites: favoriteSongs.map((s) => s.id),
+          favoriteKeys: favoriteSongs.map(songKey),
+          playHistory: parseOr<Song[]>(snapshot.flowsound_history, []),
+          playCounts: parseOr<PlayCounts>(snapshot.flowsound_play_counts, {}),
+          blacklist: parseOr<BlacklistEntry[]>(snapshot.flowsound_blacklist, []),
+          blacklistSongs: parseOr<Song[]>(snapshot.flowsound_blacklist_songs, []),
+          playlists: parseOr<Playlist[]>(snapshot.flowsound_playlists, []),
+        });
+      }
+    );
 
     void initDesktopLibrarySync(() => {
       usePlayerStore.getState().refreshLibraryFromStorage();
@@ -57,16 +126,18 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
       else if (cmd === "next") s.nextSong();
       else if (cmd === "prev") s.prevSong();
       else if (cmd === "sync-lyrics") {
-        const cur = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex] : undefined;
-        const nxt = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex + 1] : s.lyrics[0];
-        pushDesktopLyrics({
-          songName: s.currentSong?.name ?? "",
-          artist: s.currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
+        const now = Date.now();
+        const rawTime =
+          s.isPlaying && audioPlayer.isPlaying()
+            ? audioPlayer.getCurrentTime()
+            : s.currentTime;
+        lyricAnchorRef.current = {
+          rawTime,
+          atMs: now,
           playing: s.isPlaying,
-          line: cur?.text ?? "",
-          trans: s.lyricTrans ? (cur?.transText ?? "") : "",
-          nextLine: nxt?.text ?? "",
-        });
+          speed: s.speed,
+        };
+        pushDesktopLyrics(buildDesktopLyricsPayload(s, rawTime, now));
       }
     }).then((fn) => { unsubMedia = fn; });
 
@@ -141,19 +212,41 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
     });
   }, []);
 
-  // 同步当前行到独立桌面悬浮歌词窗
+  // 同步当前行与逐字时钟锚点到独立桌面悬浮歌词窗（仅在行切换、播放态/倍速/偏移变更或跳播时发 IPC）
   useEffect(() => {
-    const cur = currentLyricIndex >= 0 ? lyrics[currentLyricIndex] : undefined;
-    const nxt = currentLyricIndex >= 0 ? lyrics[currentLyricIndex + 1] : lyrics[0];
-    pushDesktopLyrics({
-      songName: currentSong?.name ?? "",
-      artist: currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
-      playing: isPlaying,
-      line: cur?.text ?? "",
-      trans: lyricTrans ? (cur?.transText ?? "") : "",
-      nextLine: nxt?.text ?? "",
-    });
-  }, [currentSong, isPlaying, lyrics, currentLyricIndex, lyricTrans]);
+    const s = usePlayerStore.getState();
+    const now = Date.now();
+    const rawTime =
+      s.isPlaying && audioPlayer.isPlaying()
+        ? audioPlayer.getCurrentTime()
+        : s.currentTime;
+    lyricAnchorRef.current = {
+      rawTime,
+      atMs: now,
+      playing: s.isPlaying,
+      speed: s.speed,
+    };
+    pushDesktopLyrics(buildDesktopLyricsPayload(s, rawTime, now));
+  }, [currentSong, isPlaying, lyrics, currentLyricIndex, lyricTrans, speed, lyricOffset]);
+
+  // 句内拖动进度条或快捷键跳播检测：偏离预期推进时间 > 0.65s 时重发一次时间锚点，正常 200ms 播放步进零 IPC
+  useEffect(() => {
+    const anchor = lyricAnchorRef.current;
+    const now = Date.now();
+    const elapsedSec = anchor.playing
+      ? Math.max(0, (now - anchor.atMs) / 1000) * (anchor.speed || 1)
+      : 0;
+    const expectedTime = anchor.rawTime + elapsedSec;
+    if (Math.abs(currentTime - expectedTime) <= 0.65) return;
+    const s = usePlayerStore.getState();
+    lyricAnchorRef.current = {
+      rawTime: currentTime,
+      atMs: now,
+      playing: s.isPlaying,
+      speed: s.speed,
+    };
+    pushDesktopLyrics(buildDesktopLyricsPayload(s, currentTime, now));
+  }, [currentTime]);
 
   // 文档标题与系统 MediaSession
   useEffect(() => {

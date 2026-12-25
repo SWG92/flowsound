@@ -99,6 +99,81 @@ export interface SuggestResult {
   songs: { name: string; artist: string }[];
 }
 
+export interface ArtistTarget {
+  id?: number;
+  name: string;
+  picUrl?: string;
+}
+
+export interface AlbumTarget {
+  id?: number;
+  name: string;
+  artist?: string;
+  picUrl?: string;
+}
+
+export interface CloudPlaylistSummary {
+  id: string;
+  name: string;
+  coverUrl: string;
+  playCount: number;
+  trackCount: number;
+  creator: string;
+  description: string;
+  tags: string[];
+}
+
+export interface CloudPlaylistDetail extends CloudPlaylistSummary {
+  tracks: Song[];
+}
+
+export interface ArtistAlbumSummary {
+  id: number;
+  name: string;
+  picUrl: string;
+  publishTime?: number;
+  size?: number;
+  subType?: string;
+}
+
+export interface ArtistDetail {
+  id: number;
+  name: string;
+  alias: string[];
+  picUrl: string;
+  briefDesc: string;
+  musicSize: number;
+  albumSize: number;
+  hotSongs: Song[];
+  albums: ArtistAlbumSummary[];
+}
+
+export interface AlbumDetail {
+  id: number;
+  name: string;
+  picUrl: string;
+  artistId: number;
+  artistName: string;
+  publishTime: number;
+  company: string;
+  subType: string;
+  description: string;
+  songs: Song[];
+}
+
+export interface LibraryStorageInfo {
+  engine: "sqlite" | "localStorage";
+  dbPath: string;
+  dbSizeBytes: number;
+  favoritesCount: number;
+  playlistsCount: number;
+  playlistTracksCount: number;
+  historyCount: number;
+  revision: number;
+  updatedAt: number;
+  migratedFrom?: string | null;
+}
+
 export type PlayMode = "list" | "single" | "shuffle";
 export type AccentPreset = "rose" | "blue" | "amber" | "violet";
 export type AppRoute =
@@ -110,5 +185,8 @@ export type AppRoute =
   | "favorites"
   | "history"
   | "playlist"
+  | "artist"
+  | "album"
+  | "cloud-playlist"
   | "blacklist"
   | "settings";

@@ -46,6 +46,11 @@ function cleanHttps(u = "") {
   return u.startsWith("http://") ? "https://" + u.slice(7) : u;
 }
 
+function cleanNeteaseCover(u = "") {
+  const s = cleanHttps(u);
+  return s.includes("music.126.net/") ? s.split("?")[0] : s;
+}
+
 function hashStrToId(str = "") {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -999,6 +1004,217 @@ export async function handleWebApiRequest(req, res) {
         .filter(Boolean);
       const tracks = await filterPlayableNetease(raw);
       return sendJson(res, 200, { playlist: { name: data?.playlist?.name || "", tracks } });
+    }
+
+    if (fn === "playlist/full") {
+      const id = parsed.searchParams.get("id") || "";
+      if (!/^\d{1,16}$/.test(id)) return sendJson(res, 400, { error: "Invalid playlist id" });
+      const data = await fetchJson(
+        `https://music.163.com/api/v6/playlist/detail?id=${id}&n=200`,
+        { Referer: "https://music.163.com/" }
+      );
+      const pl = data?.playlist || {};
+      const raw = (pl.tracks || []).map(mapNeteaseTrack).filter(Boolean);
+      const tracks = await prioritizePlayableNetease(raw);
+      return sendJson(res, 200, {
+        id: String(pl.id || id),
+        name: pl.name || "精选歌单",
+        coverUrl: cleanNeteaseCover(pl.coverImgUrl || tracks[0]?.album?.picUrl || ""),
+        playCount: Number(pl.playCount || 0),
+        trackCount: Number(pl.trackCount || tracks.length),
+        creator: pl.creator?.nickname || "FlowSound 精选",
+        description: String(pl.description || "").trim(),
+        tags: Array.isArray(pl.tags) ? pl.tags.map(String) : [],
+        tracks,
+      });
+    }
+
+    if (fn === "top/playlist") {
+      const cat = (parsed.searchParams.get("cat") || "全部").trim() || "全部";
+      const offset = Math.max(0, Number(parsed.searchParams.get("offset") || 0));
+      const limit = Math.min(48, Math.max(1, Number(parsed.searchParams.get("limit") || 24)));
+      const data = await fetchJson(
+        `https://music.163.com/api/playlist/list?cat=${encodeURIComponent(cat)}&order=hot&offset=${offset}&limit=${limit}`,
+        { Referer: "https://music.163.com/" }
+      );
+      const playlists = (data?.playlists || [])
+        .filter((p) => p?.id && p?.name)
+        .map((p) => ({
+          id: String(p.id),
+          name: String(p.name),
+          coverUrl: cleanNeteaseCover(p.coverImgUrl || ""),
+          playCount: Number(p.playCount || 0),
+          trackCount: Number(p.trackCount || 0),
+          creator: p.creator?.nickname || "",
+          description: String(p.description || "").trim(),
+          tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
+        }));
+      const total = Number(data?.total || 0);
+      return sendJson(res, 200, {
+        playlists,
+        hasMore: Boolean(data?.more) || (total > 0 && offset + playlists.length < total),
+      });
+    }
+
+    if (fn === "artist/detail") {
+      let artistId = (parsed.searchParams.get("id") || "").trim();
+      const rawName = (parsed.searchParams.get("name") || "").trim();
+      if (!/^\d{1,16}$/.test(artistId) || artistId === "0") {
+        artistId = "";
+        if (rawName) {
+          const searchAr = await fetchJson(
+            `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(rawName)}&type=100&offset=0&limit=4`,
+            { Referer: "https://music.163.com/" }
+          ).catch(() => null);
+          const list = searchAr?.result?.artists || [];
+          const exact = list.find((a) => normMatchText(a?.name) === normMatchText(rawName)) || list[0];
+          if (exact?.id) artistId = String(exact.id);
+        }
+      }
+
+      if (!artistId && rawName) {
+        // 独立音乐人/非网易云曲库歌手兜底：聚合搜索该歌手代表曲目
+        const fallbackSearch = await fetchJson(
+          `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(rawName)}&type=1&offset=0&limit=30`,
+          { Referer: "https://music.163.com/" }
+        ).catch(() => null);
+        const rawTracks = (fallbackSearch?.result?.songs || []).map(mapNeteaseTrack).filter(Boolean);
+        const hotSongs = await prioritizePlayableNetease(rawTracks);
+        const albumMap = new Map();
+        for (const s of hotSongs) {
+          if (s.album?.id && s.album?.name && !albumMap.has(s.album.id)) {
+            albumMap.set(s.album.id, { id: s.album.id, name: s.album.name, picUrl: s.album.picUrl || "" });
+          }
+        }
+        return sendJson(res, 200, {
+          id: 0,
+          name: rawName,
+          alias: [],
+          picUrl: hotSongs[0]?.album?.picUrl || "",
+          briefDesc: "",
+          musicSize: hotSongs.length,
+          albumSize: albumMap.size,
+          hotSongs,
+          albums: [...albumMap.values()],
+        });
+      }
+
+      if (!artistId) return sendJson(res, 400, { error: "Missing artist id or name" });
+
+      const data = await fetchJson(
+        `https://music.163.com/api/v1/artist/${artistId}`,
+        { Referer: "https://music.163.com/" }
+      );
+      const ar = data?.artist || {};
+      const arName = ar.name || rawName || "未知歌手";
+      const [hotSongs, albumSearch] = await Promise.all([
+        prioritizePlayableNetease((data?.hotSongs || []).map(mapNeteaseTrack).filter(Boolean)),
+        fetchJson(
+          `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(arName)}&type=10&offset=0&limit=20`,
+          { Referer: "https://music.163.com/" }
+        ).catch(() => null),
+      ]);
+
+      const albumMap = new Map();
+      for (const alb of albumSearch?.result?.albums || []) {
+        if (!alb?.id || !alb?.name) continue;
+        const ownerName = alb?.artist?.name || (alb?.artists || [])[0]?.name || "";
+        if (ownerName && arName && normMatchText(ownerName) !== normMatchText(arName)) continue;
+        albumMap.set(Number(alb.id), {
+          id: Number(alb.id),
+          name: String(alb.name),
+          picUrl: cleanHttps(alb.picUrl || ""),
+          publishTime: Number(alb.publishTime || 0) || undefined,
+          size: Number(alb.size || 0) || undefined,
+          subType: alb.subType || alb.type || undefined,
+        });
+      }
+      for (const s of hotSongs) {
+        if (s.album?.id && s.album?.name && !albumMap.has(s.album.id)) {
+          albumMap.set(s.album.id, {
+            id: s.album.id,
+            name: s.album.name,
+            picUrl: s.album.picUrl || "",
+          });
+        }
+      }
+
+      return sendJson(res, 200, {
+        id: Number(ar.id || artistId),
+        name: arName,
+        alias: Array.isArray(ar.alias) ? ar.alias.map(String) : [],
+        picUrl: cleanHttps(ar.picUrl || ar.img1v1Url || hotSongs[0]?.album?.picUrl || ""),
+        briefDesc: String(ar.briefDesc || "").trim(),
+        musicSize: Number(ar.musicSize || hotSongs.length),
+        albumSize: Number(ar.albumSize || albumMap.size),
+        hotSongs,
+        albums: [...albumMap.values()].slice(0, 24),
+      });
+    }
+
+    if (fn === "album/detail") {
+      let albumId = (parsed.searchParams.get("id") || "").trim();
+      const rawName = (parsed.searchParams.get("name") || "").trim();
+      const rawArtist = (parsed.searchParams.get("artist") || "").trim();
+      if (!/^\d{1,16}$/.test(albumId) || albumId === "0") {
+        albumId = "";
+        if (rawName) {
+          const q = `${rawName} ${rawArtist}`.trim();
+          const searchAlb = await fetchJson(
+            `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=10&offset=0&limit=6`,
+            { Referer: "https://music.163.com/" }
+          ).catch(() => null);
+          const list = searchAlb?.result?.albums || [];
+          const exact =
+            list.find(
+              (a) =>
+                normMatchText(a?.name) === normMatchText(rawName) &&
+                (!rawArtist || normMatchText(a?.artist?.name || "") === normMatchText(rawArtist))
+            ) ||
+            list.find((a) => normMatchText(a?.name) === normMatchText(rawName)) ||
+            list[0];
+          if (exact?.id) albumId = String(exact.id);
+        }
+      }
+
+      if (!albumId) return sendJson(res, 400, { error: "Missing album id or name" });
+
+      const data = await fetchJson(
+        `https://music.163.com/api/v1/album/${albumId}`,
+        { Referer: "https://music.163.com/" }
+      );
+      const alb = data?.album || {};
+      const albPic = cleanHttps(alb.picUrl || "");
+      const albName = alb.name || rawName || "未知专辑";
+      const albNumId = Number(alb.id || albumId);
+      // 保持专辑原始曲序 1..N，不打乱曲序，也不丢弃需跨平台兜底的 VIP 曲目
+      const songs = (data?.songs || [])
+        .map((v) => {
+          const mapped = mapNeteaseTrack(v);
+          if (!mapped) return null;
+          return {
+            ...mapped,
+            album: {
+              id: mapped.album.id || albNumId,
+              name: mapped.album.name || albName,
+              picUrl: mapped.album.picUrl || albPic,
+            },
+          };
+        })
+        .filter(Boolean);
+
+      return sendJson(res, 200, {
+        id: albNumId,
+        name: albName,
+        picUrl: albPic,
+        artistId: Number(alb.artist?.id || alb.artists?.[0]?.id || 0),
+        artistName: alb.artist?.name || alb.artists?.[0]?.name || rawArtist || "",
+        publishTime: Number(alb.publishTime || 0),
+        company: String(alb.company || "").trim(),
+        subType: String(alb.subType || alb.type || "").trim(),
+        description: String(alb.description || alb.briefDesc || "").trim(),
+        songs,
+      });
     }
 
     if (fn === "suggest") {

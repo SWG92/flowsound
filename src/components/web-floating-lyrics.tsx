@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   Check,
   Lock,
@@ -11,6 +11,8 @@ import {
   Type,
   X,
 } from "lucide-react";
+import { audioPlayer } from "@/lib/audio-player";
+import { effectiveLyricTime } from "@/lib/lyric-time";
 import { usePlayerStore } from "@/lib/store";
 import {
   LYRICS_COLOR_PRESETS,
@@ -19,11 +21,11 @@ import {
   LYRICS_SIZE_PRESETS,
   clampLyricsSize,
   loadFloatingLyricsPref,
-  lyricsTextStyle,
   normalizeLyricsColor,
   saveFloatingLyricsPref,
   type FloatingLyricsPref,
 } from "@/lib/floating-lyrics-pref";
+import { FloatingKaraokeText } from "./player/floating-karaoke-text";
 
 type ActivePanel = "color" | "size" | null;
 
@@ -36,6 +38,9 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
   const lyrics = usePlayerStore((s) => s.lyrics);
   const idx = usePlayerStore((s) => s.currentLyricIndex);
   const showTrans = usePlayerStore((s) => s.lyricTrans);
+  const speed = usePlayerStore((s) => s.speed);
+  const lyricOffset = usePlayerStore((s) => s.lyricOffset);
+  const pausedTime = usePlayerStore((s) => (!open || s.isPlaying ? 0 : s.currentTime));
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const prevSong = usePlayerStore((s) => s.prevSong);
   const nextSong = usePlayerStore((s) => s.nextSong);
@@ -45,6 +50,15 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
   const [panel, setPanel] = useState<ActivePanel>(null);
   const [pref, setPref] = useState<FloatingLyricsPref>(() => loadFloatingLyricsPref(22));
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
+
+  const getTime = useCallback(() => {
+    const st = usePlayerStore.getState();
+    const raw =
+      st.isPlaying && audioPlayer.isPlaying()
+        ? audioPlayer.getCurrentTime()
+        : st.currentTime;
+    return effectiveLyricTime(raw, st.speed, st.lyricOffset);
+  }, [playing, speed, lyricOffset, pausedTime]);
 
   if (!open) return null;
 
@@ -65,7 +79,6 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
     cur?.text ||
     (song ? `${song.name} · ${song.artists.map((a) => a.name).join(" / ")}` : "FlowSound · 流动之声");
   const secondary = (showTrans && cur?.transText) || nxt?.text || "";
-  const textVisual = lyricsTextStyle(pref);
   const customHex = pref.color.startsWith("#") ? pref.color : "#ffffff";
 
   return (
@@ -261,12 +274,16 @@ export function WebFloatingLyrics({ open, onClose }: { open: boolean; onClose: (
         </div>
       )}
 
-      <p
-        className={`text-center font-bold tracking-wide truncate leading-snug ${textVisual.className}`}
-        style={textVisual.style}
-      >
-        {primary}
-      </p>
+      <FloatingKaraokeText
+        key={cur ? `${idx}-${cur.time}` : "fallback"}
+        text={primary}
+        syllables={cur?.syllables}
+        endTime={cur?.endTime ?? nxt?.time}
+        playing={playing}
+        pref={pref}
+        getTime={getTime}
+        className="text-center font-bold tracking-wide truncate leading-snug py-0.5"
+      />
       {secondary && (
         <p className="text-center text-xs text-white/70 truncate mt-0.5">{secondary}</p>
       )}

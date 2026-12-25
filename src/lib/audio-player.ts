@@ -6,13 +6,26 @@ import { usePlayerStore } from "./store";
 import { useToastStore } from "./toast-store";
 import { useEQStore } from "./eq-store";
 import { setupEQForElement, clearActiveEQFor, setEQBypass, applyBands, getAnalyser } from "./equalizer";
+import { effectiveCrossfadeSec, equalPowerGain, softRampGain } from "./audio-transitions";
 
 type SongStartCallback = (el: HTMLAudioElement) => void;
 type PlayStateCallback = (playing: boolean) => void;
+type FadeCurve = "equalPower" | "soft";
 
 interface TrackSlot {
   el: HTMLAudioElement;
   cleanup: () => void;
+}
+
+interface FadingTailSlot {
+  slot: TrackSlot;
+  frame: number;
+}
+
+interface RampOptions {
+  durationMs: number;
+  curve: FadeCurve;
+  fromVolume?: number;
 }
 
 interface StandbySlot {
@@ -64,52 +77,119 @@ class AudioPlayer {
   private pendingSeek = 0;
   private playToken = 0;
   private fadeFrame = 0;
+  private fadingTail: FadingTailSlot | null = null;
+  private pausingFade = false;
+  private pendingCrossfadeMs = 0;
+  private pendingCrossfadeAt = 0;
   private loadStartAt = 0;
   private outcomeReportedToken = -1;
 
-  private fadeOutAndDispose(slot: TrackSlot) {
+  private nowMs(): number {
+    return typeof performance !== "undefined" ? performance.now() : Date.now();
+  }
+
+  private disposeFadingTail() {
+    if (!this.fadingTail) return;
+    const { slot, frame } = this.fadingTail;
+    this.fadingTail = null;
+    if (frame && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(frame);
+    }
+    disposeElement(slot.el, slot.cleanup);
+  }
+
+  /**
+   * 将切歌退场的旧音轨移入唯一尾音槽位（最多同时存在 1 条淡出尾音）：
+   * - 自然曲末交叉混音按等功率 `cos` 曲线平滑淡出；
+   * - 手动切歌按 `160ms` 柔和微淡出，干脆利落且无爆音。
+   */
+  private fadeOutSlot(slot: TrackSlot, durationMs: number, curve: FadeCurve) {
+    slot.cleanup();
+    slot.cleanup = () => {};
+    clearActiveEQFor(slot.el);
+    this.disposeFadingTail();
+
     const startVol = slot.el.volume;
-    if (startVol <= 0.01 || typeof requestAnimationFrame !== "function") {
+    if (
+      startVol <= 0.01 ||
+      durationMs <= 0 ||
+      slot.el.paused ||
+      slot.el.ended ||
+      typeof requestAnimationFrame !== "function"
+    ) {
       disposeElement(slot.el, slot.cleanup);
       return;
     }
-    const start = performance.now();
-    const durationMs = 65;
+
+    const baseTarget = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
+    const volRatio = baseTarget > 0.01 ? Math.min(1, startVol / baseTarget) : 1;
+    const start = this.nowMs();
+    const tailState: FadingTailSlot = { slot, frame: 0 };
+    this.fadingTail = tailState;
+
     const step = (now: number) => {
-      const p = Math.min(1, (now - start) / durationMs);
-      try { slot.el.volume = Math.max(0, startVol * (1 - p)); } catch { /* ignore */ }
-      if (p < 1) requestAnimationFrame(step);
-      else disposeElement(slot.el, slot.cleanup);
+      if (this.fadingTail !== tailState) return;
+      if (slot.el.paused || slot.el.ended) {
+        this.disposeFadingTail();
+        return;
+      }
+      const p = Math.max(0, Math.min(1, (now - start) / durationMs));
+      const gain = curve === "equalPower" ? equalPowerGain(p).fadeOut : 1 - softRampGain(p);
+      const liveBase =
+        baseTarget > 0.01
+          ? Math.max(0, Math.min(1, this.lastVolume * this.sleepGain)) * volRatio
+          : startVol;
+      try {
+        slot.el.volume = Math.max(0, Math.min(1, liveBase * gain));
+      } catch { /* ignore */ }
+      if (p < 1) {
+        tailState.frame = requestAnimationFrame(step);
+      } else {
+        this.disposeFadingTail();
+      }
     };
-    requestAnimationFrame(step);
+
+    tailState.frame = requestAnimationFrame(step);
   }
 
   private cancelFade() {
-    if (this.fadeFrame) {
+    if (this.fadeFrame && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.fadeFrame);
-      this.fadeFrame = 0;
     }
+    this.fadeFrame = 0;
   }
 
-  /** 90ms 极柔起播淡入，消除耳机切歌/恢复播放时的「咔哒」爆音 */
-  private rampIn(el: HTMLAudioElement) {
+  /** 起播/恢复/等功率接管淡入，消除切歌与暂停恢复时的瞬态爆音 */
+  private rampIn(el: HTMLAudioElement, opts: RampOptions) {
     this.cancelFade();
+    this.pausingFade = false;
     const target = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
-    if (target <= 0.01 || typeof requestAnimationFrame !== "function") {
+    if (target <= 0.01 || opts.durationMs <= 0 || typeof requestAnimationFrame !== "function") {
       el.volume = target;
       return;
     }
-    const start = performance.now();
-    const durationMs = 95;
-    el.volume = 0;
+    const fromVol = Math.max(0, Math.min(target, opts.fromVolume ?? 0));
+    if (target - fromVol <= 0.005) {
+      el.volume = target;
+      return;
+    }
+    const start = this.nowMs();
+    const { durationMs, curve } = opts;
+    el.volume = fromVol;
+    const fromRatio = target > 0 ? fromVol / target : 0;
+
     const step = (now: number) => {
-      if (this.active?.el !== el || el.paused) {
+      if (this.active?.el !== el || this.pausingFade || el.ended) {
         this.fadeFrame = 0;
         return;
       }
-      const p = Math.min(1, (now - start) / durationMs);
-      const ease = p * (2 - p);
-      el.volume = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain * ease));
+      const p = Math.max(0, Math.min(1, (now - start) / durationMs));
+      const rawGain = curve === "equalPower" ? equalPowerGain(p).fadeIn : softRampGain(p);
+      const gain = fromRatio + (1 - fromRatio) * rawGain;
+      const liveTarget = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
+      try {
+        el.volume = Math.max(0, Math.min(1, liveTarget * gain));
+      } catch { /* ignore */ }
       if (p < 1) {
         this.fadeFrame = requestAnimationFrame(step);
       } else {
@@ -132,7 +212,7 @@ class AudioPlayer {
 
   isPlaying(): boolean {
     const el = this.active?.el;
-    return !!el && !el.paused && !el.ended;
+    return !!el && !el.paused && !el.ended && !this.pausingFade;
   }
 
   onSongStart(cb: SongStartCallback): () => void {
@@ -258,17 +338,35 @@ class AudioPlayer {
     speed: number,
     opts?: { startAt?: number }
   ) {
-    const promoted = this.standby?.url === url && this.standby.ready && this.standby.el.readyState >= 2 ? this.standby : null;
+    const now = this.nowMs();
+    const requestedCrossfadeMs =
+      this.pendingCrossfadeMs > 0 && now - this.pendingCrossfadeAt < 2500
+        ? this.pendingCrossfadeMs
+        : 0;
+    this.pendingCrossfadeMs = 0;
+    this.pendingCrossfadeAt = 0;
+
+    // 切歌前立即销毁任何历史在途尾音，严格限制同时最多 1 条尾音淡出
+    this.disposeFadingTail();
+
+    const promoted =
+      this.standby?.url === url &&
+      this.standby.ready &&
+      (typeof this.standby.el.readyState !== "number" || this.standby.el.readyState >= 2)
+        ? this.standby
+        : null;
     if (promoted) {
       promoted.cleanup();
       this.standby = undefined;
-      // 65ms 柔和交叉淡出旧曲，同时新曲已预缓冲就绪瞬间接管，实现真正无缝切换
-      if (this.active && this.isPlaying()) {
-        const tail = this.active;
-        this.active = null;
-        this.fadeOutAndDispose(tail);
-      }
     }
+
+    const wasActivePlaying =
+      !!this.active && !this.active.el.paused && !this.active.el.ended && !this.pausingFade;
+    const outgoing = wasActivePlaying ? this.active : null;
+    if (outgoing) {
+      this.active = null;
+    }
+
     this.reset();
     const playToken = this.playToken;
 
@@ -276,6 +374,24 @@ class AudioPlayer {
     this.lastVolume = volume;
     this.lastSpeed = speed;
     this.pendingSeek = opts?.startAt ?? 0;
+
+    const isNaturalCrossfade = !!outgoing && requestedCrossfadeMs >= 1000;
+    const isGaplessHandoff = !!outgoing && requestedCrossfadeMs > 0 && requestedCrossfadeMs < 1000;
+    if (outgoing) {
+      if (isNaturalCrossfade) {
+        this.fadeOutSlot(outgoing, requestedCrossfadeMs, "equalPower");
+      } else if (isGaplessHandoff) {
+        this.fadeOutSlot(outgoing, requestedCrossfadeMs, "soft");
+      } else {
+        this.fadeOutSlot(outgoing, 160, "soft");
+      }
+    }
+
+    const initialRamp: RampOptions = isNaturalCrossfade
+      ? { durationMs: requestedCrossfadeMs, curve: "equalPower" }
+      : isGaplessHandoff
+        ? { durationMs: requestedCrossfadeMs, curve: "soft" }
+        : { durationMs: 120, curve: "soft" };
 
     const isLocalProxy = url.startsWith("http://127.0.0.1:") || url.startsWith("/");
     const eqEnabled = useEQStore.getState().enabled;
@@ -335,7 +451,7 @@ class AudioPlayer {
         this.pendingSeek = 0;
         this.seek(target);
       }
-      if (state.isPlaying) this.resume();
+      if (state.isPlaying) this.startOrResume(initialRamp);
     };
 
     const handlePlay = () => {
@@ -523,6 +639,9 @@ class AudioPlayer {
 
   pause() {
     this.cancelFade();
+    this.disposeFadingTail();
+    this.pendingCrossfadeMs = 0;
+    this.pendingCrossfadeAt = 0;
     this.clearLoadWatchdog();
     this.discardStandby();
     this.handingOff = false;
@@ -530,18 +649,70 @@ class AudioPlayer {
       clearTimeout(this.endTimeout);
       this.endTimeout = null;
     }
-    if (this.active && !this.active.el.paused) {
-      this.active.el.pause();
-    }
     this.stopTimeUpdate();
     this.notifyPlayState(false);
+
+    const el = this.active?.el;
+    if (!el || el.paused) {
+      this.pausingFade = false;
+      return;
+    }
+
+    const softFade = usePlayerStore.getState().softFade;
+    const startVol = el.volume;
+    if (!softFade || typeof requestAnimationFrame !== "function" || startVol <= 0.01) {
+      this.pausingFade = false;
+      el.pause();
+      return;
+    }
+
+    this.pausingFade = true;
+    const start = this.nowMs();
+    const durationMs = 180;
+    const step = (now: number) => {
+      if (!this.pausingFade || this.active?.el !== el) {
+        this.fadeFrame = 0;
+        return;
+      }
+      const p = Math.max(0, Math.min(1, (now - start) / durationMs));
+      const gain = 1 - softRampGain(p);
+      try {
+        el.volume = Math.max(0, Math.min(1, startVol * gain));
+      } catch { /* ignore */ }
+      if (p < 1) {
+        this.fadeFrame = requestAnimationFrame(step);
+      } else {
+        this.fadeFrame = 0;
+        if (this.pausingFade && this.active?.el === el) {
+          this.pausingFade = false;
+          try { el.pause(); } catch { /* ignore */ }
+        }
+      }
+    };
+    this.fadeFrame = requestAnimationFrame(step);
   }
 
   resume() {
+    const softFade = usePlayerStore.getState().softFade;
+    this.startOrResume({
+      durationMs: softFade ? 220 : 0,
+      curve: "soft",
+      fromVolume: this.pausingFade && this.active ? this.active.el.volume : 0,
+    });
+  }
+
+  private startOrResume(rampOpts: RampOptions) {
     const el = this.active?.el;
-    if (!el || !this.loaded || !el.paused) return;
+    if (!el || !this.loaded || (!el.paused && !this.pausingFade)) return;
+    const wasMidPauseFade = this.pausingFade && !el.paused;
     const token = this.playToken;
-    this.rampIn(el);
+    this.rampIn(el, rampOpts);
+    if (wasMidPauseFade) {
+      this.startTimeUpdate();
+      this.notifyPlayState(true);
+      this.schedulePrebufferNext();
+      return;
+    }
     const result = el.play();
     if (result && typeof result.catch === "function") {
       result.catch((err: unknown) => {
@@ -550,6 +721,7 @@ class AudioPlayer {
         if (name === "AbortError") return;
         const state = usePlayerStore.getState();
         if (!state.isPlaying || state.isLoading) return;
+        this.cancelFade();
         this.stopTimeUpdate();
         this.notifyPlayState(false);
         state.setPlaying(false);
@@ -566,23 +738,37 @@ class AudioPlayer {
     const state = usePlayerStore.getState();
     if (!state.currentSong || !Number.isFinite(time)) return;
     const target = Math.max(0, Math.min(time, state.duration || Infinity));
+    if (this.pausingFade && this.active) {
+      this.cancelFade();
+      this.pausingFade = false;
+      try { this.active.el.pause(); } catch { /* ignore */ }
+    }
     if (this.active && this.loaded) this.active.el.currentTime = target;
     else if (this.hasSource()) this.pendingSeek = target;
     state.setCurrentTime(target);
   }
 
   setVolume(volume: number) {
-    this.cancelFade();
     this.lastVolume = volume;
-    if (this.active) {
-      this.active.el.volume = Math.max(0, Math.min(1, volume * this.sleepGain));
+    if (!this.active || this.pausingFade) return;
+    const target = Math.max(0, Math.min(1, volume * this.sleepGain));
+    if (!this.fadeFrame || target === 0) {
+      this.active.el.volume = target;
+    }
+    if (target === 0 && this.fadingTail) {
+      try { this.fadingTail.slot.el.volume = 0; } catch { /* ignore */ }
     }
   }
 
   setSleepGain(gain: number) {
     this.sleepGain = Math.max(0, Math.min(1, gain));
-    if (this.active) {
-      this.active.el.volume = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
+    if (!this.active || this.pausingFade) return;
+    const target = Math.max(0, Math.min(1, this.lastVolume * this.sleepGain));
+    if (!this.fadeFrame || target === 0) {
+      this.active.el.volume = target;
+    }
+    if (target === 0 && this.fadingTail) {
+      try { this.fadingTail.slot.el.volume = 0; } catch { /* ignore */ }
     }
   }
 
@@ -592,7 +778,9 @@ class AudioPlayer {
   }
 
   private stopInternal() {
+    this.pausingFade = false;
     this.cancelFade();
+    this.disposeFadingTail();
     this.stopEQWatchdog();
     if (this.endTimeout) {
       clearTimeout(this.endTimeout);
@@ -613,8 +801,9 @@ class AudioPlayer {
     this.backgroundCheck = setInterval(() => {
       if (typeof document === "undefined" || !document.hidden || !this.isPlaying() || !this.active) return;
       const d = this.active.el.duration;
+      const effCf = effectiveCrossfadeSec(usePlayerStore.getState().crossfadeSec, d);
       const remaining = Number.isFinite(d) ? d - this.getCurrentTime() : 0;
-      if (remaining > 0 && remaining <= 18 * this.lastSpeed) this.prepareNext();
+      if (remaining > 0 && remaining <= Math.max(18, effCf + 8) * this.lastSpeed) this.prepareNext();
     }, 2000);
 
     let lastStoreUpdate = 0;
@@ -630,20 +819,37 @@ class AudioPlayer {
         const time = el.currentTime;
         const duration = el.duration;
         if (typeof time === "number" && Number.isFinite(time)) {
-          const now = performance.now();
+          const now = this.nowMs();
+          const preState = usePlayerStore.getState();
+          const effCrossfade = effectiveCrossfadeSec(preState.crossfadeSec, duration);
+          const remaining = Number.isFinite(duration) ? duration - time : 0;
+          const prebufferWindow = Math.max(18, effCrossfade + 8) * this.lastSpeed;
+
           if (!this.isSeeking && now - lastStoreUpdate >= STORE_UPDATE_INTERVAL) {
             lastStoreUpdate = now;
-            usePlayerStore.getState().setCurrentTime(time);
-            const remaining = Number.isFinite(duration) ? duration - time : 0;
-            if (remaining > 0 && remaining <= 18 * this.lastSpeed && !this.standby) this.prepareNext();
+            preState.setCurrentTime(time);
+            if (remaining > 0 && remaining <= prebufferWindow) this.prepareNext();
           }
 
           const state = usePlayerStore.getState();
-          if (this.standby && !this.handingOff && !this.isSeeking && !state.isLoading && state.isPlaying
-            && state.playMode !== "single" && !state.sleepAtEndOfTrack
-            && Number.isFinite(duration) && duration - time <= 0.06 * this.lastSpeed && this.standby.ready
-            && playbackStep(state, 1, true)?.song === this.candidate) {
+          const handoffThreshold =
+            effCrossfade > 0 ? effCrossfade * this.lastSpeed : 0.06 * this.lastSpeed;
+          if (
+            this.standby &&
+            !this.handingOff &&
+            !this.isSeeking &&
+            !state.isLoading &&
+            state.isPlaying &&
+            state.playMode !== "single" &&
+            !state.sleepAtEndOfTrack &&
+            Number.isFinite(duration) &&
+            remaining <= handoffThreshold &&
+            this.standby.ready &&
+            playbackStep(state, 1, true)?.song === this.candidate
+          ) {
             this.handingOff = true;
+            this.pendingCrossfadeMs = effCrossfade > 0 ? effCrossfade * 1000 : 85;
+            this.pendingCrossfadeAt = now;
             state.nextSong();
           }
           // 统一有效歌词时间（含倍速自适应提前量与单曲偏移校准）

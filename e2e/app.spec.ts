@@ -170,6 +170,101 @@ async function setupRoutes(page: Page) {
         },
       });
     }
+    if (fn === "top/playlist") {
+      const cat = searchParams.get("cat") || "全部";
+      return route.fulfill({
+        json: {
+          playlists: [
+            {
+              id: "8801",
+              name: `${cat} · 深夜街头微醺电台`,
+              coverUrl: "/icon-512.png",
+              playCount: 1284000,
+              trackCount: 3,
+              creator: "晚风策展人",
+              description: "适合夜晚戴上耳机静静循环的城市氛围歌单。",
+              tags: ["华语", "夜晚", "治愈"],
+            },
+            {
+              id: "8802",
+              name: `${cat} · 午后咖啡馆独立流行`,
+              coverUrl: "/icon-512.png",
+              playCount: 642000,
+              trackCount: 3,
+              creator: "FlowSound精选",
+              description: "轻松慵懒的节奏，陪你度过专注下午。",
+              tags: ["流行", "轻音乐"],
+            },
+          ],
+          hasMore: false,
+        },
+      });
+    }
+    if (fn === "playlist/full") {
+      return route.fulfill({
+        json: {
+          id: id || "8801",
+          name: "全部 · 深夜街头微醺电台",
+          coverUrl: "/icon-512.png",
+          playCount: 1284000,
+          trackCount: 3,
+          creator: "晚风策展人",
+          description: "适合夜晚戴上耳机静静循环的城市氛围歌单。",
+          tags: ["华语", "夜晚", "治愈"],
+          tracks: mockTracks,
+        },
+      });
+    }
+    if (fn === "artist/detail") {
+      const name = searchParams.get("name") || "周杰伦";
+      return route.fulfill({
+        json: {
+          id: 6452,
+          name,
+          alias: ["Jay Chou"],
+          picUrl: "/icon-512.png",
+          briefDesc: "华语流行乐代表音乐人、词曲创作者与制作人，融合 R&B、古典与国风美学。",
+          musicSize: 50,
+          albumSize: 15,
+          hotSongs: mockTracks,
+          albums: [
+            {
+              id: 18905,
+              name: "叶惠美",
+              picUrl: "/icon-512.png",
+              publishTime: 1059580800000,
+              size: 11,
+              subType: "录音室版",
+            },
+            {
+              id: 18903,
+              name: "范特西",
+              picUrl: "/icon-512.png",
+              publishTime: 999993600000,
+              size: 10,
+              subType: "录音室版",
+            },
+          ],
+        },
+      });
+    }
+    if (fn === "album/detail") {
+      const name = searchParams.get("name") || "叶惠美";
+      return route.fulfill({
+        json: {
+          id: 18905,
+          name,
+          picUrl: "/icon-512.png",
+          artistId: 6452,
+          artistName: "周杰伦",
+          publishTime: 1059580800000,
+          company: "杰威尔音乐",
+          subType: "录音室专辑",
+          description: "2003 年经典录音室专辑，收录《晴天》《以父之名》《东风破》等代表作。",
+          songs: mockTracks,
+        },
+      });
+    }
     return route.fulfill({ json: {} });
   });
 }
@@ -491,9 +586,29 @@ test("歌曲列表多选：批量收藏、就地新建歌单添加、批量下�
   await expect(page.getByText("已添加 2 首到「多选精选」")).toBeVisible();
   await expect(toolbar).toHaveCount(0);
 
-  // 验证歌曲列表中点击歌手名称可直接联动跳转到对应歌手检索页
-  await page.getByTitle("搜索歌手：周杰伦").first().click();
-  await expect(page.getByRole("heading", { name: "「周杰伦」" })).toBeVisible();
+  // 验证歌曲列表中点击歌手名称直达沉浸式歌手主页 -> 切换「代表专辑」-> 进入专辑详情页 -> 收藏为歌单
+  await page.getByTitle("查看歌手：周杰伦").first().click();
+  await expect(page.getByRole("heading", { name: "周杰伦", exact: true })).toBeVisible();
+  await expect(page.getByText("Jay Chou")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("artist-view.png") });
+
+  await page.getByRole("tab", { name: /代表专辑/ }).click();
+  await expect(page.getByText("范特西")).toBeVisible();
+  await page.getByText("叶惠美").first().click();
+  await expect(page.getByRole("heading", { name: "叶惠美", exact: true })).toBeVisible();
+  await expect(page.getByText("杰威尔音乐")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("album-view.png") });
+
+  // 验证发现页「歌单广场」分类浏览与进入云端歌单详情页
+  await page.getByRole("button", { name: "发现", exact: true }).click();
+  await page.getByRole("button", { name: "歌单广场" }).click();
+  await expect(page.getByText(/深夜街头微醺电台/)).toBeVisible();
+  await page.waitForTimeout(140);
+  await page.screenshot({ path: info.outputPath("playlist-plaza.png") });
+  await page.getByText(/深夜街头微醺电台/).first().click();
+  await expect(page.getByRole("heading", { name: /深夜街头微醺电台/ })).toBeVisible();
+  await expect(page.getByText("晚风策展人")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("cloud-playlist.png") });
 
   // 进入刚建的歌单，验证全选 + 批量从歌单移除
   await page.getByTitle("多选精选").click();

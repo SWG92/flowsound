@@ -1,7 +1,10 @@
 import type { StateCreator } from "zustand";
 import type {
   AccentPreset,
+  AlbumTarget,
   AppRoute,
+  ArtistTarget,
+  CloudPlaylistSummary,
   DownloadedRecord,
   LyricLine,
   MusicPlatform,
@@ -17,6 +20,17 @@ export interface NavEntry {
   route: AppRoute;
   playlistId?: string | null;
   query?: string;
+  artist?: ArtistTarget | null;
+  album?: AlbumTarget | null;
+  cloudPlaylist?: CloudPlaylistSummary | null;
+}
+
+export interface NavigateOptions {
+  playlistId?: string | null;
+  query?: string;
+  artist?: ArtistTarget | null;
+  album?: AlbumTarget | null;
+  cloudPlaylist?: CloudPlaylistSummary | null;
 }
 
 /** 路由导航（零延迟客户端切换） */
@@ -24,9 +38,12 @@ export interface NavigationSlice {
   route: AppRoute;
   activePlaylistId: string | null;
   searchQuery: string;
+  activeArtist: ArtistTarget | null;
+  activeAlbum: AlbumTarget | null;
+  activeCloudPlaylist: CloudPlaylistSummary | null;
   navStack: NavEntry[];
   navPos: number;
-  navigate: (route: AppRoute, opts?: { playlistId?: string | null; query?: string }) => void;
+  navigate: (route: AppRoute, opts?: NavigateOptions) => void;
   goBack: () => void;
   goForward: () => void;
 }
@@ -44,6 +61,10 @@ export interface PlaybackSlice {
   playMode: PlayMode;
   speed: number;
   audioQuality: AudioQuality;
+  /** 曲间平滑交叉淡入淡出秒数（0 表示无缝瞬切，1~8 秒为等功率交叉混音） */
+  crossfadeSec: number;
+  /** 暂停/恢复柔和防炸耳微渐变开关 */
+  softFade: boolean;
   trialClip: boolean;
   replayNonce: number;
   sleepAtEndOfTrack: boolean;
@@ -80,6 +101,8 @@ export interface PlaybackSlice {
   setPlayMode: (m: PlayMode) => void;
   setSpeed: (s: number) => void;
   setAudioQuality: (q: AudioQuality) => void;
+  setCrossfadeSec: (sec: number) => void;
+  setSoftFade: (enabled: boolean) => void;
   setTrialClip: (v: boolean) => void;
   setSleepAtEndOfTrack: (v: boolean) => void;
   nextSong: (fromEnd?: boolean) => void;

@@ -105,6 +105,8 @@ const initVolume = loadStorage<number>(STORAGE_KEYS.volume, 0.8);
 const initPlayMode = loadStorage<PlayMode>(STORAGE_KEYS.playMode, "list");
 const initSpeed = loadStorage<number>(STORAGE_KEYS.speed, 1);
 const initQuality = loadStorage<AudioQuality>(STORAGE_KEYS.audioQuality, "high");
+const initCrossfade = loadStorage<number>(STORAGE_KEYS.crossfadeSec, 3);
+const initSoftFade = loadStorage<boolean>(STORAGE_KEYS.softFade, true);
 const initLyricTrans = loadStorage<boolean>(STORAGE_KEYS.lyricTrans, true);
 const rawLyricOffsets = loadStorage<Record<string, unknown>>(STORAGE_KEYS.lyricOffsets, {});
 const initLyricOffsets: LyricOffsetMap = Object.fromEntries(
@@ -176,6 +178,8 @@ export const createPlaybackSlice: SliceCreator<PlaybackSlice> = (set, get) => ({
   playMode: ["list", "single", "shuffle"].includes(initPlayMode) ? initPlayMode : "list",
   speed: Number.isFinite(initSpeed) && initSpeed >= 0.5 && initSpeed <= 2 ? initSpeed : 1,
   audioQuality: Object.hasOwn(AUDIO_QUALITY, initQuality) ? initQuality : "high",
+  crossfadeSec: Number.isFinite(initCrossfade) ? Math.max(0, Math.min(8, Math.round(initCrossfade))) : 3,
+  softFade: typeof initSoftFade === "boolean" ? initSoftFade : true,
   trialClip: false,
   replayNonce: 0,
   sleepAtEndOfTrack: false,
@@ -433,6 +437,16 @@ export const createPlaybackSlice: SliceCreator<PlaybackSlice> = (set, get) => ({
   setSpeed: (s) => {
     saveStorage(STORAGE_KEYS.speed, s);
     set({ speed: s });
+  },
+  setCrossfadeSec: (sec) => {
+    const clamped = Number.isFinite(sec) ? Math.max(0, Math.min(8, Math.round(sec))) : 0;
+    saveStorage(STORAGE_KEYS.crossfadeSec, clamped);
+    set({ crossfadeSec: clamped });
+  },
+  setSoftFade: (enabled) => {
+    const next = Boolean(enabled);
+    saveStorage(STORAGE_KEYS.softFade, next);
+    set({ softFade: next });
   },
   setAudioQuality: (q) => {
     const prev = get().audioQuality;

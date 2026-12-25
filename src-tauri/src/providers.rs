@@ -12,9 +12,10 @@ pub(crate) use crate::lyrics_parser::is_meta_or_credit_line;
 pub use crate::lyrics_parser::parse_lrc;
 use crate::models::{ResolvedAudio, Song, SourcesConfig};
 pub use crate::netease::{
-    bilibili_fallback_lyrics, netease_album, netease_artist, netease_comments, netease_lyrics,
-    netease_lyrics_upgraded, netease_playlist, netease_playlist_with_meta, netease_search,
-    netease_song_url, netease_suggest,
+    bilibili_fallback_lyrics, netease_album, netease_album_detail, netease_artist,
+    netease_artist_detail, netease_comments, netease_lyrics, netease_lyrics_upgraded,
+    netease_playlist, netease_playlist_full, netease_playlist_with_meta, netease_search,
+    netease_song_url, netease_suggest, netease_top_playlists,
 };
 use crate::netease::{
     clear_verified_netease_urls, get_warm_netease_url, remove_verified_netease_url,

@@ -5,6 +5,7 @@ mod desktop_shell;
 mod downloads;
 mod krc;
 mod kugou;
+mod library_db;
 mod local_music;
 mod lyrics_parser;
 mod models;
@@ -23,7 +24,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::RwLock;
 
 use crate::desktop_shell::{DesktopLyricsPayload, SavedBounds};
-use crate::models::{LyricLine, ResolvedAudio, SearchResult, Song, SourcesConfig, SuggestResult};
+use crate::models::{
+    AlbumDetail, ArtistDetail, CloudPlaylistDetail, LibraryStorageInfo, LyricLine, ResolvedAudio,
+    SearchResult, Song, SourcesConfig, SuggestResult, TopPlaylistsResp,
+};
 use crate::stream_proxy::StreamProxy;
 
 pub struct AppState {
@@ -52,12 +56,17 @@ fn get_stream_base(state: State<'_, AppState>) -> String {
 
 #[tauri::command]
 fn read_library(app: AppHandle) -> Option<HashMap<String, String>> {
-    config::read_library(&app)
+    library_db::read_library(&app)
 }
 
 #[tauri::command]
 fn write_library(app: AppHandle, payload: HashMap<String, String>) -> Result<bool, String> {
-    config::write_library(&app, payload)
+    library_db::write_library(&app, payload)
+}
+
+#[tauri::command]
+fn get_library_storage_info(app: AppHandle) -> Result<LibraryStorageInfo, String> {
+    library_db::get_library_storage_info(&app)
 }
 
 #[tauri::command]
@@ -402,6 +411,54 @@ async fn music_album(state: State<'_, AppState>, id: String) -> Result<serde_jso
     providers::netease_album(&state.client, &id, &cfg).await
 }
 
+#[tauri::command]
+async fn music_artist_detail(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    name: Option<String>,
+) -> Result<ArtistDetail, String> {
+    let cfg = state.sources.read().await.clone();
+    providers::netease_artist_detail(&state.client, id.as_deref(), name.as_deref(), &cfg).await
+}
+
+#[tauri::command]
+async fn music_album_detail(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    name: Option<String>,
+    artist: Option<String>,
+) -> Result<AlbumDetail, String> {
+    let cfg = state.sources.read().await.clone();
+    providers::netease_album_detail(
+        &state.client,
+        id.as_deref(),
+        name.as_deref(),
+        artist.as_deref(),
+        &cfg,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn music_top_playlists(
+    state: State<'_, AppState>,
+    cat: String,
+    page: i64,
+    limit: i64,
+) -> Result<TopPlaylistsResp, String> {
+    let cfg = state.sources.read().await.clone();
+    providers::netease_top_playlists(&state.client, &cat, page, limit, &cfg).await
+}
+
+#[tauri::command]
+async fn music_playlist_full(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<CloudPlaylistDetail, String> {
+    let cfg = state.sources.read().await.clone();
+    providers::netease_playlist_full(&state.client, &id, &cfg).await
+}
+
 pub fn run() {
     let client = providers::build_client();
     let stream_client = providers::build_stream_client();
@@ -437,7 +494,7 @@ pub fn run() {
         )
         .setup(move |app| {
             let handle = app.handle().clone();
-            config::migrate_legacy_library_if_needed(&handle);
+            let _ = library_db::init_and_migrate(&handle);
             let sources = config::load_sources_config(&handle);
 
             let init_folders = sources.local_folders.clone();
@@ -496,6 +553,7 @@ pub fn run() {
             get_stream_base,
             read_library,
             write_library,
+            get_library_storage_info,
             get_sources_config,
             save_sources_config,
             test_custom_source,
@@ -505,6 +563,8 @@ pub fn run() {
             music_search,
             music_playlist,
             music_playlist_meta,
+            music_playlist_full,
+            music_top_playlists,
             music_lyric,
             music_resolve_audio,
             report_playback_outcome,
@@ -513,6 +573,8 @@ pub fn run() {
             music_comments,
             music_artist,
             music_album,
+            music_artist_detail,
+            music_album_detail,
             desktop_shell::set_mini_mode,
             desktop_shell::set_tray_state,
             desktop_shell::window_close_action,

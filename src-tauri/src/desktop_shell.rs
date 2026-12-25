@@ -26,6 +26,16 @@ pub struct DesktopLyricsPayload {
     pub line: String,
     pub trans: String,
     pub next_line: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syllables: Option<Vec<crate::models::Syllable>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyric_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

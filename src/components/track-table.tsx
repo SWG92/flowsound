@@ -18,6 +18,7 @@ import {
   SquareCheck,
   SquareMinus,
   UserRoundSearch,
+  Disc3,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useTrackSelection } from "@/hooks/use-track-selection";
@@ -119,7 +120,7 @@ export function TrackTable({
     e.preventDefault();
     e.stopPropagation();
     const x = Math.min(e.clientX, window.innerWidth - 210);
-    const y = Math.min(e.clientY, window.innerHeight - 260);
+    const y = Math.min(e.clientY, window.innerHeight - 296);
     setMenuSong({ song, x, y });
   };
 
@@ -312,11 +313,17 @@ export function TrackTable({
                             <span key={`${a.id}-${a.name}-${idx}`}>
                               {idx > 0 && " / "}
                               <span
-                                title={selection.active ? undefined : `搜索歌手：${a.name}`}
+                                title={selection.active ? undefined : `查看歌手：${a.name}`}
                                 onClick={(e) => {
                                   if (selection.active || e.ctrlKey || e.metaKey || e.shiftKey || !a.name.trim()) return;
                                   e.stopPropagation();
-                                  navigate("search", { query: a.name.trim() });
+                                  navigate("artist", {
+                                    artist: {
+                                      id: !song.platform || song.platform === "netease" ? a.id : 0,
+                                      name: a.name.trim(),
+                                      picUrl: a.picUrl,
+                                    },
+                                  });
                                 }}
                                 className={
                                   selection.active
@@ -337,11 +344,18 @@ export function TrackTable({
                 <p className="hidden md:block text-xs text-[var(--text-secondary)] truncate">
                   {song.album?.name ? (
                     <span
-                      title={selection.active ? undefined : `搜索专辑：${song.album.name}`}
+                      title={selection.active ? undefined : `查看专辑：${song.album.name}`}
                       onClick={(e) => {
                         if (selection.active || e.ctrlKey || e.metaKey || e.shiftKey || !song.album.name.trim()) return;
                         e.stopPropagation();
-                        navigate("search", { query: song.album.name.trim() });
+                        navigate("album", {
+                          album: {
+                            id: !song.platform || song.platform === "netease" ? song.album.id : 0,
+                            name: song.album.name.trim(),
+                            artist: song.artists?.[0]?.name?.trim() || "",
+                            picUrl: song.album.picUrl,
+                          },
+                        });
                       }}
                       className={
                         selection.active
@@ -495,14 +509,46 @@ export function TrackTable({
               <button
                 type="button"
                 onClick={() => {
-                  const artist = menuSong.song.artists[0].name.trim();
+                  const first = menuSong.song.artists[0];
+                  const name = first.name.trim();
+                  const isNetease = !menuSong.song.platform || menuSong.song.platform === "netease";
                   setMenuSong(null);
-                  if (artist) navigate("search", { query: artist });
+                  if (name) {
+                    navigate("artist", {
+                      artist: { id: isNetease ? first.id : 0, name, picUrl: first.picUrl },
+                    });
+                  }
                 }}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
               >
                 <UserRoundSearch className="size-3.5 text-[var(--text-secondary)] shrink-0" />
                 <span className="truncate">查看歌手「{menuSong.song.artists[0].name}」</span>
+              </button>
+            )}
+            {menuSong.song.album?.name?.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  const alb = menuSong.song.album;
+                  const name = alb.name.trim();
+                  const isNetease = !menuSong.song.platform || menuSong.song.platform === "netease";
+                  const artist = menuSong.song.artists?.[0]?.name?.trim() || "";
+                  setMenuSong(null);
+                  if (name) {
+                    navigate("album", {
+                      album: {
+                        id: isNetease ? alb.id : 0,
+                        name,
+                        artist,
+                        picUrl: alb.picUrl,
+                      },
+                    });
+                  }
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
+              >
+                <Disc3 className="size-3.5 text-[var(--text-secondary)] shrink-0" />
+                <span className="truncate">查看专辑「{menuSong.song.album.name}」</span>
               </button>
             )}
             {!selection.active && (

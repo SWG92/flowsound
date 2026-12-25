@@ -206,11 +206,17 @@ export function ArtworkStage({
               <span key={`${a.id}-${a.name}-${idx}`}>
                 {idx > 0 && " / "}
                 <span
-                  title={`查看「${a.name}」的歌曲`}
+                  title={`查看歌手：${a.name}`}
                   onClick={() => {
                     if (!a.name.trim()) return;
                     setShowFullPlayer(false);
-                    navigate("search", { query: a.name.trim() });
+                    navigate("artist", {
+                      artist: {
+                        id: !currentSong.platform || currentSong.platform === "netease" ? a.id : 0,
+                        name: a.name.trim(),
+                        picUrl: a.picUrl,
+                      },
+                    });
                   }}
                   className="hover:text-white hover:underline underline-offset-3 cursor-pointer transition-colors"
                 >
@@ -222,11 +228,18 @@ export function ArtworkStage({
               <>
                 <span className="mx-1.5 text-white/35">·</span>
                 <span
-                  title={`搜索专辑「${currentSong.album.name}」`}
+                  title={`查看专辑：${currentSong.album.name}`}
                   onClick={() => {
                     if (!currentSong.album.name.trim()) return;
                     setShowFullPlayer(false);
-                    navigate("search", { query: currentSong.album.name.trim() });
+                    navigate("album", {
+                      album: {
+                        id: !currentSong.platform || currentSong.platform === "netease" ? currentSong.album.id : 0,
+                        name: currentSong.album.name.trim(),
+                        artist: currentSong.artists?.[0]?.name?.trim() || "",
+                        picUrl: currentSong.album.picUrl,
+                      },
+                    });
                   }}
                   className="hover:text-white hover:underline underline-offset-3 cursor-pointer transition-colors"
                 >

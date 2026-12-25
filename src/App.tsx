@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
+import { audioPlayer } from "@/lib/audio-player";
+import { effectiveLyricTime } from "@/lib/lyric-time";
 import { usePlayerRuntime } from "@/hooks/use-player-runtime";
 import { getProductProfile } from "@/lib/product-line";
 import {
@@ -26,6 +28,9 @@ import { ToastViewport } from "@/components/toast";
 import { DiscoverView } from "@/views/discover-view";
 import { SearchView } from "@/views/search-view";
 import { LocalView } from "@/views/local-view";
+import { ArtistView } from "@/views/artist-view";
+import { AlbumView } from "@/views/album-view";
+import { CloudPlaylistView } from "@/views/cloud-playlist-view";
 import {
   BlacklistView,
   DailyView,
@@ -88,6 +93,8 @@ export function App() {
             const s = usePlayerStore.getState();
             const cur = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex] : undefined;
             const nxt = s.currentLyricIndex >= 0 ? s.lyrics[s.currentLyricIndex + 1] : s.lyrics[0];
+            const rawTime = audioPlayer.hasSource() ? audioPlayer.getCurrentTime() : s.currentTime;
+            const lyricTime = effectiveLyricTime(rawTime, s.speed, s.lyricOffset);
             pushDesktopLyrics({
               songName: s.currentSong?.name ?? "",
               artist: s.currentSong?.artists?.map((a) => a.name).join(" / ") ?? "",
@@ -95,6 +102,11 @@ export function App() {
               line: cur?.text ?? "",
               trans: s.lyricTrans ? (cur?.transText ?? "") : "",
               nextLine: nxt?.text ?? "",
+              syllables: cur?.syllables,
+              endTime: cur?.endTime ?? nxt?.time,
+              lyricTime,
+              sentAtMs: Date.now(),
+              speed: s.speed,
             });
           }
         })
@@ -140,6 +152,9 @@ export function App() {
             {route === "favorites" && <FavoritesView />}
             {route === "history" && <HistoryView />}
             {route === "playlist" && <PlaylistView />}
+            {route === "artist" && <ArtistView />}
+            {route === "album" && <AlbumView />}
+            {route === "cloud-playlist" && <CloudPlaylistView />}
             {route === "blacklist" && <BlacklistView />}
             {route === "settings" && (
               <SettingsView
