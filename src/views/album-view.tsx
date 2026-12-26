@@ -20,20 +20,9 @@ import { useToastStore } from "@/lib/toast-store";
 import { playableSongs } from "@/lib/song-list";
 import { durationLabel } from "@/lib/library-tracks";
 import { shuffle } from "@/lib/roaming";
-import { fallbackCover } from "@/lib/utils";
+import { fallbackCover, resizeCoverUrl } from "@/lib/utils";
 import { TrackTable } from "@/components/track-table";
 import type { AlbumDetail } from "@/lib/types";
-
-function resizePic(rawUrl?: string, size = 360): string {
-  if (!rawUrl) return "";
-  const url =
-    rawUrl.startsWith("http://127.0.0.1:") || rawUrl.startsWith("http://localhost:")
-      ? rawUrl
-      : rawUrl.replace(/^http:/, "https:");
-  return /^https:\/\/[^/]*\.music\.126\.net\//i.test(url) && !url.includes("?")
-    ? `${url}?param=${size}y${size}`
-    : url;
-}
 
 function formatReleaseDate(ts?: number): string {
   if (!ts || !Number.isFinite(ts) || ts <= 0) return "";
@@ -120,7 +109,8 @@ export function AlbumView() {
   const artistName = detail?.artistName || targetArtist || detail?.songs?.[0]?.artists?.[0]?.name || "";
   const artistId = detail?.artistId || 0;
   const coverRaw = detail?.picUrl || activeAlbum.picUrl || detail?.songs?.[0]?.album?.picUrl || "";
-  const coverUrl = resizePic(coverRaw, 380);
+  const coverUrl = resizeCoverUrl(coverRaw, 320);
+  const coverGlowUrl = resizeCoverUrl(coverRaw, 160);
   const releaseDate = formatReleaseDate(detail?.publishTime);
   const company = detail?.company?.trim() ?? "";
   const subType = detail?.subType?.trim() || "专辑";
@@ -158,16 +148,17 @@ export function AlbumView() {
   return (
     <div className="relative h-full flex flex-col min-h-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-2 gap-3.5 overflow-hidden">
       {/* 柔和封面顶部氛围光晕 */}
-      {coverUrl && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-64 overflow-hidden opacity-26 dark:opacity-22">
+      {coverGlowUrl && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden fs-hero-glow opacity-[0.13] dark:opacity-[0.20]">
           <img
-            src={coverUrl}
+            src={coverGlowUrl}
             onError={fallbackCover}
             alt=""
             aria-hidden="true"
-            className="w-full h-full object-cover blur-[88px] scale-125 saturate-150"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover blur-[80px] scale-125 saturate-150 brightness-115 dark:brightness-95"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--stage-bg)]/70 to-[var(--stage-bg)]" />
         </div>
       )}
 
@@ -176,12 +167,12 @@ export function AlbumView() {
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5">
           {/* 高清方形圆角专辑封面 + 柔和光晕 */}
           <div className="relative shrink-0">
-            {coverUrl && (
+            {coverGlowUrl && (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -inset-1.5 rounded-2xl overflow-hidden blur-md opacity-45 saturate-150"
               >
-                <img src={coverUrl} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
+                <img src={coverGlowUrl} onError={fallbackCover} alt="" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               </div>
             )}
             <div className="relative size-24 sm:size-28 rounded-2xl overflow-hidden bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)] shadow-md">
@@ -190,6 +181,8 @@ export function AlbumView() {
                   src={coverUrl}
                   onError={fallbackCover}
                   alt={albumTitle}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               ) : (

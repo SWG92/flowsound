@@ -192,6 +192,8 @@ test("网易云歌单链接解析、B站组合键、推荐歌单、LRC自动偏�
   assert.equal(parseNeteasePlaylistId("invalid-link"), null);
 
   assert.equal(isSongKey("bilibili:BV1BZbSzZEGT"), true);
+  assert.equal(isSongKey("migu:600929000002915713"), true);
+  assert.equal(isSongKey("kuwo:463021604"), true);
   assert.equal(RECOMMEND_PLAYLISTS.includes("3776523"), false);
   assert.ok(RECOMMEND_PLAYLISTS.length >= 5);
   assert.ok(ROAMING_GENRES.length >= 10);
@@ -375,6 +377,30 @@ test("server/web-api.mjs 支持 B站/stream 安全校验且拦截非法 bvid", a
   await handleWebApiRequest({ method: "GET", url: "/api/music?fn=song/url&platform=bilibili&id=bad" }, urlRes);
   assert.equal(urlStatus, 400);
   assert.match(urlBody, /Invalid bvid/);
+
+  let kuwoStatus = 200;
+  let kuwoBody = "";
+  const kuwoRes = {
+    set statusCode(v) { kuwoStatus = v; },
+    get statusCode() { return kuwoStatus; },
+    setHeader() {},
+    end(str) { kuwoBody = str || ""; },
+  };
+  await handleWebApiRequest({ method: "GET", url: "/api/music?fn=song/url&platform=kuwo&id=abc" }, kuwoRes);
+  assert.equal(kuwoStatus, 400);
+  assert.match(kuwoBody, /Invalid kuwo rid/);
+
+  let miguStatus = 200;
+  let miguBody = "";
+  const miguRes = {
+    set statusCode(v) { miguStatus = v; },
+    get statusCode() { return miguStatus; },
+    setHeader() {},
+    end(str) { miguBody = str || ""; },
+  };
+  await handleWebApiRequest({ method: "GET", url: "/api/music?fn=song/url&platform=migu&id=12" }, miguRes);
+  assert.equal(miguStatus, 400);
+  assert.match(miguBody, /Invalid migu contentId/);
 });
 
 test("歌词同步统一使用 LYRIC_LEAD_SEC 提前量，消除 80ms 回跳抖动", async () => {

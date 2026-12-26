@@ -113,8 +113,8 @@ export function ArtworkStage({
   const pct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
   const activePlat = (audioSource?.platform || currentSong.platform || "netease") as MusicPlatform;
   const sourceChoices: MusicPlatform[] = hasCustom
-    ? ["netease", "qq", "kugou", "bilibili", "custom"]
-    : ["netease", "qq", "kugou", "bilibili"];
+    ? ["netease", "migu", "kugou", "kuwo", "qq", "bilibili", "custom"]
+    : ["netease", "migu", "kugou", "kuwo", "qq", "bilibili"];
   const qualityBadge =
     currentSong.platform === "local"
       ? currentSong.format || "无损"
@@ -144,7 +144,7 @@ export function ArtworkStage({
               isPlaying ? "opacity-66 scale-105" : "opacity-25 scale-92"
             }`}
           >
-            <img src={coverUrl} alt="" className="w-full h-full object-cover scale-115" />
+            <img src={coverUrl} alt="" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover scale-115" />
           </div>
         )}
 
@@ -168,6 +168,8 @@ export function ArtworkStage({
                       src={coverUrl}
                       onError={fallbackCover}
                       alt={currentSong.name}
+                      decoding="async"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -190,6 +192,8 @@ export function ArtworkStage({
                   src={coverUrl}
                   onError={fallbackCover}
                   alt={currentSong.name}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               ) : (

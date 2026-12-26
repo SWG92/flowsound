@@ -102,7 +102,7 @@ pub async fn qq_search(
                     let pic_url = if album_mid.is_empty() {
                         String::new()
                     } else {
-                        format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
+                        format!("https://y.gtimg.cn/music/photo_new/T002R300x300M000{album_mid}.jpg")
                     };
                     let song = Song {
                         id: hash_mid(mid),
@@ -216,7 +216,7 @@ pub async fn qq_search(
             let pic_url = if album_mid.is_empty() {
                 String::new()
             } else {
-                format!("https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg")
+                format!("https://y.gtimg.cn/music/photo_new/T002R300x300M000{album_mid}.jpg")
             };
             let song = Song {
                 id: hash_mid(mid),

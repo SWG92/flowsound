@@ -12,6 +12,7 @@ import {
   Sparkles,
   TrendingUp,
   WifiOff,
+  Zap,
 } from "lucide-react";
 import { DEFAULT_PLAYLIST_IDS } from "@/lib/constants";
 import {
@@ -24,7 +25,7 @@ import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
 import { playableSongs } from "@/lib/song-list";
 import { shuffle } from "@/lib/roaming";
-import { coverImage, fallbackCover } from "@/lib/utils";
+import { coverImage, fallbackCover, resizeCoverUrl } from "@/lib/utils";
 import { TrackTable } from "@/components/track-table";
 import type { CloudPlaylistSummary, Song } from "@/lib/types";
 
@@ -50,12 +51,22 @@ const CHARTS = [
     pid: DEFAULT_PLAYLIST_IDS.new,
     icon: Sparkles,
   },
+  {
+    id: "douyin",
+    label: "抖音热歌榜",
+    sub: "短视频爆款与抖音热歌",
+    pid: DEFAULT_PLAYLIST_IDS.douyin,
+    icon: Zap,
+  },
 ] as const;
 
 const PLAYLIST_CATS = [
   { label: "推荐", cat: "全部" },
+  { label: "网络热歌", cat: "网络歌曲" },
   { label: "华语", cat: "华语" },
   { label: "流行", cat: "流行" },
+  { label: "欧美", cat: "欧美" },
+  { label: "古风", cat: "古风" },
   { label: "民谣", cat: "民谣" },
   { label: "摇滚", cat: "摇滚" },
   { label: "电子", cat: "电子" },
@@ -67,17 +78,6 @@ const PLAYLIST_CATS = [
 
 type ChartKey = (typeof CHARTS)[number]["id"];
 type DiscoverMode = "charts" | "playlists";
-
-function resizePic(rawUrl?: string, size = 320): string {
-  if (!rawUrl) return "/icon-192.svg";
-  const url =
-    rawUrl.startsWith("http://127.0.0.1:") || rawUrl.startsWith("http://localhost:")
-      ? rawUrl
-      : rawUrl.replace(/^http:/, "https:");
-  return /^https:\/\/[^/]*\.music\.126\.net\//i.test(url) && !url.includes("?")
-    ? `${url}?param=${size}y${size}`
-    : url;
-}
 
 function formatPlayCount(count?: number): string {
   if (!count || !Number.isFinite(count) || count <= 0) return "";
@@ -183,12 +183,12 @@ export function DiscoverView() {
   const heroCoverUrl =
     mode === "charts"
       ? hero?.album?.picUrl
-        ? coverImage(hero, 240)
+        ? coverImage(hero, 160)
         : ""
       : plItems[0]?.coverUrl
-        ? resizePic(plItems[0].coverUrl, 240)
+        ? resizeCoverUrl(plItems[0].coverUrl, 160) || "/icon-192.svg"
         : hero?.album?.picUrl
-          ? coverImage(hero, 240)
+          ? coverImage(hero, 160)
           : "";
 
   const handlePlayChart = (key: ChartKey, doShuffle: boolean) => {
@@ -220,17 +220,18 @@ export function DiscoverView() {
 
   return (
     <div className="relative h-full flex flex-col min-h-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-2 gap-4 overflow-hidden">
-      {/* 柔和封面顶部氛围光晕 */}
+      {/* 柔和封面顶部氛围光晕（遮罩渐隐，彻底消除浅色主题黑框） */}
       {heroCoverUrl && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-64 overflow-hidden opacity-28 dark:opacity-22">
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden fs-hero-glow opacity-[0.13] dark:opacity-[0.22]">
           <img
             src={heroCoverUrl}
             onError={fallbackCover}
             alt=""
             aria-hidden="true"
-            className="w-full h-full object-cover blur-[86px] scale-125 saturate-150"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover blur-[80px] scale-125 saturate-150 brightness-115 dark:brightness-95"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--stage-bg)]/65 to-transparent" />
         </div>
       )}
 
@@ -243,13 +244,17 @@ export function DiscoverView() {
                 src={coverImage(hero, 160)}
                 onError={fallbackCover}
                 alt=""
+                decoding="async"
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             ) : mode === "playlists" && plItems[0]?.coverUrl ? (
               <img
-                src={resizePic(plItems[0].coverUrl, 160)}
+                src={resizeCoverUrl(plItems[0].coverUrl, 160) || "/icon-192.svg"}
                 onError={fallbackCover}
                 alt=""
+                decoding="async"
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -352,11 +357,11 @@ export function DiscoverView() {
 
       {mode === "charts" ? (
         <>
-          {/* 三张专辑质感视觉榜单卡片 */}
+          {/* 四张专辑质感视觉榜单卡片 */}
           <div
             role="tablist"
             aria-label="发现音乐榜单"
-            className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3.5 shrink-0"
+            className="relative z-10 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 shrink-0"
           >
             {CHARTS.map((c) => {
               const chartRaw = lists[c.id];
@@ -380,7 +385,7 @@ export function DiscoverView() {
                       setActive(c.id);
                     }
                   }}
-                  className={`group relative rounded-2xl p-3.5 flex items-center gap-3.5 backdrop-blur-md transition-all duration-200 cursor-pointer overflow-hidden ${
+                  className={`group relative rounded-2xl p-3 flex items-center gap-2.5 backdrop-blur-md transition-all duration-200 cursor-pointer overflow-hidden ${
                     selected
                       ? "border border-[var(--accent)]/75 ring-1 ring-inset ring-[var(--accent)]/35 bg-[var(--accent-soft)] shadow-[0_12px_28px_-14px_var(--accent)]"
                       : "border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:shadow-md"
@@ -394,7 +399,7 @@ export function DiscoverView() {
                   )}
 
                   <div
-                    className={`relative size-15 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm transition-all ${
+                    className={`relative size-12 rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm transition-all ${
                       selected ? "ring-2 ring-[var(--accent)]/45" : "border border-[var(--border-subtle)]"
                     }`}
                   >
@@ -403,6 +408,8 @@ export function DiscoverView() {
                         src={coverImage(top, 160)}
                         onError={fallbackCover}
                         alt=""
+                        decoding="async"
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ease-out"
                       />
                     ) : (
@@ -428,33 +435,31 @@ export function DiscoverView() {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-1.5 min-w-0">
                       <span
-                        className={`inline-flex items-center gap-1.5 text-sm font-bold tracking-tight ${
+                        className={`inline-flex items-center gap-1 min-w-0 text-[13.5px] font-bold tracking-tight ${
                           selected ? "text-[var(--accent)]" : "text-[var(--text-primary)]"
                         }`}
                       >
                         <Icon className={`size-3.5 shrink-0 ${selected ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`} />
-                        {c.label}
-                        {selected && (
-                          <span className="text-[10px] leading-none px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] font-semibold">
-                            当前
-                          </span>
-                        )}
+                        <span className="truncate">{c.label}</span>
                       </span>
-                      <span
-                        className={`text-[11px] tabular-nums shrink-0 ${
-                          selected ? "text-[var(--accent)] font-semibold" : "text-[var(--text-muted)]"
-                        }`}
-                      >
-                        {chartSongs.length > 0 ? `${chartSongs.length} 首` : chartRaw === undefined ? "…" : "0"}
-                      </span>
+                      {selected ? (
+                        <span className="text-[10px] leading-none px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] font-semibold whitespace-nowrap shrink-0">
+                          当前
+                        </span>
+                      ) : (
+                        <span className="text-[11px] tabular-nums text-[var(--text-muted)] whitespace-nowrap shrink-0">
+                          {chartSongs.length > 0 ? `${chartSongs.length} 首` : chartRaw === undefined ? "…" : "0"}
+                        </span>
+                      )}
                     </div>
                     <p
-                      className={`text-xs truncate mt-1.5 ${
+                      className={`text-[11.5px] truncate mt-1 ${
                         selected ? "text-[var(--text-primary)]/85" : "text-[var(--text-secondary)]"
                       }`}
                     >
+                      {selected && chartSongs.length > 0 ? `${chartSongs.length} 首 · ` : ""}
                       {top ? `${top.name} · ${top.artists.map((a) => a.name).join("/")}` : c.sub}
                     </p>
                   </div>
@@ -571,10 +576,12 @@ export function DiscoverView() {
                       >
                         <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xs">
                           <img
-                            src={resizePic(p.coverUrl, 320)}
+                            src={resizeCoverUrl(p.coverUrl, 320) || "/icon-192.svg"}
                             onError={fallbackCover}
                             alt={p.name}
                             loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ease-out"
                           />
                           {countLabel && (

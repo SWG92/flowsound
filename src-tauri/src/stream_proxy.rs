@@ -3,15 +3,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use serde::Deserialize;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::RwLock;
 use tokio_util::io::ReaderStream;
+
+use crate::cover_cache::CoverCache;
+
+#[derive(Deserialize)]
+struct CoverQuery {
+    url: String,
+}
 
 #[derive(Clone)]
 pub struct RemoteStream {
@@ -24,6 +32,7 @@ pub struct RemoteStream {
 pub struct StreamProxy {
     pub port: u16,
     pub client: reqwest::Client,
+    pub cover_cache: Arc<CoverCache>,
     pub local_files: Arc<RwLock<HashMap<String, PathBuf>>>,
     pub local_covers: Arc<RwLock<HashMap<String, (String, Vec<u8>)>>>,
     pub downloaded_map: Arc<RwLock<HashMap<String, String>>>,
@@ -44,6 +53,7 @@ impl StreamProxy {
         let proxy = Self {
             port,
             client,
+            cover_cache: Arc::new(CoverCache::new()),
             local_files: Arc::new(RwLock::new(HashMap::new())),
             local_covers: Arc::new(RwLock::new(HashMap::new())),
             downloaded_map: Arc::new(RwLock::new(HashMap::new())),
@@ -55,6 +65,7 @@ impl StreamProxy {
             .route("/local/audio/{id}", get(serve_local_audio).options(cors_preflight))
             .route("/local/cover/{id}", get(serve_local_cover).options(cors_preflight))
             .route("/proxy/audio/{token}", get(serve_remote_audio).options(cors_preflight))
+            .route("/proxy/cover", get(serve_remote_cover).options(cors_preflight))
             .with_state(proxy.clone());
 
         tokio::spawn(async move {
@@ -289,4 +300,27 @@ async fn serve_remote_audio(
     }
     cors_headers(h);
     resp
+}
+
+async fn serve_remote_cover(
+    State(state): State<StreamProxy>,
+    Query(query): Query<CoverQuery>,
+) -> Response {
+    match state.cover_cache.get_or_fetch(&query.url).await {
+        Ok((mime, bytes)) => {
+            let mut resp = Response::new(Body::from(bytes));
+            let h = resp.headers_mut();
+            if let Ok(v) = HeaderValue::from_str(&mime) {
+                h.insert(header::CONTENT_TYPE, v);
+            }
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=604800, immutable"),
+            );
+            cors_headers(h);
+            resp
+        }
+        Err("forbidden") => StatusCode::BAD_REQUEST.into_response(),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
 }

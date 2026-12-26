@@ -205,6 +205,12 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
 .performance .fs-mesh-b { animation: none; }
 .performance .fs-ambient-root { display: none; }
 
+/* 顶部封面氛围光晕平滑渐隐遮罩：彻底消除半透明底幕下边界硬切黑框 */
+.fs-hero-glow {
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.42) 48%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.42) 48%, transparent 100%);
+}
+
 /* 极微胶片噪点层：消除深暗大面积渐变的 8-bit 色带断层，性能模式自动关闭 */
 .fs-film-grain {
   opacity: 0.032;

@@ -172,13 +172,16 @@ async function setupRoutes(page: Page) {
     }
     if (fn === "top/playlist") {
       const cat = searchParams.get("cat") || "全部";
+      const darkCoverSvg =
+        "data:image/svg+xml;utf8," +
+        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><rect width="320" height="320" fill="#0b0b0e"/><circle cx="160" cy="160" r="88" fill="#1e1e26"/></svg>');
       return route.fulfill({
         json: {
           playlists: [
             {
               id: "8801",
               name: `${cat} · 深夜街头微醺电台`,
-              coverUrl: "/icon-512.png",
+              coverUrl: darkCoverSvg,
               playCount: 1284000,
               trackCount: 3,
               creator: "晚风策展人",
@@ -277,9 +280,10 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(page.getByRole("heading", { name: "发现音乐" })).toBeVisible();
   await expect(page.getByText("落单恋人").first()).toBeVisible();
 
-  // 验证发现页榜单强选中高亮与切换（热歌榜 -> 飙升榜 -> 热歌榜）
+  // 验证发现页榜单强选中高亮与切换（热歌榜 -> 飙升榜 -> 抖音热歌榜 -> 热歌榜）
   const hotTab = page.locator('[role="tab"][data-chart="hot"]');
   const risingTab = page.locator('[role="tab"][data-chart="rising"]');
+  const douyinTab = page.locator('[role="tab"][data-chart="douyin"]');
   await expect(hotTab).toHaveAttribute("aria-selected", "true");
   await expect(hotTab.getByText("当前")).toBeVisible();
   await expect(risingTab).toHaveAttribute("aria-selected", "false");
@@ -287,6 +291,9 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(risingTab).toHaveAttribute("aria-selected", "true");
   await expect(risingTab.getByText("当前")).toBeVisible();
   await expect(hotTab).toHaveAttribute("aria-selected", "false");
+  await douyinTab.click();
+  await expect(douyinTab).toHaveAttribute("aria-selected", "true");
+  await expect(douyinTab.getByText("当前")).toBeVisible();
   await hotTab.click();
   await expect(hotTab).toHaveAttribute("aria-selected", "true");
 
@@ -485,6 +492,10 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(page.locator('[role="tab"][data-chart="rising"]')).toHaveAttribute("aria-selected", "true");
   await page.waitForTimeout(220);
   await page.screenshot({ path: info.outputPath("home-light-rising.png") });
+  await page.getByRole("button", { name: "歌单广场" }).click();
+  await expect(page.getByText(/深夜街头微醺电台/)).toBeVisible();
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: info.outputPath("playlist-plaza-light.png") });
 
   // 验证搜索框建议键盘导航（ArrowDown + Enter）、一键播放与分页「加载更多」
   const searchInput = page.getByPlaceholder(/搜索歌曲/);

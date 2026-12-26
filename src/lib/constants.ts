@@ -2,6 +2,7 @@ export const DEFAULT_PLAYLIST_IDS = {
   hot: "3778678",
   rising: "19723756",
   new: "3779629",
+  douyin: "2250011882",
 } as const;
 
 export const RECOMMEND_PLAYLISTS = [
@@ -52,6 +53,6 @@ export const MAX_SEARCH_HISTORY = 20;
 
 export const APP_INFO = {
   name: "FlowSound",
-  version: "2.14.0",
+  version: "2.15.0",
   tech: "Tauri v2 (Rust) + Vite + React 19",
 } as const;

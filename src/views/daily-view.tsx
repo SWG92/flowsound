@@ -76,8 +76,10 @@ export function DailyView() {
       const pools = await Promise.all([
         fetchPlaylistSongs(primaryId, force).catch(() => []),
         fetchPlaylistSongs(secondaryId).catch(() => []),
-        searchPlatform("qq", artistA, 1, 6).then((r) => r.songs || []).catch(() => []),
+        searchPlatform("migu", artistA, 1, 6).then((r) => r.songs || []).catch(() => []),
         searchPlatform("kugou", artistB, 1, 6).then((r) => r.songs || []).catch(() => []),
+        searchPlatform("kuwo", artistA, 1, 5).then((r) => r.songs || []).catch(() => []),
+        searchPlatform("qq", artistB, 1, 5).then((r) => r.songs || []).catch(() => []),
       ]);
 
       let merged = shuffle(playableSongs(mergeSongs(...pools), blacklist)).slice(0, 30);
@@ -110,9 +112,8 @@ export function DailyView() {
   return (
     <div className="relative h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4 overflow-hidden">
       {hero?.album?.picUrl && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden opacity-24 dark:opacity-20">
-          <img src={coverImage(hero, 240)} alt="" className="w-full h-full object-cover blur-[86px] scale-125 saturate-150" />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--stage-bg)]/65 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden fs-hero-glow opacity-[0.13] dark:opacity-[0.20]">
+          <img src={coverImage(hero, 160)} onError={fallbackCover} alt="" aria-hidden="true" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover blur-[80px] scale-125 saturate-150 brightness-115 dark:brightness-95" />
         </div>
       )}
 
@@ -120,7 +121,7 @@ export function DailyView() {
         <div className="flex items-center gap-4 min-w-0">
           <div className="size-16 rounded-2xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-md relative">
             {hero?.album?.picUrl ? (
-              <img src={coverImage(hero, 200)} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
+              <img src={coverImage(hero, 160)} onError={fallbackCover} alt="" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full grid place-items-center text-[var(--accent)] bg-[var(--accent-soft)]">
                 <Music2 className="size-6" />

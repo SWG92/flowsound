@@ -138,7 +138,7 @@ pub struct SourceHealthTracker {
     stats: HashMap<String, PlatformStats>,
 }
 
-const TRACKED_PLATFORMS: &[&str] = &["netease", "qq", "kugou", "bilibili", "custom"];
+const TRACKED_PLATFORMS: &[&str] = &["netease", "migu", "kugou", "kuwo", "qq", "bilibili", "custom"];
 
 impl SourceHealthTracker {
     pub fn new() -> Self {

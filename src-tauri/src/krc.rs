@@ -142,6 +142,7 @@ fn extract_krc_embedded_trans(krc: &str) -> Vec<String> {
 }
 
 /// 解析酷狗 KRC 明文为带真实逐字毫秒级音节与双语译文的 `LyricLine` 列表
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn parse_krc(krc: &str, fallback_tlrc: Option<&str>) -> Vec<LyricLine> {
     parse_krc_with_adjust(krc, fallback_tlrc, 0.0)
 }

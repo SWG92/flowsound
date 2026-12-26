@@ -183,9 +183,11 @@ export function RoamingView() {
         <div className="size-20 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-lg">
           {coverTrack?.album?.picUrl ? (
             <img
-              src={coverTrack.platform === "local" ? coverTrack.album.picUrl : coverImage(coverTrack, 240)}
+              src={coverTrack.platform === "local" ? coverTrack.album.picUrl : coverImage(coverTrack, 160)}
               onError={fallbackCover}
               alt=""
+              decoding="async"
+              referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
           ) : (

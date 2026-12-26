@@ -2,16 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleWebApiRequest } from "../../server/web-api.mjs";
 
-const PLATFORMS = ["netease", "kugou", "qq", "bilibili"];
+const PLATFORMS = ["netease", "migu", "kugou", "kuwo", "qq", "bilibili"];
 const QUERIES = [
   "晴天 周杰伦",
   "孤勇者 陈奕迅",
   "起风了 买辣椒也用券",
-  "演员 薛之谦",
+  "跳楼机",
 ];
 const CHARTS = [
   { key: "playlist/hot", id: "3778678", minTracks: 10 },
   { key: "playlist/rising", id: "19723756", minTracks: 1 },
+  { key: "playlist/douyin", id: "2250011882", minTracks: 20 },
 ];
 
 async function callApi(url, { method = "GET", headers = {} } = {}) {
@@ -165,8 +166,8 @@ test("真实音源在线基准与可用性验收（热歌/飙升榜 + 四平台�
     })
   );
 
-  // 2) 四平台多关键词探测（平台间并发、单平台内顺序执行以避免上游限流）
-  const perPlatformResults = await runWithConcurrency(PLATFORMS, 4, async (platform) => {
+  // 2) 六平台多关键词探测（平台间并发、单平台内顺序执行以避免上游限流）
+  const perPlatformResults = await runWithConcurrency(PLATFORMS, 6, async (platform) => {
     const rows = [];
     for (const query of QUERIES) {
       rows.push(await probePlatformQuery(platform, query));
@@ -263,6 +264,7 @@ test("真实音源在线基准与可用性验收（热歌/飙升榜 + 四平台�
   // 4) 严格断言验收
   const hotChart = chartResults.find((c) => c.probe === "playlist/hot");
   const risingChart = chartResults.find((c) => c.probe === "playlist/rising");
+  const douyinChart = chartResults.find((c) => c.probe === "playlist/douyin");
   assert.ok(
     hotChart && hotChart.status === 200 && hotChart.tracks >= 10,
     `热歌榜应返回 >= 10 首可播歌曲，实际为 ${hotChart?.tracks ?? 0}（HTTP ${hotChart?.status ?? 0}）`
@@ -271,13 +273,17 @@ test("真实音源在线基准与可用性验收（热歌/飙升榜 + 四平台�
     risingChart && risingChart.status === 200 && risingChart.tracks > 0,
     `飙升榜应返回非空可播歌曲，实际为 ${risingChart?.tracks ?? 0}（HTTP ${risingChart?.status ?? 0}）`
   );
+  assert.ok(
+    douyinChart && douyinChart.status === 200 && douyinChart.tracks >= 20,
+    `抖音热歌榜应返回 >= 20 首歌曲，实际为 ${douyinChart?.tracks ?? 0}（HTTP ${douyinChart?.status ?? 0}）`
+  );
 
   const platformsWithSearchHits = PLATFORMS.filter((platform) =>
     probes.some((p) => p.platform === platform && p.searchHits > 0)
   );
   assert.ok(
-    platformsWithSearchHits.length >= 3,
-    `至少应有 3/4 个平台返回搜索结果，实际命中平台: ${platformsWithSearchHits.join(", ") || "无"}`
+    platformsWithSearchHits.length >= 5,
+    `至少应有 5/6 个平台返回搜索结果，实际命中平台: ${platformsWithSearchHits.join(", ") || "无"}`
   );
 
   const overallPlayableRate = totalProbes ? totalPlayable / totalProbes : 0;
@@ -290,7 +296,7 @@ test("真实音源在线基准与可用性验收（热歌/飙升榜 + 四平台�
     probes.filter((p) => p.streamOk && p.source !== "-").map((p) => p.source)
   );
   assert.ok(
-    reachableSources.size >= 2,
-    `至少应有 2 个不同音源通过真实音频流可达性探测，实际通过音源: ${[...reachableSources].join(", ") || "无"}`
+    reachableSources.size >= 3,
+    `至少应有 3 个不同音源通过真实音频流可达性探测，实际通过音源: ${[...reachableSources].join(", ") || "无"}`
   );
 });

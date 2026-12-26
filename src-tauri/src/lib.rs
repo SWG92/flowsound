@@ -1,13 +1,16 @@
 mod bilibili;
 mod config;
+mod cover_cache;
 mod custom_source;
 mod desktop_shell;
 mod downloads;
 mod krc;
 mod kugou;
+mod kuwo;
 mod library_db;
 mod local_music;
 mod lyrics_parser;
+mod migu;
 mod models;
 mod netease;
 mod providers;
@@ -173,6 +176,8 @@ async fn music_search(
         "netease" => providers::netease_search(&state.client, &keywords, page, limit, &cfg).await,
         "qq" => providers::qq_search(&state.client, &keywords, page, limit, &cfg).await,
         "kugou" => providers::kugou_search(&state.client, &keywords, page, limit, &cfg).await,
+        "kuwo" => providers::kuwo_search(&state.client, &keywords, page, limit).await,
+        "migu" => providers::migu_search(&state.client, &keywords, page, limit).await,
         "bilibili" => providers::bilibili_search(&state.client, &keywords, page, limit).await,
         _ => Err("Unsupported platform".to_string()),
     }
@@ -310,6 +315,12 @@ async fn music_lyric(
                 return Ok(krc_lines);
             }
             providers::kugou_lyrics(&state.client, &id).await
+        }
+        "kuwo" => {
+            providers::kuwo_lyrics(&state.client, &id, &song_name, &song_artist, dur_ms).await
+        }
+        "migu" => {
+            providers::migu_lyrics(&state.client, &song_name, &song_artist, dur_ms, &cfg).await
         }
         "bilibili" => {
             if song_name.trim().is_empty() {
@@ -544,6 +555,13 @@ pub fn run() {
                 let p = proxy_clone.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = downloads::hydrate_downloads(&h, &p).await;
+                });
+            }
+
+            if let Ok(app_dir) = handle.path().app_data_dir() {
+                let p = proxy_clone.clone();
+                tauri::async_runtime::spawn(async move {
+                    p.cover_cache.set_cache_dir(app_dir.join("cover-cache")).await;
                 });
             }
 

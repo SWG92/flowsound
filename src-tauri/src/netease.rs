@@ -199,96 +199,6 @@ pub async fn netease_suggest(
     Ok(SuggestResult { artists, songs })
 }
 
-/// 单次批量验活（一次 HTTP 请求校验整张榜单最多 200 首）并预热真实直链缓存。
-async fn filter_and_warm_netease(
-    client: &reqwest::Client,
-    tracks: Vec<Song>,
-    cfg: &SourcesConfig,
-) -> Vec<Song> {
-    if tracks.is_empty() || !cfg.custom_source_url.trim().is_empty() {
-        return tracks;
-    }
-
-    let has_cookie = !cfg.netease_cookie.trim().is_empty();
-    let br = if has_cookie { "320000" } else { "128000" };
-    let mut verified_map: HashMap<i64, String> = HashMap::new();
-    let mut kept: Vec<Song> = Vec::with_capacity(tracks.len());
-
-    for chunk in tracks.chunks(200) {
-        let ids: Vec<String> = chunk.iter().map(|s| s.id.to_string()).collect();
-        let url = format!(
-            "https://music.163.com/api/song/enhance/player/url?ids=[{}]&br={br}",
-            ids.join(",")
-        );
-        let resp = tokio::time::timeout(
-            Duration::from_millis(2400),
-            fetch_netease(client, &url, &cfg.netease_cookie),
-        )
-        .await;
-        let Ok(Ok(data)) = resp else {
-            for s in chunk {
-                if has_cookie || (s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4) {
-                    kept.push(s.clone());
-                }
-            }
-            continue;
-        };
-        let Some(arr) = data.get("data").and_then(|d| d.as_array()) else {
-            for s in chunk {
-                if has_cookie || (s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4) {
-                    kept.push(s.clone());
-                }
-            }
-            continue;
-        };
-        if arr.is_empty() {
-            for s in chunk {
-                if has_cookie || (s.fee.unwrap_or(0) != 1 && s.fee.unwrap_or(0) != 4) {
-                    kept.push(s.clone());
-                }
-            }
-            continue;
-        }
-        let mut chunk_ok: HashMap<i64, String> = HashMap::new();
-        for item in arr {
-            let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
-                continue;
-            };
-            let is_trial = item
-                .get("freeTrialInfo")
-                .map(|v| !v.is_null())
-                .unwrap_or(false);
-            if is_trial {
-                continue;
-            }
-            if let Some(u) = item.get("url").and_then(|u| u.as_str()) {
-                if !u.is_empty() {
-                    chunk_ok.insert(id, clean_https(u));
-                }
-            }
-        }
-        for s in chunk {
-            if let Some(u) = chunk_ok.get(&s.id) {
-                verified_map.insert(s.id, u.clone());
-                kept.push(s.clone());
-            }
-        }
-    }
-
-    if !verified_map.is_empty() {
-        let now = Instant::now();
-        let mut cache = verified_netease_urls().write().await;
-        if cache.len() > 800 {
-            cache.retain(|_, (at, _)| at.elapsed() < VERIFIED_URL_TTL);
-        }
-        for (id, u) in &verified_map {
-            cache.insert(*id, (now, u.clone()));
-        }
-    }
-
-    kept
-}
-
 /// 搜索专用批量预热重排：免费直链曲目排最前并预热缓存，VIP/版权曲目保留在后走跨平台兜底。
 async fn warm_and_prioritize_netease(
     client: &reqwest::Client,
@@ -575,7 +485,6 @@ pub async fn netease_playlist_with_meta(
     }
     let url = format!("https://music.163.com/api/v6/playlist/detail?id={list_id}&n=1000");
     let data = fetch_netease(client, &url, &cfg.netease_cookie).await?;
-    let allow_vip = !cfg.netease_cookie.trim().is_empty() || !cfg.custom_source_url.trim().is_empty();
     let playlist = data.get("playlist");
     let name = playlist
         .and_then(|p| p.get("name"))
@@ -587,11 +496,11 @@ pub async fn netease_playlist_with_meta(
         .and_then(|t| t.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|v| parse_netease_track(v, allow_vip))
+                .filter_map(|v| parse_netease_track(v, true))
                 .collect()
         })
         .unwrap_or_default();
-    let tracks = filter_and_warm_netease(client, raw_tracks, cfg).await;
+    let tracks = warm_and_prioritize_netease(client, raw_tracks, cfg).await;
     Ok((name, tracks))
 }
 

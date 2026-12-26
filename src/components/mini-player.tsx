@@ -62,10 +62,12 @@ export function MiniPlayer() {
       {/* 柔和封面氛围光影 */}
       {song?.album?.picUrl && (
         <img
-          src={song.platform === "local" ? song.album.picUrl : coverImage(song, 128)}
+          src={song.platform === "local" ? song.album.picUrl : coverImage(song, 160)}
           onError={fallbackCover}
           alt=""
           aria-hidden="true"
+          decoding="async"
+          referrerPolicy="no-referrer"
           className="pointer-events-none absolute -inset-6 w-[calc(100%+48px)] h-[calc(100%+48px)] object-cover blur-2xl saturate-150 opacity-34"
         />
       )}
@@ -74,10 +76,12 @@ export function MiniPlayer() {
       <div className="relative z-10 size-12 rounded-xl overflow-hidden bg-white/5 shrink-0 shadow-md ring-1 ring-white/12">
         {song?.album?.picUrl ? (
           <img
-            src={song.platform === "local" ? song.album.picUrl : coverImage(song, 128)}
+            src={song.platform === "local" ? song.album.picUrl : coverImage(song, 160)}
             onError={fallbackCover}
             draggable={false}
             alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
         ) : (

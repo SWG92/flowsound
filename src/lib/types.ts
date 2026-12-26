@@ -1,6 +1,6 @@
 import type { AudioQuality } from "./constants";
 
-export type MusicPlatform = "netease" | "qq" | "kugou" | "bilibili" | "local" | "custom";
+export type MusicPlatform = "netease" | "qq" | "kugou" | "kuwo" | "migu" | "bilibili" | "local" | "custom";
 
 export interface Artist {
   id: number;

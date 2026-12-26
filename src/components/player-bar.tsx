@@ -128,8 +128,8 @@ export function PlayerBar({
   const activeLyricText = rawLyricText && !isMetaLyricLine(rawLyricText) ? rawLyricText : "";
 
   const sourceChoices: MusicPlatform[] = hasCustom
-    ? ["netease", "qq", "kugou", "bilibili", "custom"]
-    : ["netease", "qq", "kugou", "bilibili"];
+    ? ["netease", "migu", "kugou", "kuwo", "qq", "bilibili", "custom"]
+    : ["netease", "migu", "kugou", "kuwo", "qq", "bilibili"];
 
   return (
     <footer
@@ -145,10 +145,12 @@ export function PlayerBar({
             <div className="relative shrink-0">
               {currentSong.album?.picUrl && isPlaying && (
                 <img
-                  src={currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 120)}
+                  src={currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 160)}
                   onError={fallbackCover}
                   alt=""
                   aria-hidden="true"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
                   className="pointer-events-none absolute -inset-1 w-14 h-14 object-cover rounded-2xl blur-md opacity-45 saturate-150"
                 />
               )}
@@ -160,9 +162,11 @@ export function PlayerBar({
               >
                 {currentSong.album?.picUrl ? (
                   <img
-                    src={currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 120)}
+                    src={currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 160)}
                     onError={fallbackCover}
                     alt=""
+                    decoding="async"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (

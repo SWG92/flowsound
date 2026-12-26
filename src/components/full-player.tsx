@@ -189,7 +189,7 @@ export function FullPlayer({
   const coverUrl =
     currentSong.platform === "local"
       ? currentSong.album?.picUrl ?? null
-      : coverImage(currentSong, 640);
+      : coverImage(currentSong, 540);
   const hasLyrics = lyrics.length > 0;
   const hasTrans = lyrics.some((l) => l.transText);
   const hasWordByWord = lyrics.some((l) => (l.syllables?.length ?? 0) > 0);
@@ -211,12 +211,16 @@ export function FullPlayer({
             src={coverUrl}
             onError={fallbackCover}
             alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
             className="fs-mesh-a absolute -inset-[26%] w-[152%] h-[152%] object-cover opacity-22 mix-blend-screen blur-[110px] saturate-[1.85] contrast-[1.12]"
           />
           <img
             src={coverUrl}
             onError={fallbackCover}
             alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
             className="fs-mesh-b absolute -inset-[24%] w-[148%] h-[148%] object-cover opacity-14 mix-blend-soft-light blur-[130px] saturate-[1.7]"
           />
         </div>

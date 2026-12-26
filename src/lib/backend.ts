@@ -35,6 +35,11 @@ export async function getAppVersion(): Promise<string> {
   return tauriInvoke<string>("app_version");
 }
 
+export async function getStreamBase(): Promise<string> {
+  if (!isTauri()) return "";
+  return tauriInvoke<string>("get_stream_base");
+}
+
 export async function windowMinimize(): Promise<void> {
   if (!isTauri()) return;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");

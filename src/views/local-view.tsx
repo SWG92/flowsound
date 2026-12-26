@@ -339,9 +339,12 @@ export function LocalView() {
                 >
                   {rec.song.album?.picUrl ? (
                     <img
-                      src={rec.song.album.picUrl.startsWith("http://127.0.0.1:") ? rec.song.album.picUrl : coverImage(rec.song, 100)}
+                      src={rec.song.album.picUrl.startsWith("http://127.0.0.1:") ? rec.song.album.picUrl : coverImage(rec.song, 160)}
                       onError={fallbackCover}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (

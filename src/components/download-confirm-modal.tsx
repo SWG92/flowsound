@@ -16,7 +16,7 @@ function Cover({ song, className }: { song: Song; className: string }) {
   return (
     <div className={`rounded-xl overflow-hidden bg-[var(--bg-elevated)] shrink-0 shadow-sm ${className}`}>
       {song.album?.picUrl ? (
-        <img src={coverImage(song, 120)} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
+        <img src={coverImage(song, 160)} onError={fallbackCover} alt="" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
       ) : (
         <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
           <Music2 className="size-5 opacity-50" />

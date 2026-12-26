@@ -213,7 +213,7 @@ export function SettingsView({
             )}
           </div>
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            已内置网易云 / QQ / 酷狗跨平台并发兜底 + B 站公开音频流自动补位。如需优先使用自建解灰源，可填入接口模板（支持变量
+            已内置网易云 / 咪咕 / 酷狗 / 酷我 / QQ / B 站跨平台并发兜底补位。如需优先使用自建解灰源，可填入接口模板（支持变量
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{name}"}</code>
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{artist}"}</code>
             <code className="mx-1 px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[11px]">{"{id}"}</code>

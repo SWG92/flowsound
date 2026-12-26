@@ -76,13 +76,16 @@ export function PlaylistView() {
     return (
       <div className="relative h-full flex flex-col min-h-0 px-6 pt-5 pb-2 gap-4 overflow-hidden">
         {coverSong?.album?.picUrl && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-52 overflow-hidden opacity-22 dark:opacity-18">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden fs-hero-glow opacity-[0.13] dark:opacity-[0.20]">
             <img
-              src={coverSong.platform === "local" ? coverSong.album.picUrl : coverImage(coverSong, 240)}
+              src={coverSong.platform === "local" ? coverSong.album.picUrl : coverImage(coverSong, 160)}
+              onError={fallbackCover}
               alt=""
-              className="w-full h-full object-cover blur-[84px] scale-125 saturate-150"
+              aria-hidden="true"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover blur-[80px] scale-125 saturate-150 brightness-115 dark:brightness-95"
             />
-            <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--stage-bg)]/70 to-transparent" />
           </div>
         )}
 
@@ -94,6 +97,8 @@ export function PlaylistView() {
                   src={coverSong.platform === "local" ? coverSong.album.picUrl : coverImage(coverSong, 160)}
                   onError={fallbackCover}
                   alt=""
+                  decoding="async"
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               ) : (
@@ -286,9 +291,12 @@ export function PlaylistView() {
               <div className="aspect-square rounded-xl overflow-hidden bg-[var(--bg-elevated)] mb-3">
                 {p.songs[0]?.album?.picUrl ? (
                   <img
-                    src={p.songs[0].platform === "local" ? p.songs[0].album.picUrl : coverImage(p.songs[0], 240)}
+                    src={p.songs[0].platform === "local" ? p.songs[0].album.picUrl : coverImage(p.songs[0], 320)}
                     onError={fallbackCover}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                 ) : (

@@ -34,6 +34,18 @@ async function bootstrap() {
       </StrictMode>
     );
   } else {
+    const { isTauri, getStreamBase } = await import("./lib/backend");
+    if (isTauri()) {
+      const { setCoverProxyBase } = await import("./lib/utils");
+      await Promise.race([
+        getStreamBase()
+          .then((base) => {
+            if (base) setCoverProxyBase(base);
+          })
+          .catch(() => {}),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
+    }
     const { App } = await import("./App");
     root.render(
       <StrictMode>

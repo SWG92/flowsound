@@ -8,6 +8,7 @@ import {
   registerLibrarySnapshotProvider,
 } from "@/lib/desktop-library";
 import { songKey, type BlacklistEntry, type PlayCounts } from "@/lib/song-list";
+import { coverImage } from "@/lib/utils";
 import type { Playlist } from "@/lib/playlists";
 import type { Song } from "@/lib/types";
 import {
@@ -259,7 +260,9 @@ export function usePlayerRuntime(onFocusSearch: () => void, onToggleShortcuts?: 
         title: currentSong.name,
         artist: currentSong.artists.map((a) => a.name).join(" / "),
         album: currentSong.album?.name || "",
-        artwork: currentSong.album?.picUrl ? [{ src: currentSong.album.picUrl, sizes: "512x512" }] : [],
+        artwork: currentSong.album?.picUrl
+          ? [{ src: currentSong.platform === "local" ? currentSong.album.picUrl : coverImage(currentSong, 320), sizes: "320x320" }]
+          : [],
       });
       navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
       const safeSet = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {

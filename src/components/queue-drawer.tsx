@@ -296,9 +296,12 @@ export function QueueDrawer() {
                 <div className="size-9 rounded-lg overflow-hidden bg-[var(--bg-elevated)] ring-1 ring-[var(--border-subtle)] shrink-0">
                   {song.album?.picUrl ? (
                     <img
-                      src={song.platform === "local" ? song.album.picUrl : coverImage(song, 80)}
+                      src={song.platform === "local" ? song.album.picUrl : coverImage(song, 160)}
                       onError={fallbackCover}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (

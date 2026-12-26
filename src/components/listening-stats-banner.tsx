@@ -82,10 +82,13 @@ export function ListeningStatsBanner() {
                     src={
                       stats.topTrack.song.platform === "local"
                         ? stats.topTrack.song.album.picUrl
-                        : coverImage(stats.topTrack.song, 120)
+                        : coverImage(stats.topTrack.song, 160)
                     }
                     onError={fallbackCover}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (

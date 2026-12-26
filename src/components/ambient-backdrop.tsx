@@ -12,7 +12,7 @@ export function AmbientBackdrop() {
   const cover = currentSong?.album?.picUrl
     ? currentSong.platform === "local"
       ? currentSong.album.picUrl
-      : coverImage(currentSong, 240)
+      : coverImage(currentSong, 160)
     : "";
 
   return (
@@ -31,6 +31,8 @@ export function AmbientBackdrop() {
             src={cover}
             onError={fallbackCover}
             alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
             className={`fs-mesh-a absolute -top-[18%] -right-[10%] w-[62vw] h-[62vh] object-cover rounded-full blur-[120px] saturate-[1.65] transition-opacity duration-1000 ${
               isPlaying ? "opacity-24 dark:opacity-28" : "opacity-12 dark:opacity-16"
             }`}
@@ -39,6 +41,8 @@ export function AmbientBackdrop() {
             src={cover}
             onError={fallbackCover}
             alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
             className={`fs-mesh-b absolute -bottom-[22%] left-[8%] w-[56vw] h-[54vh] object-cover rounded-full blur-[130px] saturate-[1.5] transition-opacity duration-1000 ${
               isPlaying ? "opacity-18 dark:opacity-22" : "opacity-10 dark:opacity-13"
             }`}

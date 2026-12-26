@@ -82,6 +82,8 @@ export function CommentsModal({ song, onClose }: { song: Song; onClose: () => vo
                 onError={fallbackCover}
                 alt=""
                 aria-hidden="true"
+                decoding="async"
+                referrerPolicy="no-referrer"
                 className="pointer-events-none absolute -inset-6 w-[calc(100%+48px)] h-[calc(100%+48px)] object-cover blur-3xl saturate-150 opacity-30"
               />
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent to-[var(--modal-bg)]/85" />
@@ -91,7 +93,7 @@ export function CommentsModal({ song, onClose }: { song: Song; onClose: () => vo
           <div className="relative z-10 flex items-center gap-3">
             <div className="size-11 rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 shadow-md">
               {cover ? (
-                <img src={cover} onError={fallbackCover} alt="" className="w-full h-full object-cover" />
+                <img src={cover} onError={fallbackCover} alt="" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[var(--text-muted)]">
                   <Music2 className="size-4 opacity-50" />

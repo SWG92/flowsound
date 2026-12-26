@@ -8,8 +8,10 @@ pub use crate::bilibili::{bilibili_search, bilibili_song_url};
 use crate::bilibili::try_bilibili_fallback;
 pub use crate::custom_source::custom_source_url;
 pub use crate::kugou::{kugou_lyrics, kugou_search, kugou_song_url};
+pub use crate::kuwo::{kuwo_lyrics, kuwo_search, kuwo_song_url};
 pub(crate) use crate::lyrics_parser::is_meta_or_credit_line;
 pub use crate::lyrics_parser::parse_lrc;
+pub use crate::migu::{migu_lyrics, migu_search, migu_song_url};
 use crate::models::{ResolvedAudio, Song, SourcesConfig};
 pub use crate::netease::{
     bilibili_fallback_lyrics, netease_album, netease_album_detail, netease_artist,
@@ -192,6 +194,8 @@ fn referer_for_platform(platform: &str) -> Option<String> {
         "netease" => Some("https://music.163.com/".to_string()),
         "qq" => Some("https://y.qq.com/".to_string()),
         "kugou" => Some("https://m.kugou.com/".to_string()),
+        "kuwo" => Some("https://www.kuwo.cn/".to_string()),
+        "migu" => Some("https://music.migu.cn/".to_string()),
         "bilibili" => Some("https://www.bilibili.com/".to_string()),
         _ => None,
     }
@@ -217,6 +221,8 @@ async fn try_platform_direct(
         "netease" => netease_song_url(client, &pid, quality, cfg).await,
         "qq" => qq_song_url(client, &pid, cfg).await,
         "kugou" => kugou_song_url(client, &pid).await,
+        "kuwo" => kuwo_song_url(client, &pid).await,
+        "migu" => migu_song_url(&pid, quality).await,
         "bilibili" => bilibili_song_url(client, &pid).await,
         _ => Ok(String::new()),
     };
@@ -235,7 +241,7 @@ async fn try_platform_fallback(
     quality: &str,
     cfg: &SourcesConfig,
 ) -> Option<(String, Song, String)> {
-    let query = if other == "netease" {
+    let query = if other == "netease" || other == "migu" || other == "kuwo" {
         let artist = song.artists.first().map(|a| a.name.as_str()).unwrap_or("");
         format!("{} {}", song.name, artist).trim().to_string()
     } else {
@@ -245,6 +251,8 @@ async fn try_platform_fallback(
         "netease" => netease_search(client, &query, 1, 8, cfg).await,
         "qq" => qq_search(client, &query, 1, 8, cfg).await,
         "kugou" => kugou_search(client, &query, 1, 8, cfg).await,
+        "kuwo" => kuwo_search(client, &query, 1, 8).await,
+        "migu" => migu_search(client, &query, 1, 8).await,
         _ => return None,
     }
     .ok()?;
@@ -263,6 +271,8 @@ async fn try_platform_fallback(
             "netease" => netease_song_url(client, &pid, quality, cfg).await,
             "qq" => qq_song_url(client, &pid, cfg).await,
             "kugou" => kugou_song_url(client, &pid).await,
+            "kuwo" => kuwo_song_url(client, &pid).await,
+            "migu" => migu_song_url(&pid, quality).await,
             _ => return None,
         };
         if let Ok(url) = url_res {
@@ -572,7 +582,7 @@ async fn resolve_audio_uncached(
         }));
     }
 
-    let ranked_others = source_health::rank_fallbacks(origin_platform, &["netease", "qq", "kugou"]);
+    let ranked_others = source_health::rank_fallbacks(origin_platform, &["netease", "migu", "kugou", "kuwo", "qq"]);
     for other in ranked_others {
         preferred_pending += 1;
         let c = client.clone();
