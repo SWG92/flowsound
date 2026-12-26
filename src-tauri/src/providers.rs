@@ -520,7 +520,12 @@ async fn resolve_audio_uncached(
         }));
     }
 
-    let grace_ms = source_health::primary_grace_ms(origin_platform);
+    // 匿名无 QQ Cookie 时直链成功率极低，立即并发竞速其他平台（grace_ms = 0），将起播压缩至 1 秒内
+    let grace_ms = if origin_platform == "qq" && cfg.qq_cookie.trim().is_empty() {
+        0
+    } else {
+        source_health::primary_grace_ms(origin_platform)
+    };
     if grace_ms > 0 {
         match tokio::time::timeout(Duration::from_millis(grace_ms), rx.recv()).await {
             Ok(Some(RaceMsg::Primary(Some((raw_url, matched, source))))) => {

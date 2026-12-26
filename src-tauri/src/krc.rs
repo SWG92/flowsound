@@ -6,11 +6,25 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use flate2::read::ZlibDecoder;
 use reqwest::header::{REFERER, USER_AGENT};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::RwLock;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricCandidate {
+    pub id: String,
+    pub accesskey: String,
+    pub song: String,
+    pub singer: String,
+    pub duration: i64,
+    pub score: i64,
+    pub krctype: i64,
+    pub adjust: f64,
+}
+
 use crate::models::{Album, Artist, LyricLine, Song, Syllable};
 use crate::providers::{is_meta_or_credit_line, parse_lrc, score_recording};
+use crate::lyrics_parser::normalize_kangxi;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const KRC_XOR_KEY: [u8; 16] = [
@@ -129,6 +143,15 @@ fn extract_krc_embedded_trans(krc: &str) -> Vec<String> {
 
 /// 解析酷狗 KRC 明文为带真实逐字毫秒级音节与双语译文的 `LyricLine` 列表
 pub fn parse_krc(krc: &str, fallback_tlrc: Option<&str>) -> Vec<LyricLine> {
+    parse_krc_with_adjust(krc, fallback_tlrc, 0.0)
+}
+
+/// 解析酷狗 KRC 明文并叠加上游候选的 `adjust` 毫秒偏移修正
+pub fn parse_krc_with_adjust(
+    krc: &str,
+    fallback_tlrc: Option<&str>,
+    extra_adjust_ms: f64,
+) -> Vec<LyricLine> {
     if krc.trim().is_empty() {
         return Vec::new();
     }
@@ -146,6 +169,12 @@ pub fn parse_krc(krc: &str, fallback_tlrc: Option<&str>) -> Vec<LyricLine> {
             }
         }
     }
+    let adjust_ms = if extra_adjust_ms.is_finite() {
+        extra_adjust_ms.clamp(-10_000.0, 10_000.0)
+    } else {
+        0.0
+    };
+    let total_offset_ms = (offset_ms + adjust_ms).clamp(-15_000.0, 15_000.0);
 
     let krc_trans = extract_krc_embedded_trans(krc);
     let fallback_map = parse_tlrc_map(fallback_tlrc);
@@ -176,7 +205,7 @@ pub fn parse_krc(krc: &str, fallback_tlrc: Option<&str>) -> Vec<LyricLine> {
             continue;
         }
 
-        let line_start_ms = (raw_start_ms - offset_ms).max(0.0);
+        let line_start_ms = (raw_start_ms - total_offset_ms).max(0.0);
         let mut syllables = Vec::new();
         let mut full_text = String::new();
         let mut cursor = body;
@@ -197,13 +226,14 @@ pub fn parse_krc(krc: &str, fallback_tlrc: Option<&str>) -> Vec<LyricLine> {
                 parts.next().and_then(|v| v.trim().parse::<f64>().ok()),
             ) {
                 if !seg.is_empty() {
-                    let abs_ms = (raw_start_ms + rel_ms - offset_ms).max(0.0);
+                    let clean_seg = normalize_kangxi(seg);
+                    let abs_ms = (raw_start_ms + rel_ms - total_offset_ms).max(0.0);
                     syllables.push(Syllable {
                         time: abs_ms / 1000.0,
                         duration: Some(dur_ms.max(10.0) / 1000.0),
-                        text: seg.to_string(),
+                        text: clean_seg.clone(),
                     });
-                    full_text.push_str(seg);
+                    full_text.push_str(&clean_seg);
                 }
             }
             cursor = &after_gt[seg_end..];
@@ -219,9 +249,10 @@ pub fn parse_krc(krc: &str, fallback_tlrc: Option<&str>) -> Vec<LyricLine> {
                     _ => {}
                 }
             }
+            full_text = normalize_kangxi(&full_text);
         }
 
-        let trimmed = full_text.trim().to_string();
+        let trimmed = normalize_kangxi(full_text.trim());
         if is_meta_or_credit_line(&trimmed)
             || is_zero_title_banner(&trimmed, cur_idx, raw_start_ms, line_dur_ms)
         {
@@ -337,6 +368,121 @@ async fn fetch_json(client: &reqwest::Client, url: &str) -> Result<Value, String
     resp.json::<Value>().await.map_err(|e| e.to_string())
 }
 
+async fn download_kugou_krc_by_id(
+    client: &reqwest::Client,
+    id: &str,
+    accesskey: &str,
+    fallback_tlrc: Option<&str>,
+    extra_adjust_ms: f64,
+) -> Vec<LyricLine> {
+    let dl_krc_url = format!(
+        "https://lyrics.kugou.com/download?ver=1&client=pc&id={}&accesskey={}&fmt=krc&charset=utf8",
+        urlencoding::encode(id),
+        urlencoding::encode(accesskey)
+    );
+    if let Ok(dl) = fetch_json(client, &dl_krc_url).await {
+        if let Some(b64) = dl.get("content").and_then(|c| c.as_str()) {
+            if let Some(decoded) = decode_krc_base64(b64) {
+                let parsed = parse_krc_with_adjust(&decoded, fallback_tlrc, extra_adjust_ms);
+                if parsed
+                    .iter()
+                    .any(|l| l.syllables.as_ref().map(|s| !s.is_empty()).unwrap_or(false))
+                {
+                    return parsed;
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn rank_direct_kugou_krc_candidates(
+    candidates: &[Value],
+    target: &Song,
+    duration_ms: i64,
+    max_diff_ms: i64,
+) -> Vec<(i32, String, String, f64)> {
+    let mut ranked = Vec::new();
+    for cand in candidates {
+        let Some(id) = cand.get("id").and_then(|v| {
+            v.as_str()
+                .map(|s| s.to_string())
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        }) else {
+            continue;
+        };
+        let Some(accesskey) = cand.get("accesskey").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let song_name = cand
+            .get("song")
+            .or_else(|| cand.get("title"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if song_name.trim().is_empty() {
+            continue;
+        }
+        let singer = cand.get("singer").and_then(|v| v.as_str()).unwrap_or("");
+        let raw_dur = cand.get("duration").and_then(|v| v.as_i64()).unwrap_or(0);
+        // lyrics.kugou.com/search returns duration in milliseconds; guard only if seconds appear.
+        let cand_dur_ms = if raw_dur > 0 && raw_dur < 2000 {
+            raw_dur * 1000
+        } else {
+            raw_dur
+        };
+        let dur_diff = if duration_ms > 0 && cand_dur_ms > 0 {
+            (duration_ms - cand_dur_ms).abs()
+        } else {
+            0
+        };
+        if duration_ms > 0 && cand_dur_ms > 0 && dur_diff > max_diff_ms {
+            continue;
+        }
+        let cand_song = Song {
+            id: 0,
+            name: song_name.to_string(),
+            artists: singer
+                .split(&['、', ',', '，', '/', '／', '&'][..])
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(|n| Artist {
+                    id: 0,
+                    name: n.to_string(),
+                    pic_url: None,
+                })
+                .collect(),
+            album: Album {
+                id: 0,
+                name: String::new(),
+                pic_url: String::new(),
+            },
+            duration: cand_dur_ms,
+            fee: Some(0),
+            url: None,
+            platform: None,
+            platform_id: None,
+            qualities: None,
+            local_path: None,
+            format: None,
+        };
+        let base_score = score_recording(target, &cand_song);
+        if base_score < 50 {
+            continue;
+        }
+        let krc_bonus = if cand.get("krctype").and_then(|v| v.as_i64()) == Some(2) {
+            12
+        } else {
+            0
+        };
+        let cand_score = cand.get("score").and_then(|v| v.as_i64()).unwrap_or(0);
+        let adjust_ms = cand.get("adjust").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let rank = base_score + krc_bonus + (cand_score / 4).min(18) as i32 - (dur_diff / 400) as i32;
+        ranked.push((rank, id, accesskey.to_string(), adjust_ms));
+    }
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked
+}
+
 /// 按酷狗 `hash` 拉取真实逐字 KRC（失败时回退到同源 LRC）
 pub async fn fetch_kugou_krc_by_hash(
     client: &reqwest::Client,
@@ -379,20 +525,10 @@ pub async fn fetch_kugou_krc_by_hash(
         return Vec::new();
     };
 
-    let dl_krc_url = format!(
-        "https://lyrics.kugou.com/download?ver=1&client=pc&id={}&accesskey={}&fmt=krc&charset=utf8",
-        urlencoding::encode(&id),
-        urlencoding::encode(accesskey)
-    );
-    if let Ok(dl) = fetch_json(client, &dl_krc_url).await {
-        if let Some(b64) = dl.get("content").and_then(|c| c.as_str()) {
-            if let Some(decoded) = decode_krc_base64(b64) {
-                let parsed = parse_krc(&decoded, fallback_tlrc);
-                if !parsed.is_empty() {
-                    return parsed;
-                }
-            }
-        }
+    let adjust_ms = cand.get("adjust").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let krc_lines = download_kugou_krc_by_id(client, &id, accesskey, fallback_tlrc, adjust_ms).await;
+    if !krc_lines.is_empty() {
+        return krc_lines;
     }
 
     let dl_lrc_url = format!(
@@ -470,6 +606,30 @@ pub async fn try_upgrade_word_by_word_krc(
     };
 
     let fut = async {
+        // 1. 主路径：直连 lyrics.kugou.com/search（1 次往返，毫秒级时长精准匹配）。
+        let direct_kw = if first_artist.is_empty() {
+            name.clone()
+        } else {
+            format!("{first_artist} - {name}")
+        };
+        let search_dur = if duration_ms > 0 { duration_ms } else { 200_000 };
+        let direct_url = format!(
+            "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword={}&duration={search_dur}",
+            urlencoding::encode(&direct_kw)
+        );
+        if let Ok(direct_search) = fetch_json(client, &direct_url).await {
+            if let Some(cands) = direct_search.get("candidates").and_then(|c| c.as_array()) {
+                let ranked = rank_direct_kugou_krc_candidates(cands, &target, duration_ms, max_diff_ms);
+                for (_, id, accesskey, adjust_ms) in ranked.into_iter().take(2) {
+                    let lines = download_kugou_krc_by_id(client, &id, &accesskey, fallback_tlrc, adjust_ms).await;
+                    if !lines.is_empty() {
+                        return lines;
+                    }
+                }
+            }
+        }
+
+        // 2. 回退路径：按歌名检索获取 hash，再查 lyrics.kugou.com。
         let search_url = format!(
             "https://mobiles.kugou.com/api/v3/search/song?format=json&keyword={}&page=1&pagesize=8&showtype=1",
             urlencoding::encode(&query)
@@ -564,6 +724,96 @@ pub async fn try_upgrade_word_by_word_krc(
     res
 }
 
+/// 手动搜索酷狗歌词候选版本（用于「更换歌词版本」弹窗，返回最多 12 条）
+pub async fn search_kugou_lyric_candidates(
+    client: &reqwest::Client,
+    keyword: &str,
+    duration_ms: i64,
+) -> Vec<LyricCandidate> {
+    let kw = keyword.trim();
+    if kw.is_empty() {
+        return Vec::new();
+    }
+    let dur = if duration_ms > 0 { duration_ms } else { 200_000 };
+    let search_url = format!(
+        "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword={}&duration={dur}",
+        urlencoding::encode(kw)
+    );
+    let Ok(search) = fetch_json(client, &search_url).await else {
+        return Vec::new();
+    };
+    let Some(arr) = search.get("candidates").and_then(|c| c.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|cand| {
+            let id = cand.get("id").and_then(|v| {
+                v.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+            })?;
+            let accesskey = cand.get("accesskey").and_then(|v| v.as_str())?.to_string();
+            let raw_dur = cand.get("duration").and_then(|v| v.as_i64()).unwrap_or(0);
+            let dur_ms = if raw_dur > 0 && raw_dur < 2000 {
+                raw_dur * 1000
+            } else {
+                raw_dur
+            };
+            Some(LyricCandidate {
+                id,
+                accesskey,
+                song: cand
+                    .get("song")
+                    .or_else(|| cand.get("title"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                singer: cand
+                    .get("singer")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                duration: dur_ms,
+                score: cand.get("score").and_then(|v| v.as_i64()).unwrap_or(0),
+                krctype: cand.get("krctype").and_then(|v| v.as_i64()).unwrap_or(0),
+                adjust: cand.get("adjust").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            })
+        })
+        .take(12)
+        .collect()
+}
+
+/// 按用户选中的候选 ID / accesskey 拉取逐字 KRC（失败时回退 LRC）
+pub async fn fetch_kugou_lyric_by_candidate(
+    client: &reqwest::Client,
+    id: &str,
+    accesskey: &str,
+    adjust_ms: f64,
+) -> Vec<LyricLine> {
+    if id.trim().is_empty() || accesskey.trim().is_empty() {
+        return Vec::new();
+    }
+    let krc_lines = download_kugou_krc_by_id(client, id, accesskey, None, adjust_ms).await;
+    if !krc_lines.is_empty() {
+        return krc_lines;
+    }
+    let dl_lrc_url = format!(
+        "https://lyrics.kugou.com/download?ver=1&client=pc&id={}&accesskey={}&fmt=lrc&charset=utf8",
+        urlencoding::encode(id),
+        urlencoding::encode(accesskey)
+    );
+    if let Ok(dl) = fetch_json(client, &dl_lrc_url).await {
+        if let Some(b64) = dl.get("content").and_then(|c| c.as_str()) {
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    return parse_lrc(&text, None);
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,5 +879,63 @@ mod tests {
         );
         assert_eq!(name, "遐想");
         assert_eq!(artist, "郑润泽");
+    }
+
+    #[test]
+    fn direct_kugou_candidates_use_milliseconds_and_prefer_exact_duration() {
+        let target = Song {
+            id: 0,
+            name: "熄灭".to_string(),
+            artists: vec![Artist {
+                id: 0,
+                name: "TC".to_string(),
+                pic_url: None,
+            }],
+            album: Album {
+                id: 0,
+                name: String::new(),
+                pic_url: String::new(),
+            },
+            duration: 148_611,
+            fee: Some(0),
+            url: None,
+            platform: None,
+            platform_id: None,
+            qualities: None,
+            local_path: None,
+            format: None,
+        };
+        let candidates = vec![
+            serde_json::json!({
+                "id": "short-ver",
+                "accesskey": "aaa",
+                "song": "熄灭",
+                "singer": "TC",
+                "duration": 115000,
+                "score": 60,
+                "krctype": 2
+            }),
+            serde_json::json!({
+                "id": "exact-ver",
+                "accesskey": "bbb",
+                "song": "熄灭",
+                "singer": "TC",
+                "duration": 148662,
+                "score": 50,
+                "krctype": 2
+            }),
+            serde_json::json!({
+                "id": "cover-ver",
+                "accesskey": "ccc",
+                "song": "熄灭 (翻唱)",
+                "singer": "某翻唱",
+                "duration": 148600,
+                "score": 90,
+                "krctype": 2
+            }),
+        ];
+        let ranked = rank_direct_kugou_krc_candidates(&candidates, &target, 148_611, 4_500);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].1, "exact-ver");
     }
 }

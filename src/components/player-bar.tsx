@@ -138,19 +138,6 @@ export function PlayerBar({
       aria-label="播放控制"
       className="h-[80px] shrink-0 border-t md:border border-[var(--border-subtle)] md:rounded-2xl shadow-[var(--shadow-deck)] bg-[var(--bar-bg)] backdrop-blur-2xl px-4 grid grid-cols-[minmax(120px,1fr)_minmax(210px,1.5fr)_minmax(120px,1fr)] md:grid-cols-[minmax(190px,1.05fr)_minmax(300px,1.45fr)_minmax(190px,1.05fr)] items-center gap-3 md:gap-4 select-none relative z-40"
     >
-      {/* 顶部边缘微流光进度丝线 */}
-      {currentSong && pct > 0 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none hidden md:block absolute top-0 left-4 right-4 h-[1.5px] overflow-hidden rounded-full"
-        >
-          <div
-            className="h-full bg-gradient-to-r from-transparent via-[var(--accent)]/65 to-[var(--accent)] transition-[width] duration-200"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      )}
-
       {/* 左区：封面 + 歌名/操作 + 歌手/实时单行同步歌词预览 */}
       <div className="flex items-center gap-3 min-w-0">
         {currentSong ? (
@@ -554,7 +541,13 @@ export function PlayerBar({
         </button>
 
         {/* 窄屏音量弹层 */}
-        <div className="relative flex lg:hidden">
+        <div
+          className="relative flex lg:hidden"
+          onWheel={(e) => {
+            e.preventDefault();
+            setVolume(volume + (e.deltaY < 0 ? 0.05 : -0.05));
+          }}
+        >
           <button
             type="button"
             title="调节音量"
@@ -579,7 +572,13 @@ export function PlayerBar({
         </div>
 
         {/* 桌面宽屏直出音量条 */}
-        <div className="hidden lg:flex items-center gap-1.5 pl-0.5">
+        <div
+          className="hidden lg:flex items-center gap-1.5 pl-0.5"
+          onWheel={(e) => {
+            e.preventDefault();
+            setVolume(volume + (e.deltaY < 0 ? 0.05 : -0.05));
+          }}
+        >
           <button
             type="button"
             title={volume > 0 ? "静音" : "恢复音量"}

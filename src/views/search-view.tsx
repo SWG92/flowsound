@@ -17,6 +17,7 @@ export function SearchView() {
   const localSongs = usePlayerStore((s) => s.localSongs);
   const playSong = usePlayerStore((s) => s.playSong);
   const blacklist = usePlayerStore((s) => s.blacklist);
+  const hasQqCookie = usePlayerStore((s) => !!s.sourcesConfig.qqCookie.trim());
 
   const [tab, setTab] = useState<Tab>("all");
   const [byPlatform, setByPlatform] = useState<Record<string, Song[]>>({});
@@ -146,14 +147,22 @@ export function SearchView() {
 
   const allMerged = useMemo(
     () =>
-      mergeSongs(
-        localHits,
-        byPlatform.netease ?? [],
-        byPlatform.qq ?? [],
-        byPlatform.kugou ?? [],
-        byPlatform.bilibili ?? []
-      ),
-    [localHits, byPlatform]
+      hasQqCookie
+        ? mergeSongs(
+            localHits,
+            byPlatform.netease ?? [],
+            byPlatform.qq ?? [],
+            byPlatform.kugou ?? [],
+            byPlatform.bilibili ?? []
+          )
+        : mergeSongs(
+            localHits,
+            byPlatform.netease ?? [],
+            byPlatform.kugou ?? [],
+            byPlatform.qq ?? [],
+            byPlatform.bilibili ?? []
+          ),
+    [localHits, byPlatform, hasQqCookie]
   );
 
   useEffect(() => {

@@ -108,6 +108,7 @@ export interface PlaybackSlice {
   nextSong: (fromEnd?: boolean) => void;
   prevSong: () => void;
   reorderQueue: (from: number, to: number) => void;
+  shuffleQueue: () => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
   appendQueue: (songs: Song[]) => number;

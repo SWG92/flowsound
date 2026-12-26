@@ -1,59 +1,53 @@
 import { useState } from "react";
 import {
-  Check,
-  CheckCircle2,
-  Download,
   Heart,
   Loader2,
-  MessageCircle,
   MoreHorizontal,
   Music2,
   Pause,
   Play,
-  Radio,
-  Repeat,
-  Repeat1,
-  Shuffle,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
-  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { audioPlayer } from "@/lib/audio-player";
 import { songKey } from "@/lib/song-list";
-import { PLATFORMS } from "@/lib/platforms/types";
 import { AUDIO_QUALITY } from "@/lib/constants";
+import { isTauri, toggleDesktopLyrics } from "@/lib/backend";
 import { fallbackCover } from "@/lib/utils";
 import type { MusicPlatform, PlayMode, Song } from "@/lib/types";
-import { FluidWave } from "../fluid-wave";
+import { FullPlayerMoreMenu } from "./full-player-more-menu";
 
 function fmt(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
   return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 }
 
-const MODE_ICON: Record<PlayMode, typeof Repeat> = {
-  list: Repeat,
-  single: Repeat1,
-  shuffle: Shuffle,
-};
-
 interface ArtworkStageProps {
   currentSong: Song;
   coverUrl: string | null;
   vinylMode: boolean;
   onToggleVinyl: () => void;
+  hasLyrics: boolean;
+  hasTrans: boolean;
+  lyricTrans: boolean;
+  onToggleTrans: () => void;
   hasWordByWord: boolean;
+  durationDiffSec: number;
+  uiIdle: boolean;
   hiddenOnMobile: boolean;
   moreMenu: boolean;
   setMoreMenu: React.Dispatch<React.SetStateAction<boolean>>;
   volumeOpen: boolean;
   setVolumeOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  onOpenCalibration: () => void;
+  onOpenLyricPicker: () => void;
   onOpenEQ: () => void;
   onOpenComments?: () => void;
+  floatingLyricsOn?: boolean;
+  onToggleFloatingLyrics?: () => void;
 }
 
 export function ArtworkStage({
@@ -61,14 +55,24 @@ export function ArtworkStage({
   coverUrl,
   vinylMode,
   onToggleVinyl,
+  hasLyrics,
+  hasTrans,
+  lyricTrans,
+  onToggleTrans,
   hasWordByWord,
+  durationDiffSec,
+  uiIdle,
   hiddenOnMobile,
   moreMenu,
   setMoreMenu,
   volumeOpen,
   setVolumeOpen,
+  onOpenCalibration,
+  onOpenLyricPicker,
   onOpenEQ,
   onOpenComments,
+  floatingLyricsOn = false,
+  onToggleFloatingLyrics,
 }: ArtworkStageProps) {
   const audioSource = usePlayerStore((s) => s.audioSource);
   const switchingSource = usePlayerStore((s) => s.switchingSource);
@@ -79,6 +83,7 @@ export function ArtworkStage({
   const volume = usePlayerStore((s) => s.volume);
   const playMode = usePlayerStore((s) => s.playMode);
   const audioQuality = usePlayerStore((s) => s.audioQuality);
+  const lyricOffset = usePlayerStore((s) => s.lyricOffset);
   const hasCustom = usePlayerStore((s) => !!s.sourcesConfig.customSourceUrl.trim());
   const fav = usePlayerStore((s) => s.favoriteKeys.includes(songKey(currentSong)));
   const isDownloaded = usePlayerStore((s) => s.downloadedKeys.includes(songKey(currentSong)));
@@ -97,13 +102,13 @@ export function ArtworkStage({
   const setShowFullPlayer = usePlayerStore((s) => s.setShowFullPlayer);
 
   const [draggingTime, setDraggingTime] = useState<number | null>(null);
+  const desktop = isTauri();
 
   const cycleMode = () => {
     const order: PlayMode[] = ["list", "single", "shuffle"];
     setPlayMode(order[(order.indexOf(playMode) + 1) % order.length]);
   };
 
-  const ModeIcon = MODE_ICON[playMode];
   const displayTime = draggingTime ?? currentTime;
   const pct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
   const activePlat = (audioSource?.platform || currentSong.platform || "netease") as MusicPlatform;
@@ -114,94 +119,100 @@ export function ArtworkStage({
     currentSong.platform === "local"
       ? currentSong.format || "无损"
       : AUDIO_QUALITY[audioQuality]?.short || "320K";
+  const hasOffset = Math.abs(lyricOffset) >= 0.01;
+  const hasDurationDrift = durationDiffSec >= 4.5 && !hasOffset;
+  const controlsHidden = uiIdle && draggingTime === null && !moreMenu && !volumeOpen;
+
+  // 若专辑名与歌曲名完全相同（如单曲发行），不再在副标题重复展示同一串名字
+  const albumName = currentSong.album?.name?.trim() || "";
+  const showDistinctAlbum =
+    albumName.length > 0 &&
+    albumName.toLowerCase() !== currentSong.name.trim().toLowerCase();
 
   return (
     <div
-      className={`w-full max-w-[364px] mx-auto flex flex-col min-w-0 ${
-        hiddenOnMobile ? "hidden lg:flex" : "flex"
-      }`}
+      className={`w-full max-w-[372px] xl:max-w-[404px] mx-auto flex flex-col min-w-0 transition-transform duration-700 ease-[var(--ease-smooth)] ${
+        controlsHidden ? "lg:translate-y-[26px]" : "translate-y-0"
+      } ${hiddenOnMobile ? "hidden lg:flex" : "flex"}`}
     >
-      {/* 封面 / 高定黑胶舞台 */}
+      {/* 封面 / 纯净黑曜石黑胶舞台（单击封面直接平滑切换样式） */}
       <div className="relative">
         {coverUrl && (
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute -inset-6 rounded-[40px] overflow-hidden blur-[48px] saturate-[1.6] transition-all duration-700 ease-[var(--ease-smooth)] ${
-              isPlaying ? "opacity-55 scale-102" : "opacity-24 scale-92"
+            className={`pointer-events-none absolute -inset-9 rounded-[48px] overflow-hidden blur-[62px] saturate-[1.85] transition-all duration-700 ease-[var(--ease-smooth)] ${
+              isPlaying ? "opacity-66 scale-105" : "opacity-25 scale-92"
             }`}
           >
             <img src={coverUrl} alt="" className="w-full h-full object-cover scale-115" />
           </div>
         )}
 
-        {vinylMode ? (
-          <button
-            type="button"
-            onClick={onToggleVinyl}
-            title="点击切换经典封面 (V)"
-            className="relative w-full aspect-square grid place-items-center cursor-pointer group"
-          >
-            <svg
-              viewBox="0 0 120 140"
-              aria-hidden="true"
-              className={`pointer-events-none absolute -top-3 right-2 z-20 w-[30%] drop-shadow-[0_10px_20px_rgba(0,0,0,0.72)] origin-[78%_14%] transition-transform duration-700 ease-[var(--ease-smooth)] ${
-                isPlaying ? "rotate-[6deg]" : "-rotate-[22deg]"
-              }`}
-            >
-              <circle cx="94" cy="20" r="14" fill="#252630" stroke="rgba(255,255,255,0.34)" strokeWidth="2" />
-              <circle cx="94" cy="20" r="6" fill="#dcdce4" />
-              <path d="M92 26 L76 86 L46 116" fill="none" stroke="#ececf2" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
-              <rect x="35" y="109" width="18" height="10" rx="3" transform="rotate(-44 44 114)" fill="#f8f8fb" />
-            </svg>
-
-            <div className="relative w-[94%] aspect-square rounded-full p-2 bg-white/[0.045] ring-1 ring-white/14 shadow-[0_36px_92px_rgba(0,0,0,0.74)] transition-transform duration-500 ease-[var(--ease-smooth)] group-hover:scale-[1.015]">
+        <button
+          type="button"
+          onClick={onToggleVinyl}
+          aria-label={vinylMode ? "切换经典封面" : "切换黑胶唱片模式"}
+          aria-pressed={vinylMode}
+          title={vinylMode ? "点击切换经典封面 (V)" : "点击切换黑胶唱片 (V)"}
+          className="relative w-full aspect-square grid place-items-center cursor-pointer group focus-visible:rounded-[30px]"
+        >
+          {vinylMode ? (
+            <div className="relative w-[94%] aspect-square rounded-full p-2.5 bg-white/[0.035] ring-1 ring-white/12 shadow-[0_40px_96px_rgba(0,0,0,0.78)] transition-transform duration-500 ease-[var(--ease-smooth)] group-hover:scale-[1.015]">
               <div
-                className="fs-vinyl-disc relative w-full h-full rounded-full grid place-items-center ring-1 ring-white/16"
+                className="fs-vinyl-disc relative w-full h-full rounded-full grid place-items-center ring-1 ring-white/14"
                 style={{ animationPlayState: isPlaying ? "running" : "paused" }}
               >
-                <div className="w-[62%] aspect-square rounded-full overflow-hidden ring-[5px] ring-[#0f1016] shadow-[0_0_0_1px_rgba(255,255,255,0.16),inset_0_2px_10px_rgba(0,0,0,0.5)] bg-[#0c0d14]">
+                <div className="w-[62%] aspect-square rounded-full overflow-hidden ring-[6px] ring-[#0c0d13] shadow-[0_0_0_1px_rgba(255,255,255,0.14),inset_0_2px_12px_rgba(0,0,0,0.55)] bg-[#0b0c12]">
                   {coverUrl ? (
-                    <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
+                    <img
+                      src={coverUrl}
+                      onError={fallbackCover}
+                      alt={currentSong.name}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <div className="w-full h-full grid place-items-center text-white/30">
                       <Music2 className="size-14" />
                     </div>
                   )}
                 </div>
-                <span className="pointer-events-none absolute size-3.5 rounded-full bg-[#121218] ring-2 ring-white/30 shadow-inner" />
+                <span className="pointer-events-none absolute size-3 rounded-full bg-[#0a0b10] ring-2 ring-white/24 shadow-inner" />
               </div>
             </div>
-          </button>
-        ) : (
-          <div
-            onDoubleClick={onToggleVinyl}
-            title="双击切换黑胶唱片模式 (V)"
-            className={`relative w-full aspect-square rounded-[26px] overflow-hidden bg-[#0a0b11] shadow-[0_40px_96px_rgba(0,0,0,0.72),0_12px_32px_rgba(0,0,0,0.45)] ring-1 ring-white/16 transition-all duration-700 ease-[var(--ease-smooth)] cursor-pointer ${
-              isPlaying ? "scale-100 opacity-100" : "scale-[0.935] opacity-90"
-            }`}
-          >
-            {coverUrl ? (
-              <img src={coverUrl} onError={fallbackCover} alt={currentSong.name} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full grid place-items-center text-white/30">
-                <Music2 className="size-16" />
-              </div>
-            )}
+          ) : (
             <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-[26px] ring-1 ring-inset ring-white/16 bg-gradient-to-br from-white/[0.11] via-transparent to-black/[0.18]"
-            />
-          </div>
-        )}
+              className={`relative w-full h-full rounded-[28px] overflow-hidden bg-[#0a0b11] shadow-[0_42px_100px_rgba(0,0,0,0.76),0_14px_34px_rgba(0,0,0,0.46)] ring-1 ring-white/14 transition-all duration-700 ease-[var(--ease-smooth)] ${
+                isPlaying ? "scale-100 opacity-100" : "scale-[0.94] opacity-90"
+              }`}
+            >
+              {coverUrl ? (
+                <img
+                  src={coverUrl}
+                  onError={fallbackCover}
+                  alt={currentSong.name}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full grid place-items-center text-white/30">
+                  <Music2 className="size-16" />
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-[28px] ring-1 ring-inset ring-white/14 bg-gradient-to-br from-white/[0.09] via-transparent to-black/[0.2]"
+              />
+            </div>
+          )}
+        </button>
       </div>
 
-      {/* 曲目元数据 + 品质徽章 + 收藏/更多 */}
-      <div className="mt-7 flex items-start justify-between gap-3">
+      {/* 极简曲目元数据 + 无底框微光收藏/更多 */}
+      <div className="mt-7 flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-[22px] font-bold tracking-tight text-white truncate leading-snug">
+          <h2 className="text-[21px] font-bold tracking-tight text-white/96 truncate leading-snug">
             {currentSong.name}
           </h2>
-          <p className="text-[14px] text-white/65 truncate mt-1">
+          <p className="text-[13.5px] text-white/54 truncate mt-0.5">
             {currentSong.artists?.map((a, idx) => (
               <span key={`${a.id}-${a.name}-${idx}`}>
                 {idx > 0 && " / "}
@@ -218,74 +229,56 @@ export function ArtworkStage({
                       },
                     });
                   }}
-                  className="hover:text-white hover:underline underline-offset-3 cursor-pointer transition-colors"
+                  className="hover:text-white/90 hover:underline underline-offset-3 cursor-pointer transition-colors"
                 >
                   {a.name}
                 </span>
               </span>
             ))}
-            {currentSong.album?.name && (
+            {showDistinctAlbum && (
               <>
-                <span className="mx-1.5 text-white/35">·</span>
+                <span className="mx-1.5 text-white/30">·</span>
                 <span
-                  title={`查看专辑：${currentSong.album.name}`}
+                  title={`查看专辑：${albumName}`}
                   onClick={() => {
-                    if (!currentSong.album.name.trim()) return;
                     setShowFullPlayer(false);
                     navigate("album", {
                       album: {
-                        id: !currentSong.platform || currentSong.platform === "netease" ? currentSong.album.id : 0,
-                        name: currentSong.album.name.trim(),
+                        id:
+                          !currentSong.platform || currentSong.platform === "netease"
+                            ? currentSong.album.id
+                            : 0,
+                        name: albumName,
                         artist: currentSong.artists?.[0]?.name?.trim() || "",
                         picUrl: currentSong.album.picUrl,
                       },
                     });
                   }}
-                  className="hover:text-white hover:underline underline-offset-3 cursor-pointer transition-colors"
+                  className="hover:text-white/90 hover:underline underline-offset-3 cursor-pointer transition-colors"
                 >
-                  {currentSong.album.name}
+                  {albumName}
                 </span>
               </>
             )}
           </p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setVolumeOpen(false);
-                setMoreMenu((v) => !v);
-              }}
-              title="点击在菜单中切换播放音源"
-              className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/12 text-white/80 cursor-pointer transition-colors"
-            >
-              {switchingSource ? (
-                <Loader2 className="size-2.5 animate-spin" />
-              ) : (
-                <Radio className="size-2.5 opacity-80" />
-              )}
-              <span>
-                {PLATFORMS[activePlat]?.short ?? activePlat} · {qualityBadge}
-              </span>
-            </button>
-            {hasWordByWord && (
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white/10 border border-white/12 text-white/80">
-                <Sparkles className="size-2.5 text-amber-200" />
-                逐字歌词
-              </span>
-            )}
-          </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0 relative pt-0.5">
+        <div
+          className={`flex items-center gap-0.5 shrink-0 relative transition-opacity duration-500 ${
+            controlsHidden ? "opacity-0 pointer-events-none" : "opacity-100"
+          }`}
+        >
           <button
             type="button"
             title={fav ? "取消收藏" : "收藏"}
             onClick={() => toggleFavorite(currentSong)}
-            className={`size-9.5 rounded-full grid place-items-center cursor-pointer transition-all active:scale-92 ${
-              fav ? "text-rose-400 bg-white/14 ring-1 ring-white/12" : "text-white/62 hover:text-white hover:bg-white/12"
+            className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all active:scale-92 ${
+              fav
+                ? "text-rose-400 hover:bg-white/10"
+                : "text-white/44 hover:text-white/90 hover:bg-white/10"
             }`}
           >
-            <Heart className={`size-[18px] ${fav ? "fill-current" : ""}`} />
+            <Heart className={`size-[17px] ${fav ? "fill-current" : ""}`} />
           </button>
           <button
             type="button"
@@ -296,101 +289,60 @@ export function ArtworkStage({
               setVolumeOpen(false);
               setMoreMenu((v) => !v);
             }}
-            className={`size-9.5 rounded-full grid place-items-center cursor-pointer transition-colors ${
-              moreMenu ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/62 hover:text-white hover:bg-white/12"
+            className={`relative size-8.5 rounded-full grid place-items-center cursor-pointer transition-colors ${
+              moreMenu
+                ? "bg-white/16 text-white"
+                : "text-white/44 hover:text-white/90 hover:bg-white/10"
             }`}
           >
             <MoreHorizontal className="size-[18px]" />
           </button>
 
           {moreMenu && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setMoreMenu(false)} />
-              <div className="absolute right-0 bottom-full mb-2.5 w-50 rounded-2xl border border-white/15 bg-[#131520]/94 backdrop-blur-2xl shadow-[0_24px_60px_rgba(0,0,0,0.68)] p-1.5 z-40 text-[13px]">
-                {currentSong.platform !== "local" && (
-                  <>
-                    <div className="px-2.5 pt-1.5 pb-1 text-[11px] text-white/45 flex items-center gap-1.5">
-                      <Radio className="size-3" />
-                      <span>切换音源 · 当前 {PLATFORMS[activePlat]?.short ?? activePlat}</span>
-                    </div>
-                    {sourceChoices.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => {
-                          setMoreMenu(false);
-                          void switchSource(p);
-                        }}
-                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
-                          activePlat === p ? "bg-white/16 text-white font-medium" : "text-white/75 hover:bg-white/10"
-                        }`}
-                      >
-                        <span>{PLATFORMS[p].name}</span>
-                        {activePlat === p && <Check className="size-3.5 text-white/90" />}
-                      </button>
-                    ))}
-                    <div className="my-1 border-t border-white/10" />
-                  </>
-                )}
-
-                {currentSong.platform !== "local" && (
-                  <button
-                    type="button"
-                    disabled={isDownloading}
-                    onClick={() => {
-                      setMoreMenu(false);
-                      requestDownload(currentSong);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 disabled:opacity-50 cursor-pointer transition-colors"
-                  >
-                    {isDownloading ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : isDownloaded ? (
-                      <CheckCircle2 className="size-3.5 text-emerald-400" />
-                    ) : (
-                      <Download className="size-3.5" />
-                    )}
-                    <span>{isDownloaded ? "已离线下载" : isDownloading ? "正在下载…" : "离线下载"}</span>
-                  </button>
-                )}
-
-                {currentSong.platform !== "local" && onOpenComments && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenu(false);
-                      onOpenComments();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
-                  >
-                    <MessageCircle className="size-3.5" />
-                    <span>听友乐评</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreMenu(false);
-                    onOpenEQ();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
-                >
-                  <SlidersHorizontal className="size-3.5" />
-                  <span>十段均衡器</span>
-                </button>
-              </div>
-            </>
+            <FullPlayerMoreMenu
+              currentSong={currentSong}
+              activePlat={activePlat}
+              qualityBadge={qualityBadge}
+              sourceChoices={sourceChoices}
+              switchingSource={switchingSource}
+              vinylMode={vinylMode}
+              playMode={playMode}
+              floatingLyricsOn={floatingLyricsOn}
+              hasLyrics={hasLyrics}
+              hasTrans={hasTrans}
+              lyricTrans={lyricTrans}
+              hasWordByWord={hasWordByWord}
+              hasOffset={hasOffset}
+              hasDurationDrift={hasDurationDrift}
+              lyricOffset={lyricOffset}
+              isDownloaded={isDownloaded}
+              isDownloading={isDownloading}
+              onClose={() => setMoreMenu(false)}
+              onSwitchSource={(p) => { void switchSource(p); }}
+              onToggleVinyl={onToggleVinyl}
+              onCycleMode={cycleMode}
+              onToggleFloatingLyrics={() => {
+                if (onToggleFloatingLyrics) onToggleFloatingLyrics();
+                else if (desktop) void toggleDesktopLyrics();
+              }}
+              onToggleTrans={onToggleTrans}
+              onOpenCalibration={onOpenCalibration}
+              onOpenLyricPicker={onOpenLyricPicker}
+              onOpenEQ={onOpenEQ}
+              onOpenComments={onOpenComments}
+              onRequestDownload={requestDownload}
+            />
           )}
         </div>
       </div>
 
-      {/* 声波呼吸微脉动 + 细腻流光进度条 */}
+      {/* 单一极简流光进度丝线（去除重复波形线，静止时自动淡化为呼吸细线） */}
       <div className="mt-5">
-        <div className="h-5 opacity-60 mb-1 pointer-events-none">
-          <FluidWave playing={isPlaying} height={20} />
-        </div>
-        <div className="fs-range-wrap flex items-center h-4">
+        <div
+          className={`fs-range-wrap flex items-center h-4 transition-opacity duration-500 ${
+            controlsHidden ? "opacity-36" : "opacity-100"
+          }`}
+        >
           <input
             type="range"
             aria-label="全屏播放进度"
@@ -425,36 +377,34 @@ export function ArtworkStage({
               }
             }}
             style={{
-              background: `linear-gradient(to right, rgba(255,255,255,0.95) ${pct}%, rgba(255,255,255,0.18) ${pct}%)`,
+              background: `linear-gradient(to right, rgba(255,255,255,0.92) ${pct}%, rgba(255,255,255,0.15) ${pct}%)`,
+              boxShadow: controlsHidden ? undefined : "0 0 14px rgba(var(--fs-glow, 255, 198, 212), 0.34)",
             }}
-            className="fs-range w-full h-[4px] rounded-full"
+            className="fs-range w-full h-[3px] rounded-full"
           />
         </div>
-        <div className="flex justify-between text-[11px] font-medium tabular-nums text-white/48 mt-1">
+        <div
+          className={`flex justify-between text-[11px] font-medium tabular-nums text-white/38 mt-0.5 transition-opacity duration-500 ${
+            controlsHidden ? "opacity-0" : "opacity-100"
+          }`}
+        >
           <span>{fmt(displayTime)}</span>
           <span>{fmt(duration)}</span>
         </div>
       </div>
 
-      {/* 对称质感播控行 */}
-      <div className="mt-4 flex items-center justify-between">
-        <button
-          type="button"
-          title="切换播放模式"
-          onClick={cycleMode}
-          className={`size-9.5 rounded-full grid place-items-center cursor-pointer transition-colors ${
-            playMode === "list" ? "text-white/55 hover:text-white hover:bg-white/10" : "text-white bg-white/16 ring-1 ring-white/12"
-          }`}
-        >
-          <ModeIcon className="size-4" />
-        </button>
-
-        <div className="flex items-center gap-6">
+      {/* 无底框雕塑感极简播控行（静止时整体隐去，彻底释放画面焦点） */}
+      <div
+        className={`mt-2.5 relative flex items-center justify-center transition-opacity duration-500 ${
+          controlsHidden ? "opacity-0 pointer-events-none" : "opacity-100"
+        }`}
+      >
+        <div className="flex items-center gap-8">
           <button
             type="button"
             aria-label="上一首"
             onClick={prevSong}
-            className="size-10.5 rounded-full grid place-items-center text-white/85 hover:text-white hover:bg-white/12 active:scale-94 cursor-pointer transition-all"
+            className="size-10 rounded-full grid place-items-center text-white/76 hover:text-white hover:bg-white/10 active:scale-92 cursor-pointer transition-all"
           >
             <SkipBack className="size-5 fill-current" />
           </button>
@@ -462,27 +412,33 @@ export function ArtworkStage({
             type="button"
             aria-label={isPlaying ? "暂停" : "播放"}
             onClick={togglePlay}
-            className="size-[56px] rounded-full grid place-items-center bg-white text-[#0f1016] hover:scale-106 active:scale-95 shadow-[0_10px_32px_rgba(255,255,255,0.22),0_8px_24px_rgba(0,0,0,0.4)] cursor-pointer transition-all duration-200"
+            className="size-12 rounded-full grid place-items-center text-white hover:bg-white/12 hover:scale-106 active:scale-94 drop-shadow-[0_4px_18px_rgba(255,255,255,0.22)] cursor-pointer transition-all duration-200"
           >
             {isLoading ? (
-              <Loader2 className="size-5 animate-spin" />
+              <Loader2 className="size-6 animate-spin" />
             ) : isPlaying ? (
-              <Pause className="size-5.5 fill-current" />
+              <Pause className="size-7 fill-current" />
             ) : (
-              <Play className="size-5.5 fill-current ml-0.5" />
+              <Play className="size-7 fill-current ml-0.5" />
             )}
           </button>
           <button
             type="button"
             aria-label="下一首"
             onClick={() => nextSong(false)}
-            className="size-10.5 rounded-full grid place-items-center text-white/85 hover:text-white hover:bg-white/12 active:scale-94 cursor-pointer transition-all"
+            className="size-10 rounded-full grid place-items-center text-white/76 hover:text-white hover:bg-white/10 active:scale-92 cursor-pointer transition-all"
           >
             <SkipForward className="size-5 fill-current" />
           </button>
         </div>
 
-        <div className="relative">
+        <div
+          className="absolute right-0"
+          onWheel={(e) => {
+            e.preventDefault();
+            setVolume(volume + (e.deltaY < 0 ? 0.05 : -0.05));
+          }}
+        >
           <button
             type="button"
             title={volume > 0 ? "调节音量" : "已静音"}
@@ -492,8 +448,10 @@ export function ArtworkStage({
               setMoreMenu(false);
               setVolumeOpen((v) => !v);
             }}
-            className={`size-9.5 rounded-full grid place-items-center cursor-pointer transition-colors ${
-              volumeOpen ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/55 hover:text-white hover:bg-white/10"
+            className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-colors ${
+              volumeOpen
+                ? "bg-white/16 text-white"
+                : "text-white/42 hover:text-white/90 hover:bg-white/10"
             }`}
           >
             {volume > 0 ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
@@ -502,7 +460,7 @@ export function ArtworkStage({
           {volumeOpen && (
             <>
               <div className="fixed inset-0 z-30" onClick={() => setVolumeOpen(false)} />
-              <div className="absolute right-0 bottom-full mb-2.5 w-48 rounded-2xl border border-white/15 bg-[#131520]/94 backdrop-blur-2xl shadow-[0_24px_60px_rgba(0,0,0,0.68)] px-3 py-2.5 z-40 flex items-center gap-2.5">
+              <div className="absolute right-0 bottom-full mb-2.5 w-46 rounded-2xl border border-white/14 bg-[#11131d]/94 backdrop-blur-2xl shadow-[0_24px_60px_rgba(0,0,0,0.7)] px-3 py-2.5 z-40 flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={toggleMute}

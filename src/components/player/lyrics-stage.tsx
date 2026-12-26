@@ -12,6 +12,7 @@ interface LyricsStageProps {
   lyricIdx: number;
   lyricTrans: boolean;
   inZen: boolean;
+  uiIdle: boolean;
   hiddenOnMobile: boolean;
   browsing: boolean;
   setBrowsing: (v: boolean) => void;
@@ -24,6 +25,7 @@ export function LyricsStage({
   lyricIdx,
   lyricTrans,
   inZen,
+  uiIdle,
   hiddenOnMobile,
   browsing,
   setBrowsing,
@@ -37,7 +39,7 @@ export function LyricsStage({
   const springRaf = useRef<number>(0);
   const springVel = useRef<number>(0);
 
-  // 弹簧物理平滑滚动：将当前演唱行稳稳托在 34% 黄金视觉焦点，带柔和惯性阻尼
+  // 弹簧物理平滑滚动：将当前演唱行稳稳托在 35% 黄金视觉焦点，带柔和惯性阻尼
   useEffect(() => {
     const box = viewportRef.current;
     if (!open || !box || browsing || !lyrics.length) {
@@ -55,7 +57,7 @@ export function LyricsStage({
     const maxScroll = Math.max(0, box.scrollHeight - box.clientHeight);
     const desiredTop = Math.max(
       0,
-      Math.min(maxScroll, target.offsetTop - box.clientHeight * 0.34)
+      Math.min(maxScroll, target.offsetTop - box.clientHeight * 0.36)
     );
 
     const reduced =
@@ -69,8 +71,8 @@ export function LyricsStage({
 
     if (springRaf.current) cancelAnimationFrame(springRaf.current);
     let lastTs = performance.now();
-    const stiffness = 142;
-    const damping = 23;
+    const stiffness = 128;
+    const damping = 22;
 
     const step = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -115,7 +117,7 @@ export function LyricsStage({
     }
     setBrowsing(true);
     if (browseTimer.current) clearTimeout(browseTimer.current);
-    browseTimer.current = setTimeout(() => setBrowsing(false), 5500);
+    browseTimer.current = setTimeout(() => setBrowsing(false), 4800);
   };
 
   if (lyrics.length === 0) {
@@ -127,59 +129,63 @@ export function LyricsStage({
           }`}
         >
           <p className="sr-only">正在加载歌词</p>
-          <div className="h-7 w-3/5 rounded-xl bg-white/10 animate-pulse" />
-          <div className="h-9 w-4/5 rounded-xl bg-white/16 animate-pulse" />
-          <div className="h-7 w-2/3 rounded-xl bg-white/10 animate-pulse" />
-          <div className="h-7 w-1/2 rounded-xl bg-white/8 animate-pulse" />
+          <div className="h-7 w-3/5 rounded-xl bg-white/8 animate-pulse" />
+          <div className="h-9 w-4/5 rounded-xl bg-white/14 animate-pulse" />
+          <div className="h-7 w-2/3 rounded-xl bg-white/8 animate-pulse" />
+          <div className="h-7 w-1/2 rounded-xl bg-white/6 animate-pulse" />
         </div>
       );
     }
     return (
       <div
-        className={`min-h-0 min-w-0 flex flex-col items-center lg:items-start justify-center gap-2.5 px-8 text-white/45 ${
+        className={`min-h-0 min-w-0 flex flex-col items-center lg:items-start justify-center gap-2 px-8 text-white/40 ${
           hiddenOnMobile ? "hidden lg:flex" : "flex"
         }`}
       >
-        <Music2 className="size-9 opacity-40" />
-        <p className="text-lg font-semibold text-white/68 tracking-wide">纯音乐或暂无同步歌词</p>
-        <p className="text-xs text-white/42">静享此刻旋律，也可在左侧更多菜单尝试切换其他音源</p>
+        <Music2 className="size-8 opacity-35" />
+        <p className="text-lg font-medium text-white/60 tracking-wide">纯音乐或暂无同步歌词</p>
       </div>
     );
   }
 
   const effTime = effectiveLyricTime(currentTime, speed, lyricOffset);
-  const hasLongIntro = lyrics[0].time >= 4.5;
-  const introActive = hasLongIntro && lyricIdx < 0 && effTime < lyrics[0].time - 0.08;
+  // 较长前奏（>= 5.5s）或纯乐器间奏（>= 8.0s）浮现连续充能呼吸三点
+  const hasLongIntro = lyrics[0].time >= 5.5;
+  const introActive = hasLongIntro && lyricIdx < 0 && effTime < lyrics[0].time - 0.12;
 
   return (
     <div
       className={`relative min-h-0 min-w-0 overflow-hidden ${
         inZen
-          ? "h-[84vh] max-h-[820px] fs-zen-lyrics"
-          : `h-[78vh] max-h-[730px] ${hiddenOnMobile ? "hidden lg:block" : "block"}`
+          ? "h-[85vh] max-h-[840px] fs-zen-lyrics"
+          : `h-[80vh] max-h-[760px] ${hiddenOnMobile ? "hidden lg:block" : "block"}`
       }`}
     >
       <div
         ref={viewportRef}
         role="region"
         aria-label="同步歌词"
+        data-idle={uiIdle && !browsing ? "true" : undefined}
+        data-browsing={browsing ? "true" : undefined}
         onWheel={markBrowsing}
         onTouchMove={markBrowsing}
-        className="fs-lyric-scroll no-scrollbar pl-6 pr-3"
+        className="fs-lyric-scroll no-scrollbar pl-4 pr-3"
       >
-        <div className="h-[31%]" />
+        <div className="h-[32%]" />
         {hasLongIntro && (
           <InterludeDots start={0} end={lyrics[0].time} visible={introActive} centered={inZen} />
         )}
         {lyrics.map((line, i) => {
           const nextLine = lyrics[i + 1];
-          const lineEnd = line.endTime ?? line.time + 3.6;
-          const hasInterludeSlot = !!nextLine && nextLine.time - lineEnd >= 5.2;
+          const hasExactEnd = typeof line.endTime === "number" && line.endTime > line.time;
+          const lineEnd = hasExactEnd ? line.endTime! : line.time + 4.5;
+          const minGap = hasExactEnd ? 8.0 : 9.0;
+          const hasInterludeSlot = !!nextLine && nextLine.time - lineEnd >= minGap;
           const showInterlude =
             hasInterludeSlot &&
             lyricIdx === i &&
             effTime >= lineEnd &&
-            effTime < nextLine.time - 0.08;
+            effTime < nextLine.time - 0.12;
 
           return (
             <div key={`${line.time}-${i}`}>
@@ -210,7 +216,7 @@ export function LyricsStage({
         <button
           type="button"
           onClick={() => setBrowsing(false)}
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/15 hover:bg-white/24 border border-white/18 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45)] text-xs font-medium text-white cursor-pointer transition-all"
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/12 hover:bg-white/20 border border-white/14 backdrop-blur-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45)] text-xs font-medium text-white/90 cursor-pointer transition-all"
         >
           <LocateFixed className="size-3.5" />
           回到当前行

@@ -370,7 +370,66 @@ export async function fetchPlaylistSongs(id: string, force = false): Promise<Son
   return tracks;
 }
 
-export async function fetchLyrics(song: Song): Promise<LyricLine[]> {
+export interface LyricCandidate {
+  id: string;
+  accesskey: string;
+  song: string;
+  singer: string;
+  duration: number;
+  score: number;
+  krctype: number;
+  adjust: number;
+}
+
+export async function searchLyricCandidates(
+  keyword: string,
+  durationMs = 0
+): Promise<LyricCandidate[]> {
+  const kw = keyword.trim();
+  if (!kw) return [];
+  const dur = Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : 0;
+  if (isTauri()) {
+    return tauriInvoke<LyricCandidate[]>("music_lyric_candidates", {
+      keyword: kw,
+      duration: dur > 0 ? dur : null,
+    }).catch(() => []);
+  }
+  const params = new URLSearchParams({
+    fn: "lyric/candidates",
+    keyword: kw,
+    ...(dur > 0 ? { duration: String(dur) } : {}),
+  });
+  const res = await fetch(`/api/music?${params.toString()}`).catch(() => null);
+  if (!res || !res.ok) return [];
+  const data = await res.json().catch(() => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchLyricByCandidate(cand: LyricCandidate): Promise<LyricLine[]> {
+  if (!cand?.id || !cand?.accesskey) return [];
+  if (isTauri()) {
+    return tauriInvoke<LyricLine[]>("music_lyric_by_candidate", {
+      id: cand.id,
+      accesskey: cand.accesskey,
+      adjust: Number.isFinite(cand.adjust) ? cand.adjust : 0,
+    }).catch(() => []);
+  }
+  const params = new URLSearchParams({
+    fn: "lyric/by-candidate",
+    id: cand.id,
+    accesskey: cand.accesskey,
+    adjust: String(Number.isFinite(cand.adjust) ? cand.adjust : 0),
+  });
+  const res = await fetch(`/api/music?${params.toString()}`).catch(() => null);
+  if (!res || !res.ok) return [];
+  const data = await res.json().catch(() => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchLyrics(
+  song: Song,
+  opts?: { durationMs?: number; bypassCache?: boolean }
+): Promise<LyricLine[]> {
   const platform = song.platform || "netease";
   if (platform === "custom") return [];
   if (platform === "local" && !isTauri()) return [];
@@ -378,10 +437,13 @@ export async function fetchLyrics(song: Song): Promise<LyricLine[]> {
   const id = song.platformId || String(song.id);
   const name = song.name?.trim() || "";
   const artist = (song.artists || []).map((a) => a.name).filter(Boolean).join(" / ");
-  const duration = Number.isFinite(song.duration) && song.duration > 0 ? Math.round(song.duration) : 0;
-  const key = `${platform}:${id}`;
-  const cached = lyricCache.get(key);
-  if (cached) return cached;
+  const rawDur = opts?.durationMs && opts.durationMs > 0 ? opts.durationMs : song.duration;
+  const duration = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
+  const key = `${platform}:${id}:${Math.round(duration / 1000)}`;
+  if (!opts?.bypassCache) {
+    const cached = lyricCache.get(key);
+    if (cached) return cached;
+  }
 
   let lines: LyricLine[] = [];
   if (isTauri()) {

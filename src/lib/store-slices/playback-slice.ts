@@ -117,6 +117,7 @@ const initLyricOffsets: LyricOffsetMap = Object.fromEntries(
 const initSnap = loadSnapshot();
 
 let playGeneration = 0;
+let lastResyncedAudioKey = "";
 let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
 let lastAudibleVolume = initVolume > 0 ? initVolume : 0.8;
 let volumeSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -290,6 +291,7 @@ export const createPlaybackSlice: SliceCreator<PlaybackSlice> = (set, get) => ({
 
     const songWithUrl: Song = { ...chosen, url: resolved.url };
     const nextLyricOffset = get().lyricOffsets[songKey(chosen)] ?? 0;
+    lastResyncedAudioKey = "";
     set({
       currentSong: songWithUrl,
       audioSource: resolved.matched,
@@ -312,20 +314,25 @@ export const createPlaybackSlice: SliceCreator<PlaybackSlice> = (set, get) => ({
     setTrayState(true, chosen.name);
     schedulePrefetchUpcoming(get);
 
-    // 异步拉取歌词（服务端/Rust 自动执行 YRC/KRC 毫秒级逐字升级与官方译文合并）
+    // 异步拉取歌词（服务端/Rust 自动执行 YRC/KRC 毫秒级逐字升级与官方译文合并，优先使用实际播放音源时长）
     void (async () => {
+      const resolvedDurMs =
+        resolved.matched?.duration && resolved.matched.duration > 0
+          ? resolved.matched.duration
+          : chosen.duration;
+      const lyricOpts = resolvedDurMs > 0 ? { durationMs: resolvedDurMs } : undefined;
       const primaryTarget =
         chosen.platform && chosen.platform !== "custom" && chosen.platform !== "bilibili"
           ? chosen
           : resolved.matched.platform && resolved.matched.platform !== "custom"
             ? resolved.matched
             : chosen;
-      let lines = await fetchLyrics(primaryTarget);
+      let lines = await fetchLyrics(primaryTarget, lyricOpts);
       if (!lines.length && songKey(resolved.matched) !== songKey(primaryTarget)) {
-        lines = await fetchLyrics(resolved.matched);
+        lines = await fetchLyrics(resolved.matched, lyricOpts);
       }
       if (!lines.length && songKey(chosen) !== songKey(primaryTarget)) {
-        lines = await fetchLyrics(chosen);
+        lines = await fetchLyrics(chosen, lyricOpts);
       }
       if (get().currentSong === songWithUrl) {
         get().setLyrics(lines);
@@ -416,7 +423,33 @@ export const createPlaybackSlice: SliceCreator<PlaybackSlice> = (set, get) => ({
       s.currentLyricIndex
     ),
   })),
-  setDuration: (d) => set({ duration: d }),
+  setDuration: (d) => {
+    set({ duration: d });
+    const songAtCall = get().currentSong;
+    if (
+      !songAtCall ||
+      !Number.isFinite(d) ||
+      d <= 10 ||
+      songAtCall.platform === "custom" ||
+      songAtCall.platform === "local"
+    ) {
+      return;
+    }
+    const metaSec = songAtCall.duration > 0 ? songAtCall.duration / 1000 : 0;
+    if (metaSec > 0 && Math.abs(d - metaSec) >= 2.0) {
+      const resyncKey = `${songKey(songAtCall)}:${Math.round(d)}`;
+      if (lastResyncedAudioKey !== resyncKey) {
+        lastResyncedAudioKey = resyncKey;
+        void fetchLyrics(songAtCall, { durationMs: Math.round(d * 1000) })
+          .then((lines) => {
+            if (lines.length > 0 && get().currentSong === songAtCall) {
+              get().setLyrics(lines);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  },
   toggleMute: () => get().setVolume(get().volume > 0 ? 0 : lastAudibleVolume),
   setVolume: (v) => {
     if (!Number.isFinite(v)) return;
@@ -493,6 +526,21 @@ export const createPlaybackSlice: SliceCreator<PlaybackSlice> = (set, get) => ({
     next.splice(to, 0, moved);
     const idx = currentSong ? next.findIndex((s) => songKey(s) === songKey(currentSong)) : queueIndex;
     set({ queue: next, queueIndex: idx >= 0 ? idx : queueIndex });
+  },
+
+  shuffleQueue: () => {
+    const { queue, currentSong } = get();
+    if (queue.length <= 2) return;
+    const curKey = currentSong ? songKey(currentSong) : null;
+    const pinned = curKey ? queue.find((s) => songKey(s) === curKey) : undefined;
+    const pool = pinned ? queue.filter((s) => songKey(s) !== curKey) : [...queue];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const next = pinned ? [pinned, ...pool] : pool;
+    resetShuffle();
+    set({ queue: next, queueIndex: 0, sourceList: [], sourceIndex: -1 });
   },
 
   removeFromQueue: (index) => {

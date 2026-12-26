@@ -19,6 +19,7 @@ import {
   SquareMinus,
   UserRoundSearch,
   Disc3,
+  Copy,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useTrackSelection } from "@/hooks/use-track-selection";
@@ -565,6 +566,29 @@ export function TrackTable({
                 <ListChecks className="size-3.5 text-[var(--text-secondary)]" />多选
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                const artists = (menuSong.song.artists || [])
+                  .map((a) => a.name.trim())
+                  .filter(Boolean)
+                  .join(" / ");
+                const label = artists ? `${menuSong.song.name} - ${artists}` : menuSong.song.name;
+                setMenuSong(null);
+                if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                  void navigator.clipboard
+                    .writeText(label)
+                    .then(() => showToast(`已复制「${label}」`, "success"))
+                    .catch(() => showToast("复制失败，请检查剪贴板权限", "warning"));
+                } else {
+                  showToast("当前环境不支持自动复制", "warning");
+                }
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
+            >
+              <Copy className="size-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span>复制歌名与歌手</span>
+            </button>
             <div className="my-1.5 border-t border-[var(--border-subtle)]" />
             <button
               type="button"

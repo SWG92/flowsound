@@ -354,12 +354,17 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(page.getByRole("slider", { name: "全屏音量" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // 验证纯净禅意歌词模式（Z 键）与单曲记忆歌词时间偏移校准弹层
+  // 验证正常态顶栏不包含冗余的「纯净歌词模式」与「校准歌词时间偏移」按钮
+  await expect(page.getByRole("button", { name: "纯净歌词模式" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "校准歌词时间偏移" })).toHaveCount(0);
+
+  // 验证纯净禅意歌词模式（Z 键）与收纳至「更多操作」中的歌词时间偏移校准弹层
   await page.keyboard.press("z");
-  await expect(page.getByRole("button", { name: "退出纯净模式" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "退出纯净模式" })).toBeAttached();
   await page.screenshot({ path: info.outputPath("full-player-zen.png") });
   await page.keyboard.press("z");
 
+  await page.getByRole("button", { name: "更多操作", exact: true }).click();
   const calibBtn = page.getByRole("button", { name: "校准歌词时间偏移" });
   await expect(calibBtn).toBeVisible();
   await calibBtn.click();
@@ -367,10 +372,10 @@ test("发现页播放、全屏沉浸双栏、侧栏建单、本地音乐与音�
   await expect(calibDlg).toBeVisible();
   await expect(calibDlg.getByText("逐字毫秒")).toBeVisible();
   await calibDlg.getByRole("button", { name: "+0.5s" }).click();
-  await expect(calibBtn).toContainText("+0.5s");
+  await expect(calibDlg.getByText("+0.5s", { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: info.outputPath("lyric-calibration.png") });
   await calibDlg.getByRole("button", { name: "重置歌词偏移" }).click();
-  await expect(calibBtn).toContainText("校准");
+  await expect(calibDlg.getByText("0.0s", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(calibDlg).toHaveCount(0);
 

@@ -158,16 +158,18 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   opacity: 1;
 }
 
-/* 音轨跳动小波纹 */
-@keyframes fs-eq-1 { 0%, 100% { height: 35%; } 50% { height: 95%; } }
-@keyframes fs-eq-2 { 0%, 100% { height: 70%; } 50% { height: 28%; } }
-@keyframes fs-eq-3 { 0%, 100% { height: 48%; } 50% { height: 85%; } }
+/* 音轨跳动小波纹（清晰醒目的三柱均衡跳动指示） */
+@keyframes fs-eq-1 { 0%, 100% { height: 30%; } 50% { height: 100%; } }
+@keyframes fs-eq-2 { 0%, 100% { height: 75%; } 50% { height: 28%; } }
+@keyframes fs-eq-3 { 0%, 100% { height: 50%; } 50% { height: 92%; } }
 
 .fs-eq-bar {
   display: inline-block;
-  width: 2.5px;
-  border-radius: 2px;
+  width: 3px;
+  min-height: 4px;
+  border-radius: 999px;
   background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-soft);
 }
 .fs-eq-bar:nth-child(1) { animation: fs-eq-1 0.9s ease-in-out infinite; }
 .fs-eq-bar:nth-child(2) { animation: fs-eq-2 0.78s ease-in-out infinite 0.12s; }
@@ -203,13 +205,22 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
 .performance .fs-mesh-b { animation: none; }
 .performance .fs-ambient-root { display: none; }
 
-/* 全屏沉浸歌词排版：Apple Music Live Lyrics / AMLL 空间景深、悬停切入胶囊与 60fps 真实逐字音节 */
+/* 极微胶片噪点层：消除深暗大面积渐变的 8-bit 色带断层，性能模式自动关闭 */
+.fs-film-grain {
+  opacity: 0.032;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+.performance .fs-film-grain { display: none; }
+
+/* 全屏沉浸歌词排版：无框空间景深、纯粹柔光聚焦与 60fps 真实逐字音节 */
 .fs-lyric-scroll {
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  mask-image: linear-gradient(transparent 0%, black 14%, black 83%, transparent 100%);
-  -webkit-mask-image: linear-gradient(transparent 0%, black 14%, black 83%, transparent 100%);
+  mask-image: linear-gradient(transparent 0%, black 15%, black 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(transparent 0%, black 15%, black 82%, transparent 100%);
 }
 
 .fs-lyric-line {
@@ -218,69 +229,77 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 15px 14px;
-  margin-block: 2px;
+  padding: 15px 10px;
+  margin-block: 4px;
   border: 0;
-  border-radius: 16px;
+  border-radius: 14px;
   background: transparent;
   cursor: pointer;
-  font-size: clamp(23px, 2.35vw, 35px);
+  font-size: clamp(23px, 2.4vw, 36px);
   font-weight: 700;
-  line-height: 1.42;
-  letter-spacing: -0.005em;
-  color: rgba(255, 255, 255, 0.44);
+  line-height: 1.44;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.34);
   transform-origin: left center;
   will-change: transform, opacity, filter;
   transition:
-    background-color 0.22s ease,
     color 0.46s cubic-bezier(0.22, 1, 0.36, 1) var(--stagger),
     opacity 0.46s cubic-bezier(0.22, 1, 0.36, 1) var(--stagger),
     transform 0.58s cubic-bezier(0.22, 1, 0.36, 1) var(--stagger),
     filter 0.48s cubic-bezier(0.22, 1, 0.36, 1) var(--stagger);
 }
 .fs-lyric-line[data-depth="1"] {
-  --stagger: 24ms;
-  color: rgba(255, 255, 255, 0.40);
-  transform: scale(0.985);
-  filter: blur(0.45px);
+  --stagger: 28ms;
+  color: rgba(255, 255, 255, 0.38);
+  transform: scale(0.982);
+  filter: blur(0.55px);
 }
 .fs-lyric-line[data-depth="2"] {
-  --stagger: 48ms;
-  color: rgba(255, 255, 255, 0.26);
-  transform: scale(0.968);
-  filter: blur(1.05px);
+  --stagger: 56ms;
+  color: rgba(255, 255, 255, 0.22);
+  transform: scale(0.962);
+  filter: blur(1.35px);
 }
-.fs-lyric-line[data-depth="3"],
+.fs-lyric-line[data-depth="3"] {
+  --stagger: 84ms;
+  color: rgba(255, 255, 255, 0.12);
+  transform: scale(0.944);
+  filter: blur(2.25px);
+}
 .fs-lyric-line[data-depth="4"] {
-  --stagger: 72ms;
-  color: rgba(255, 255, 255, 0.14);
-  transform: scale(0.952);
-  filter: blur(1.75px);
+  --stagger: 110ms;
+  color: rgba(255, 255, 255, 0.065);
+  transform: scale(0.93);
+  filter: blur(3px);
 }
 .fs-lyric-line[data-past="true"] {
-  opacity: 0.54;
+  opacity: 0.44;
 }
 .fs-lyric-line[data-credit="true"] {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 400;
-  padding-block: 5px;
+  padding-block: 4px;
   letter-spacing: 0.03em;
-  color: rgba(255, 255, 255, 0.32);
+  color: rgba(255, 255, 255, 0.26);
   transform: none;
   filter: none;
 }
 .fs-lyric-line[data-credit="true"][aria-current="true"] {
   transform: scale(1.01);
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.78);
 }
-.fs-lyric-scroll:hover .fs-lyric-line {
+.fs-lyric-scroll[data-browsing="true"] .fs-lyric-line {
   filter: blur(0px);
   transition-delay: 0ms;
 }
-.fs-lyric-line:hover {
-  background-color: rgba(255, 255, 255, 0.055);
-  color: rgba(255, 255, 255, 0.9);
+.fs-lyric-scroll:not([data-idle="true"]) .fs-lyric-line:hover {
+  color: rgba(255, 255, 255, 0.84);
   opacity: 1;
+  filter: blur(0px);
+  transition-delay: 0ms;
+}
+.fs-lyric-scroll[data-idle="true"] .fs-lyric-seek-pill {
+  opacity: 0 !important;
 }
 .fs-lyric-line[aria-current="true"] {
   --stagger: 0ms;
@@ -288,40 +307,25 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   opacity: 1;
   filter: blur(0px);
   font-weight: 800;
-  transform: scale(1.036);
-}
-.fs-lyric-line[aria-current="true"]::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3.5px;
-  height: 0.68em;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 0 14px rgba(255, 255, 255, 0.65);
-}
-.fs-lyric-line[data-credit="true"][aria-current="true"]::before {
-  display: none;
+  transform: scale(1.04);
 }
 .fs-lyric-trans {
   display: block;
   margin-top: 7px;
-  font-size: 0.54em;
+  font-size: 0.53em;
   font-weight: 500;
   line-height: 1.45;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.68);
 }
 
-/* 普通逐行 LRC 真实节拍即时点亮（带柔和呼吸光晕，折行零伪影） */
+/* 普通逐行 LRC 真实节拍即时点亮（纯粹柔光，无左侧硬竖线） */
 .fs-lyric-plain-active {
   color: #ffffff;
-  text-shadow: 0 0 26px rgba(255, 255, 255, 0.26);
+  text-shadow: 0 0 32px rgba(255, 255, 255, 0.28), 0 2px 16px rgba(0, 0, 0, 0.24);
 }
 
-/* YRC / KRC / 增强 LRC 真实逐字音节 60fps 连续渐变填充 + 柔微上浮 */
+/* 逐字/波浪律动 60fps 封面自适应流光高亮 + 弹性波峰上浮与微放大 */
 .fs-karaoke-syl {
   display: inline;
 }
@@ -329,12 +333,15 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   --p: 0%;
   --feather: 0%;
   --lift: 0px;
+  --scale: 1;
   display: inline-block;
   white-space: pre-wrap;
+  transform-origin: center 65%;
   background-image: linear-gradient(
     to right,
-    #ffffff 0%,
-    #ffffff var(--p),
+    color-mix(in srgb, rgb(var(--fs-glow, 255, 198, 212)) 24%, #ffffff) 0%,
+    #ffffff calc(max(0%, var(--p) - 12%)),
+    color-mix(in srgb, rgb(var(--fs-glow, 255, 198, 212)) 58%, #ffffff) var(--p),
     rgba(255, 255, 255, 0.27) calc(var(--p) + var(--feather)),
     rgba(255, 255, 255, 0.27) 100%
   );
@@ -342,46 +349,43 @@ input[type="range"].fs-range:active::-webkit-slider-thumb {
   -webkit-background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  transform: translate3d(0, var(--lift), 0);
+  transform: translate3d(0, var(--lift), 0) scale(var(--scale, 1));
+  transition: filter 0.16s ease;
   will-change: transform, background-image;
 }
-.fs-syl[data-long="true"] {
-  filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.38));
+.fs-syl[data-singing="true"] {
+  filter: drop-shadow(0 0 16px rgba(var(--fs-glow, 255, 198, 212), 0.78));
+}
+.fs-syl[data-sung="true"] {
+  filter: drop-shadow(0 0 11px rgba(var(--fs-glow, 255, 198, 212), 0.32));
+}
+.fs-syl[data-long="true"][data-singing="true"] {
+  filter: drop-shadow(0 0 22px rgba(var(--fs-glow, 255, 198, 212), 0.88));
 }
 
-/* 间奏呼吸三点 */
-@keyframes fs-interlude-pulse {
-  0%, 100% { transform: scale(0.92); opacity: 0.32; }
-  50% { transform: scale(1.2); opacity: 0.96; }
-}
+/* 间奏连续充能呼吸三点（JS 60fps 驱动充能缩放与进场前收拢） */
 .fs-interlude-dot {
   display: inline-block;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 0 14px rgba(255, 255, 255, 0.45);
-  transition: opacity 0.25s ease, transform 0.25s ease;
-}
-.fs-interlude-dot[data-lit="true"] {
-  animation: fs-interlude-pulse 1.6s ease-in-out infinite;
+  background: color-mix(in srgb, rgb(var(--fs-glow, 255, 255, 255)) 32%, #ffffff);
+  box-shadow: 0 0 14px rgba(var(--fs-glow, 255, 255, 255), 0.55);
+  will-change: transform, opacity;
 }
 
 .fs-zen-lyrics .fs-lyric-line {
   text-align: center;
   transform-origin: center center;
-  font-size: clamp(27px, 2.85vw, 42px);
+  font-size: clamp(27px, 2.9vw, 43px);
   padding-block: 19px;
 }
 .fs-zen-lyrics .fs-lyric-line > span:first-child {
   padding-right: 0;
 }
-.fs-zen-lyrics .fs-lyric-line[aria-current="true"]::before {
-  display: none;
-}
 .fs-zen-lyrics .fs-lyric-line[data-credit="true"] {
-  font-size: 13.5px;
-  padding-block: 5px;
+  font-size: 13px;
+  padding-block: 4px;
 }
 
 /* 旋转黑胶唱片精细纹理 */
@@ -432,8 +436,7 @@ html.fs-lyrics-win #root {
   .fs-lyric-line > span:first-child {
     padding-right: 0;
   }
-  .fs-lyric-seek-pill,
-  .fs-lyric-line[aria-current="true"]::before {
+  .fs-lyric-seek-pill {
     display: none;
   }
 }

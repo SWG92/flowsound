@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { X, Trash2, Search, Play, Music2, ArrowUp, ArrowDown, ListPlus, Check, GripVertical } from "lucide-react";
+import { X, Trash2, Search, Play, Music2, ArrowUp, ArrowDown, ListPlus, Check, GripVertical, LocateFixed, Shuffle } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { useToastStore } from "@/lib/toast-store";
 import { songKey } from "@/lib/song-list";
@@ -22,6 +22,7 @@ export function QueueDrawer() {
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const reorderQueue = usePlayerStore((s) => s.reorderQueue);
+  const shuffleQueue = usePlayerStore((s) => s.shuffleQueue);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const createPlaylist = usePlayerStore((s) => s.createPlaylist);
   const addSongsToPlaylist = usePlayerStore((s) => s.addSongsToPlaylist);
@@ -107,6 +108,39 @@ export function QueueDrawer() {
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">共 {queue.length} 首</p>
           </div>
           <div className="flex items-center gap-1">
+            {currentSong && queue.length > 1 && (
+              <button
+                type="button"
+                title="定位到当前曲目"
+                aria-label="定位到当前曲目"
+                onClick={() => {
+                  if (query) setQuery("");
+                  setTimeout(() => {
+                    listRef.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({
+                      block: "center",
+                      behavior: "smooth",
+                    });
+                  }, 30);
+                }}
+                className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+              >
+                <LocateFixed className="size-4" />
+              </button>
+            )}
+            {queue.length > 2 && (
+              <button
+                type="button"
+                title="随机打乱队列"
+                aria-label="随机打乱队列"
+                onClick={() => {
+                  shuffleQueue();
+                  showToast("已随机打乱当前播放队列", "info");
+                }}
+                className="size-8 rounded-lg grid place-items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+              >
+                <Shuffle className="size-3.5" />
+              </button>
+            )}
             {queue.length > 0 && (
               <button
                 type="button"

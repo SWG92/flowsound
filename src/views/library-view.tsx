@@ -6,6 +6,7 @@ import { durationLabel, libraryView, type Order } from "@/lib/library-tracks";
 import { shuffle } from "@/lib/roaming";
 import { coverImage, fallbackCover } from "@/lib/utils";
 import { TrackTable } from "@/components/track-table";
+import { ListeningStatsBanner } from "@/components/listening-stats-banner";
 
 export { DailyView } from "./daily-view";
 export { RoamingView } from "./roaming-view";
@@ -183,6 +184,7 @@ export function HistoryView() {
           )}
         </div>
       </div>
+      <ListeningStatsBanner />
       <TrackTable
         songs={mode === "top" ? ranked : history}
         counts={mode === "top" ? counts : undefined}

@@ -13,7 +13,6 @@ import {
   Clock,
   Flame,
   Trash2,
-  Sparkles,
 } from "lucide-react";
 import { usePlayerStore } from "@/lib/store";
 import { MAX_SEARCH_HISTORY, STORAGE_KEYS } from "@/lib/constants";
@@ -58,8 +57,6 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
   const goForward = usePlayerStore((s) => s.goForward);
   const navigate = usePlayerStore((s) => s.navigate);
   const searchQuery = usePlayerStore((s) => s.searchQuery);
-  const currentSong = usePlayerStore((s) => s.currentSong);
-  const setShowFullPlayer = usePlayerStore((s) => s.setShowFullPlayer);
   const setMiniStore = usePlayerStore((s) => s.setMiniMode);
 
   const [input, setInput] = useState(searchQuery);
@@ -394,19 +391,8 @@ export function TitleBar({ searchInputRef }: TitleBarProps) {
         )}
       </div>
 
-      {/* 右侧快捷沉浸入口 + 原生风格窗口控制区 */}
+      {/* 原生风格窗口控制区 */}
       <div className="flex items-center justify-end gap-1 shrink-0 min-w-[68px]">
-        {currentSong && (
-          <button
-            type="button"
-            title="打开沉浸歌词舞台 (L)"
-            onClick={() => setShowFullPlayer(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] border border-[var(--border-subtle)] hover:border-[var(--accent)]/35 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] transition-all cursor-pointer"
-          >
-            <Sparkles className="size-3.5" />
-            <span className="hidden xl:inline">沉浸歌词</span>
-          </button>
-        )}
         {desktop && (
           <>
             <button

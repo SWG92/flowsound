@@ -341,6 +341,25 @@ async fn music_lyric(
 }
 
 #[tauri::command]
+async fn music_lyric_candidates(
+    state: State<'_, AppState>,
+    keyword: String,
+    duration: Option<i64>,
+) -> Result<Vec<krc::LyricCandidate>, String> {
+    Ok(krc::search_kugou_lyric_candidates(&state.client, &keyword, duration.unwrap_or(0)).await)
+}
+
+#[tauri::command]
+async fn music_lyric_by_candidate(
+    state: State<'_, AppState>,
+    id: String,
+    accesskey: String,
+    adjust: Option<f64>,
+) -> Result<Vec<LyricLine>, String> {
+    Ok(krc::fetch_kugou_lyric_by_candidate(&state.client, &id, &accesskey, adjust.unwrap_or(0.0)).await)
+}
+
+#[tauri::command]
 async fn music_resolve_audio(
     state: State<'_, AppState>,
     song: Song,
@@ -566,6 +585,8 @@ pub fn run() {
             music_playlist_full,
             music_top_playlists,
             music_lyric,
+            music_lyric_candidates,
+            music_lyric_by_candidate,
             music_resolve_audio,
             report_playback_outcome,
             get_source_health,

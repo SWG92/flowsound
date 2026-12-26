@@ -1,12 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ChevronDown,
   Copy,
-  Disc3,
   ListMusic,
   Minus,
-  PictureInPicture2,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -15,18 +12,16 @@ import { songKey } from "@/lib/song-list";
 import { coverImage, fallbackCover } from "@/lib/utils";
 import {
   isTauri,
-  setMiniMode,
-  toggleDesktopLyrics,
   windowClose,
   windowIsMaximized,
   windowMinimize,
   windowStartDragging,
   windowToggleMax,
 } from "@/lib/backend";
-import { FluidWave } from "./fluid-wave";
 import { ImmersiveBg } from "./immersive-bg";
 import { ArtworkStage } from "./player/artwork-stage";
-import { LyricCalibrationControl } from "./player/lyric-calibration-popover";
+import { LyricCalibrationDialog } from "./player/lyric-calibration-popover";
+import { LyricPickerModal } from "./player/lyric-picker-modal";
 import { LyricsStage } from "./player/lyrics-stage";
 
 interface FullPlayerProps {
@@ -54,15 +49,16 @@ export function FullPlayer({
   const showQueue = usePlayerStore((s) => s.showQueue);
   const setLyricTrans = usePlayerStore((s) => s.setLyricTrans);
   const setShowQueue = usePlayerStore((s) => s.setShowQueue);
-  const setMiniStore = usePlayerStore((s) => s.setMiniMode);
 
   const [browsing, setBrowsing] = useState(false);
   const [mobileTab, setMobileTab] = useState<"cover" | "lyrics">("lyrics");
   const [moreMenu, setMoreMenu] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [calibOpen, setCalibOpen] = useState(false);
+  const [lyricPickerOpen, setLyricPickerOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
-  const [headerIdle, setHeaderIdle] = useState(false);
+  const [uiIdle, setUiIdle] = useState(false);
+  const [glowRgb, setGlowRgb] = useState<[number, number, number]>([255, 198, 212]);
   const [maximized, setMaximized] = useState(false);
   const [vinylMode, setVinylMode] = useState(() => {
     try {
@@ -91,12 +87,15 @@ export function FullPlayer({
     setMoreMenu(false);
     setVolumeOpen(false);
     setCalibOpen(false);
+    setLyricPickerOpen(false);
   }, [currentKey]);
 
   useEffect(() => {
     if (!open) {
       setZenMode(false);
       setCalibOpen(false);
+      setLyricPickerOpen(false);
+      setUiIdle(false);
       return;
     }
     const onKey = (e: KeyboardEvent) => {
@@ -104,7 +103,8 @@ export function FullPlayer({
       const inInput =
         el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
       if (e.key === "Escape") {
-        if (calibOpen) setCalibOpen(false);
+        if (lyricPickerOpen) setLyricPickerOpen(false);
+        else if (calibOpen) setCalibOpen(false);
         else if (moreMenu) setMoreMenu(false);
         else if (volumeOpen) setVolumeOpen(false);
         else if (zenMode) setZenMode(false);
@@ -134,33 +134,37 @@ export function FullPlayer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, calibOpen, moreMenu, volumeOpen, zenMode, setOpen, setShowQueue]);
+  }, [open, lyricPickerOpen, calibOpen, moreMenu, volumeOpen, zenMode, setOpen, setShowQueue]);
 
-  // 播放中鼠标静止 3.2s 后顶栏柔和淡隐，移动鼠标或打开弹层立即唤醒
+  // 播放中鼠标静止 2.4s 后自动隐去全部周边控件，仅留封面与发光歌词沉浸悬浮
   useEffect(() => {
-    if (!open || !isPlaying || calibOpen || moreMenu || volumeOpen) {
-      setHeaderIdle(false);
+    if (!open || !isPlaying || lyricPickerOpen || calibOpen || moreMenu || volumeOpen || showQueue) {
+      setUiIdle(false);
       if (idleTimer.current) {
         clearTimeout(idleTimer.current);
         idleTimer.current = null;
       }
       return;
     }
-    const scheduleIdle = () => {
-      setHeaderIdle(false);
+    const wake = () => {
+      setUiIdle(false);
       if (idleTimer.current) clearTimeout(idleTimer.current);
-      idleTimer.current = setTimeout(() => setHeaderIdle(true), 3200);
+      idleTimer.current = setTimeout(() => setUiIdle(true), 2400);
     };
-    scheduleIdle();
-    window.addEventListener("pointermove", scheduleIdle, { passive: true });
+    wake();
+    window.addEventListener("pointermove", wake, { passive: true });
+    window.addEventListener("pointerdown", wake, { passive: true });
+    window.addEventListener("keydown", wake);
     return () => {
-      window.removeEventListener("pointermove", scheduleIdle);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("keydown", wake);
       if (idleTimer.current) {
         clearTimeout(idleTimer.current);
         idleTimer.current = null;
       }
     };
-  }, [open, isPlaying, calibOpen, moreMenu, volumeOpen]);
+  }, [open, isPlaying, lyricPickerOpen, calibOpen, moreMenu, volumeOpen, showQueue]);
 
   useEffect(() => {
     if (!open || !desktop) return;
@@ -195,25 +199,35 @@ export function FullPlayer({
     duration > 0 && metaDurSec > 0 ? Math.abs(duration - metaDurSec) : 0;
 
   return (
-    <div className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[#08090e] text-white select-none">
-      {/* 动态封面取色极光流体底幕 + 柔和散景层 + 电影级阅读对比暗角 */}
-      <ImmersiveBg coverUrl={coverUrl} playing={isPlaying} />
+    <div
+      style={{ "--fs-glow": `${glowRgb[0]}, ${glowRgb[1]}, ${glowRgb[2]}` } as CSSProperties}
+      className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[#05060b] text-white select-none"
+    >
+      {/* 动态封面取色五层极光流体底幕 + 双向散景 + 电影暗角与防断层胶片微颗粒 */}
+      <ImmersiveBg coverUrl={coverUrl} playing={isPlaying} onGlowChange={setGlowRgb} />
       {coverUrl && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden opacity-26 mix-blend-soft-light">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <img
             src={coverUrl}
             onError={fallbackCover}
             alt=""
-            className="fs-mesh-a absolute -inset-[22%] w-[144%] h-[144%] object-cover blur-[92px] saturate-[1.55]"
+            className="fs-mesh-a absolute -inset-[26%] w-[152%] h-[152%] object-cover opacity-22 mix-blend-screen blur-[110px] saturate-[1.85] contrast-[1.12]"
+          />
+          <img
+            src={coverUrl}
+            onError={fallbackCover}
+            alt=""
+            className="fs-mesh-b absolute -inset-[24%] w-[148%] h-[148%] object-cover opacity-14 mix-blend-soft-light blur-[130px] saturate-[1.7]"
           />
         </div>
       )}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_26%_46%,rgba(255,255,255,0.05),rgba(5,6,11,0.34)_64%,rgba(4,5,9,0.66)_100%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_24%_48%,rgba(0,0,0,0.05)_0%,rgba(5,6,12,0.44)_58%,rgba(3,4,8,0.84)_100%)]" />
+      <div aria-hidden="true" className="fs-film-grain pointer-events-none absolute inset-0" />
 
-      {/* 极简沉浸顶栏 */}
+      {/* 无边框极简呼吸顶栏：仅保留「收起」与「纯净模式 / 队列」，静止时 100% 隐去 */}
       <header
-        className={`relative z-20 h-14 shrink-0 flex items-center justify-between px-6 transition-opacity duration-500 hover:opacity-100 ${
-          inZen && !calibOpen ? "opacity-0 hover:opacity-100" : headerIdle ? "opacity-28" : "opacity-100"
+        className={`relative z-20 h-13 shrink-0 flex items-center justify-between px-6 transition-opacity duration-500 hover:opacity-100 ${
+          uiIdle || inZen ? "opacity-0" : "opacity-100"
         }`}
         onMouseDown={(e) => {
           if (!desktop) return;
@@ -226,7 +240,8 @@ export function FullPlayer({
       >
         <button
           type="button"
-          title="收起全屏"
+          title="收起全屏 (Esc)"
+          aria-label="收起全屏"
           onClick={() => {
             setShowQueue(false);
             setMoreMenu(false);
@@ -234,135 +249,67 @@ export function FullPlayer({
             setCalibOpen(false);
             setOpen(false);
           }}
-          className="size-8.5 rounded-full grid place-items-center text-white/68 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
+          className="size-8.5 rounded-full grid place-items-center text-white/52 hover:text-white hover:bg-white/10 active:scale-95 transition-all duration-200 cursor-pointer"
         >
           <ChevronDown className="size-5" />
         </button>
 
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex lg:hidden items-center bg-white/10 rounded-full p-0.5 text-xs backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setMobileTab("cover")}
-              className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
-                mobileTab === "cover" ? "bg-white/25 text-white font-medium" : "text-white/60"
-              }`}
-            >
-              封面
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileTab("lyrics")}
-              className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
-                mobileTab === "lyrics" ? "bg-white/25 text-white font-medium" : "text-white/60"
-              }`}
-            >
-              歌词
-            </button>
-          </div>
-          <span className="hidden lg:inline-block text-[11px] font-medium tracking-[0.16em] uppercase text-white/42 truncate max-w-sm">
-            {currentSong.album?.name || "IMMERSIVE STAGE"}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 relative shrink-0">
-          {hasLyrics && (
-            <LyricCalibrationControl
-              open={calibOpen}
-              onToggle={() => {
-                setMoreMenu(false);
-                setVolumeOpen(false);
-                setCalibOpen((v) => !v);
-              }}
-              onClose={() => setCalibOpen(false)}
-              hasWordByWord={hasWordByWord}
-              durationDiffSec={durationDiffSec}
-            />
-          )}
-          {!inZen && (
-            <button
-              type="button"
-              onClick={toggleVinyl}
-              title={vinylMode ? "切换经典封面 (V)" : "切换黑胶唱片模式 (V)"}
-              aria-label={vinylMode ? "切换经典封面" : "切换黑胶唱片模式"}
-              aria-pressed={vinylMode}
-              className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all duration-200 active:scale-95 ${
-                vinylMode ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/62 hover:text-white hover:bg-white/12"
-              }`}
-            >
-              <Disc3
-                className={`size-4 ${vinylMode && isPlaying ? "animate-spin" : ""}`}
-                style={{ animationDuration: "6s" }}
-              />
-            </button>
-          )}
-          {hasLyrics && (
-            <button
-              type="button"
-              onClick={() => setZenMode((v) => !v)}
-              title={inZen ? "退出纯净模式 (Z)" : "纯净歌词模式 (Z)"}
-              aria-label={inZen ? "退出纯净模式" : "纯净歌词模式"}
-              aria-pressed={inZen}
-              className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all duration-200 active:scale-95 ${
-                inZen ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/62 hover:text-white hover:bg-white/12"
-              }`}
-            >
-              <Sparkles className="size-4" />
-            </button>
-          )}
-          {hasLyrics && hasTrans && (
-            <button
-              type="button"
-              onClick={() => setLyricTrans(!lyricTrans)}
-              title={lyricTrans ? "隐藏译文" : "显示译文"}
-              className={`size-8.5 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-all duration-200 active:scale-95 ${
-                lyricTrans ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/62 hover:text-white hover:bg-white/12"
-              }`}
-            >
-              译
-            </button>
-          )}
+        {/* 仅窄屏显示封面/歌词切换，桌面端彻底留白无冗余标题 */}
+        <div className="flex lg:hidden items-center bg-white/10 rounded-full p-0.5 text-xs backdrop-blur-md">
           <button
             type="button"
-            title={floatingLyricsOn ? "隐藏悬浮歌词窗" : "开启悬浮歌词窗"}
-            aria-pressed={floatingLyricsOn}
-            onClick={() => {
-              if (onToggleFloatingLyrics) onToggleFloatingLyrics();
-              else if (desktop) void toggleDesktopLyrics();
-            }}
-            className={`size-8.5 rounded-full grid place-items-center text-xs font-medium cursor-pointer transition-all duration-200 active:scale-95 ${
-              floatingLyricsOn ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/62 hover:text-white hover:bg-white/12"
+            onClick={() => setMobileTab("cover")}
+            className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
+              mobileTab === "cover" ? "bg-white/25 text-white font-medium" : "text-white/60"
             }`}
           >
-            词
+            封面
           </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab("lyrics")}
+            className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
+              mobileTab === "lyrics" ? "bg-white/25 text-white font-medium" : "text-white/60"
+            }`}
+          >
+            歌词
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 relative shrink-0">
+          {inZen && (
+            <button
+              type="button"
+              onClick={() => setZenMode(false)}
+              title="退出纯净模式 (Z / Esc)"
+              aria-label="退出纯净模式"
+              aria-pressed={true}
+              className="h-8.5 px-3 rounded-full bg-white/16 text-white text-xs font-medium hover:bg-white/24 cursor-pointer transition-all duration-200 active:scale-95"
+            >
+              退出纯净模式
+            </button>
+          )}
           <button
             type="button"
             aria-label="播放队列"
             title="播放队列"
             onClick={() => setShowQueue(!showQueue)}
             className={`size-8.5 rounded-full grid place-items-center cursor-pointer transition-all duration-200 active:scale-95 ${
-              showQueue ? "bg-white/18 text-white ring-1 ring-white/14" : "text-white/62 hover:text-white hover:bg-white/12"
+              showQueue
+                ? "bg-white/16 text-white"
+                : "text-white/48 hover:text-white hover:bg-white/10"
             }`}
           >
             <ListMusic className="size-4" />
           </button>
 
           {desktop && (
-            <div className="flex items-center gap-1 ml-1.5 pl-2 border-l border-white/12">
-              <button
-                type="button"
-                title="迷你播放器"
-                onClick={() => void setMiniMode(true).then(setMiniStore)}
-                className="size-8.5 rounded-full grid place-items-center text-white/62 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
-              >
-                <PictureInPicture2 className="size-3.5" />
-              </button>
+            <div className="flex items-center gap-0.5 ml-2">
               <button
                 type="button"
                 title="最小化"
                 onClick={() => void windowMinimize()}
-                className="size-8.5 rounded-full grid place-items-center text-white/62 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
+                className="size-8 rounded-full grid place-items-center text-white/38 hover:text-white hover:bg-white/10 active:scale-95 transition-all duration-200 cursor-pointer"
               >
                 <Minus className="size-3.5" />
               </button>
@@ -370,7 +317,7 @@ export function FullPlayer({
                 type="button"
                 title={maximized ? "还原" : "最大化"}
                 onClick={() => void windowToggleMax().then(setMaximized)}
-                className="size-8.5 rounded-full grid place-items-center text-white/62 hover:text-white hover:bg-white/12 active:scale-95 transition-all duration-200 cursor-pointer"
+                className="size-8 rounded-full grid place-items-center text-white/38 hover:text-white hover:bg-white/10 active:scale-95 transition-all duration-200 cursor-pointer"
               >
                 {maximized ? <Copy className="size-3" /> : <Square className="size-3" />}
               </button>
@@ -378,9 +325,9 @@ export function FullPlayer({
                 type="button"
                 title="关闭"
                 onClick={() => void windowClose()}
-                className="size-8.5 rounded-full grid place-items-center text-white/62 hover:text-white hover:bg-rose-500/90 active:scale-95 transition-all duration-200 cursor-pointer"
+                className="size-8 rounded-full grid place-items-center text-white/38 hover:text-white hover:bg-rose-500/85 active:scale-95 transition-all duration-200 cursor-pointer"
               >
-                <X className="size-4" />
+                <X className="size-3.5" />
               </button>
             </div>
           )}
@@ -388,12 +335,12 @@ export function FullPlayer({
       </header>
 
       {/* 双栏对称空间主舞台 */}
-      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-6 lg:px-14 pb-6 overflow-hidden">
+      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-6 lg:px-16 pb-6 overflow-hidden">
         <div
           className={`w-full h-full grid items-center min-w-0 ${
             inZen
-              ? "max-w-[860px] grid-cols-1"
-              : "max-w-[1160px] grid-cols-1 lg:grid-cols-[minmax(300px,364px)_minmax(400px,1fr)] gap-10 xl:gap-20"
+              ? "max-w-[880px] grid-cols-1"
+              : "max-w-[1260px] grid-cols-1 lg:grid-cols-[minmax(300px,372px)_minmax(440px,1fr)] xl:grid-cols-[minmax(340px,404px)_minmax(500px,1fr)] gap-12 xl:gap-24"
           }`}
         >
           {!inZen && (
@@ -402,14 +349,24 @@ export function FullPlayer({
               coverUrl={coverUrl}
               vinylMode={vinylMode}
               onToggleVinyl={toggleVinyl}
+              hasLyrics={hasLyrics}
+              hasTrans={hasTrans}
+              lyricTrans={lyricTrans}
+              onToggleTrans={() => setLyricTrans(!lyricTrans)}
               hasWordByWord={hasWordByWord}
+              durationDiffSec={durationDiffSec}
+              uiIdle={uiIdle}
               hiddenOnMobile={mobileTab === "lyrics"}
               moreMenu={moreMenu}
               setMoreMenu={setMoreMenu}
               volumeOpen={volumeOpen}
               setVolumeOpen={setVolumeOpen}
+              onOpenCalibration={() => setCalibOpen(true)}
+              onOpenLyricPicker={() => setLyricPickerOpen(true)}
               onOpenEQ={onOpenEQ}
               onOpenComments={onOpenComments}
+              floatingLyricsOn={floatingLyricsOn}
+              onToggleFloatingLyrics={onToggleFloatingLyrics}
             />
           )}
 
@@ -420,6 +377,7 @@ export function FullPlayer({
             lyricIdx={lyricIdx}
             lyricTrans={lyricTrans}
             inZen={inZen}
+            uiIdle={uiIdle}
             hiddenOnMobile={!inZen && mobileTab === "cover"}
             browsing={browsing}
             setBrowsing={setBrowsing}
@@ -427,17 +385,31 @@ export function FullPlayer({
         </div>
       </div>
 
-      {/* 纯净禅意模式底部柔和声波与曲名微印 */}
+      {/* 纯净模式仅在唤醒鼠标时浮现一行极淡曲名微印，静止时全画面零干扰 */}
       {inZen && (
-        <div className="relative z-10 pb-5 px-8 flex flex-col items-center gap-1.5">
-          <div className="w-full max-w-md opacity-75">
-            <FluidWave playing={isPlaying} height={24} />
-          </div>
-          <p className="text-[11px] tracking-wide text-white/48">
-            {currentSong.name} · {currentSong.artists?.map((a) => a.name).join(" / ")} · 按 Z 或 Esc 退出纯净模式
+        <div
+          className={`pointer-events-none relative z-10 pb-5 px-8 text-center transition-opacity duration-500 ${
+            uiIdle ? "opacity-0" : "opacity-100"
+          }`}
+        >
+          <p className="text-[11.5px] tracking-wider text-white/36">
+            {currentSong.name} · {currentSong.artists?.map((a) => a.name).join(" / ")}
           </p>
         </div>
       )}
+
+      <LyricCalibrationDialog
+        open={calibOpen}
+        onClose={() => setCalibOpen(false)}
+        hasWordByWord={hasWordByWord}
+        durationDiffSec={durationDiffSec}
+      />
+      <LyricPickerModal
+        open={lyricPickerOpen}
+        song={currentSong}
+        actualDurationSec={duration}
+        onClose={() => setLyricPickerOpen(false)}
+      />
     </div>
   );
 }

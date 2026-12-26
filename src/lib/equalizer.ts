@@ -12,6 +12,8 @@ interface EQGraph {
   element: HTMLAudioElement;
   source: MediaElementAudioSourceNode;
   filters: BiquadFilterNode[];
+  compressor: DynamicsCompressorNode;
+  makeupGain: GainNode;
   analyser: AnalyserNode;
 }
 
@@ -41,30 +43,28 @@ export function getAnalyser(): AnalyserNode | null {
   return activeGraph?.analyser ?? null;
 }
 
-function routeThroughEQ(graph: EQGraph) {
+function routeGraph(graph: EQGraph, eqEnabled: boolean, loudnessNorm: boolean) {
   if (!audioContext) return;
   try {
     graph.source.disconnect();
     for (const f of graph.filters) f.disconnect();
+    graph.compressor.disconnect();
+    graph.makeupGain.disconnect();
     graph.analyser.disconnect();
 
     let prev: AudioNode = graph.source;
-    for (const filter of graph.filters) {
-      prev.connect(filter);
-      prev = filter;
+    if (eqEnabled) {
+      for (const filter of graph.filters) {
+        prev.connect(filter);
+        prev = filter;
+      }
+    }
+    if (loudnessNorm) {
+      prev.connect(graph.compressor);
+      graph.compressor.connect(graph.makeupGain);
+      prev = graph.makeupGain;
     }
     prev.connect(graph.analyser);
-    graph.analyser.connect(audioContext.destination);
-  } catch { /* ignore */ }
-}
-
-function routeDirect(graph: EQGraph) {
-  if (!audioContext) return;
-  try {
-    graph.source.disconnect();
-    for (const f of graph.filters) f.disconnect();
-    graph.analyser.disconnect();
-    graph.source.connect(graph.analyser);
     graph.analyser.connect(audioContext.destination);
   } catch { /* ignore */ }
 }
@@ -82,11 +82,20 @@ function createGraph(element: HTMLAudioElement, bands: EQBand[]): EQGraph | null
       filter.gain.value = band.gain;
       return filter;
     });
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.006;
+    compressor.release.value = 0.22;
+    const makeupGain = ctx.createGain();
+    makeupGain.gain.value = 1.18;
+
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 64;
     analyser.smoothingTimeConstant = 0.8;
 
-    const graph: EQGraph = { element, source, filters, analyser };
+    const graph: EQGraph = { element, source, filters, compressor, makeupGain, analyser };
     graphs.set(element, graph);
     return graph;
   } catch {
@@ -94,7 +103,12 @@ function createGraph(element: HTMLAudioElement, bands: EQBand[]): EQGraph | null
   }
 }
 
-export function setupEQForElement(element: HTMLAudioElement, bands: EQBand[], enabled: boolean): boolean {
+export function setupEQForElement(
+  element: HTMLAudioElement,
+  bands: EQBand[],
+  enabled: boolean,
+  loudnessNorm = false
+): boolean {
   if (element.crossOrigin !== "anonymous") return false;
   const effective = enabled ? bands : bands.map((b) => ({ ...b, gain: 0 }));
   let graph = graphs.get(element) ?? null;
@@ -106,8 +120,7 @@ export function setupEQForElement(element: HTMLAudioElement, bands: EQBand[], en
   if (!graph) return false;
 
   activeGraph = graph;
-  if (enabled) routeThroughEQ(graph);
-  else routeDirect(graph);
+  routeGraph(graph, enabled, loudnessNorm);
   return true;
 }
 
@@ -117,10 +130,13 @@ export function clearActiveEQFor(element: HTMLAudioElement | null) {
   }
 }
 
-export function setEQBypass(bypass: boolean) {
+export function updateAudioDSP(eqEnabled: boolean, loudnessNorm: boolean) {
   if (!activeGraph) return;
-  if (bypass) routeDirect(activeGraph);
-  else routeThroughEQ(activeGraph);
+  routeGraph(activeGraph, eqEnabled, loudnessNorm);
+}
+
+export function setEQBypass(bypass: boolean) {
+  updateAudioDSP(!bypass, false);
 }
 
 export function applyBands(bands: EQBand[], graph?: EQGraph | null) {

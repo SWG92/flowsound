@@ -87,6 +87,16 @@ function loadEnabled(): boolean {
   return false;
 }
 
+function loadLoudnessNorm(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem("flowsound_loudness_norm") === "1";
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 function saveBands(bands: EQBand[], preset: EQPresetName) {
   try {
     localStorage.setItem(STORAGE_KEYS.eqSettings, JSON.stringify(bands));
@@ -96,9 +106,11 @@ function saveBands(bands: EQBand[], preset: EQPresetName) {
 
 interface EQStore {
   enabled: boolean;
+  loudnessNorm: boolean;
   bands: EQBand[];
   preset: EQPresetName;
   toggleEQ: () => void;
+  toggleLoudnessNorm: () => void;
   setBand: (index: number, gain: number) => void;
   setPreset: (preset: EQPresetName) => void;
   resetBands: () => void;
@@ -106,6 +118,7 @@ interface EQStore {
 
 export const useEQStore = create<EQStore>((set, get) => ({
   enabled: loadEnabled(),
+  loudnessNorm: loadLoudnessNorm(),
   bands: loadBands(),
   preset: loadPreset(),
 
@@ -116,6 +129,15 @@ export const useEQStore = create<EQStore>((set, get) => ({
         localStorage.setItem("flowsound_eq_enabled", enabled ? "1" : "0");
       } catch { /* ignore */ }
       return { enabled };
+    }),
+
+  toggleLoudnessNorm: () =>
+    set((s) => {
+      const loudnessNorm = !s.loudnessNorm;
+      try {
+        localStorage.setItem("flowsound_loudness_norm", loudnessNorm ? "1" : "0");
+      } catch { /* ignore */ }
+      return { loudnessNorm };
     }),
 
   setBand: (index: number, gain: number) => {

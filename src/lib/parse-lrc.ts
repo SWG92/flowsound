@@ -15,9 +15,14 @@ const META_PATTERNS = [
 const CREDIT_ROLE_RE =
   /^(作词|作詞|作曲|填词|填詞|编曲|編曲|制作人?|製作人?|监制|監製|混音师?|混音室|母带师?|母帶|母带工程师|录音师?|錄音|录音棚|录音室|音编|修音|音编修音|和声|和聲|和声编写|和声设计|和音|配唱|配唱制作人|人声|人聲|人声编辑|吉他|贝斯|貝斯|鼓|键盘|鍵盤|钢琴|鋼琴|弦乐|弦樂|管弦|指挥|指揮|萨克斯|小提琴|大提琴|出品人?|联合出品|音乐总监|艺人经纪|策划|宣发|發行|发行|统筹|統籌|封面|封面设计|文案|企划|企劃|经纪公司|經紀公司|版权|版權|词|曲|唱|OP|SP|原唱|翻唱|演唱|原曲|改编|改編|Lyrics|Composed|Written|Produced|Arranged|Mixed|Mastered|Programmed|Drums|Bass|Guitar|Piano|Strings|Backing|Vocal|Recording)/i;
 
+/** 将康熙部首码位（U+2F00..U+2FD5，常见于酷狗 KRC 歌词）归一化为标准 CJK 汉字，保留中文全角标点 */
+export function normalizeKangxiRadicals(text: string): string {
+  return text.replace(/[\u2F00-\u2FD5]/g, (ch) => ch.normalize("NFKC"));
+}
+
 /** 是否为推广/版权/credits 元信息行 */
 export function isMetaLyricLine(text: string): boolean {
-  const t = text.trim();
+  const t = normalizeKangxiRadicals(text).trim();
   if (!t || t === "//") return true;
   if (META_PATTERNS.some((p) => p.test(t))) return true;
   if (/^(Lyrics|Composed|Written|Produced|Arranged|Mixed|Mastered|Programmed)\s+by\b/i.test(t)) return true;
@@ -89,7 +94,9 @@ export function parseLRC(lrc: string, tlyric?: string): LyricLine[] {
     const stamps = [...line.matchAll(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g)];
     if (stamps.length === 0) continue;
     const curIdx = timedLineIndex++;
-    const raw = line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "").trim();
+    const raw = normalizeKangxiRadicals(
+      line.replace(/\[(\d{2}):(\d{2})\.(\d{2,3})\]/g, "")
+    ).trim();
     const parts = [...raw.matchAll(/<(\d{2}):(\d{2})\.(\d{2,3})>([^<]*)/g)];
     const text = raw.replace(/<\d{2}:\d{2}\.\d{2,3}>/g, "").trim();
     const timed = parts.map(([, min, sec, sub, word]) => ({
@@ -157,7 +164,7 @@ export function parseYRC(yrc: string, tlyric?: string): LyricLine[] {
     for (const m of body.matchAll(/\((\d+),(\d+),\d+\)([^(]+)/g)) {
       const sMs = Number(m[1]);
       const dMs = Number(m[2]);
-      const seg = m[3];
+      const seg = normalizeKangxiRadicals(m[3]);
       if (!seg) continue;
       const absMs = sMs + 5 >= lineStartMs ? sMs : lineStartMs + sMs;
       syllables.push({
@@ -233,7 +240,7 @@ export function parseKRC(krc: string, fallbackTlyric?: string): LyricLine[] {
     for (const m of body.matchAll(/<(\d+),(\d+),\d+>([^<]*)/g)) {
       const relMs = Number(m[1]);
       const durMs = Number(m[2]);
-      const seg = m[3];
+      const seg = normalizeKangxiRadicals(m[3]);
       if (!seg) continue;
       const absMs = Math.max(0, rawStartMs + relMs - offsetMs);
       syllables.push({

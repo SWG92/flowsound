@@ -789,3 +789,76 @@ test("单曲记忆歌词时间偏移校准：按 songKey 独立持久化、立�
   assert.equal(state().lyricOffset, 0);
   assert.equal(state().lyricOffsets["netease:951"], undefined);
 });
+
+test("parseKRC 归一化康熙部首字形并彻底过滤含康熙部首的制作人行", async () => {
+  const { parseKRC } = await import("@/lib/parse-lrc");
+  const krc = [
+    "[offset:0]",
+    "[3929,1403]<0,281,0>混<281,280,0>\u2FB3<561,281,0>：<842,280,0>T<1123,280,0>C",
+    "[6736,3434]<0,10,0>封<10,10,0>\u2FAF<20,10,0>：<30,10,0>Ms.CANG",
+    "[10180,2500]<0,350,0>你<350,400,0>总<750,280,0>问<1030,400,0>在<1430,350,0>\u2F00<1780,720,0>起",
+  ].join("\n");
+
+  const lines = parseKRC(krc);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, "你总问在一起");
+  assert.equal(lines[0].syllables?.map((s) => s.text).join(""), "你总问在一起");
+});
+
+test("setDuration 检测到真实解码时长偏离 >= 2s 时自动按真实时长重拉歌词对齐", async () => {
+  const lyricDurations = [];
+  const track = { ...song(961), duration: 148000 };
+  respond = ({ fn, id, duration }) => {
+    if (fn === "song/url") return { data: [{ url: `https://example.test/${id}.mp3` }] };
+    if (fn === "lyric") {
+      const dur = Number(duration || 0);
+      lyricDurations.push(dur);
+      if (dur >= 155000) {
+        return [{ time: 11.2, text: "重对齐后的歌词" }];
+      }
+      return [{ time: 10.7, text: "初始歌词" }];
+    }
+    return [];
+  };
+
+  await state().playSong(track, [track]);
+  await setImmediate();
+  assert.deepEqual(lyricDurations, [148000]);
+  assert.equal(state().lyrics[0]?.text, "初始歌词");
+
+  // 偏差 0.5s < 2s：不触发多余请求
+  state().setDuration(148.5);
+  await setImmediate();
+  assert.deepEqual(lyricDurations, [148000]);
+
+  // 偏差 8s >= 2s：自动按真实时长重拉一次并替换歌词
+  state().setDuration(156.0);
+  await setImmediate();
+  await setImmediate();
+  assert.deepEqual(lyricDurations, [148000, 156000]);
+  assert.equal(state().lyrics[0]?.text, "重对齐后的歌词");
+
+  // 同秒级抖动去重：不再重复发起请求
+  state().setDuration(156.2);
+  await setImmediate();
+  assert.deepEqual(lyricDurations, [148000, 156000]);
+});
+
+test("shuffleQueue 将当前曲目固定首位、保留完整队列集合且置 queueIndex 为 0", async () => {
+  const list = [song(971), song(972), song(973), song(974), song(975)];
+  usePlayerStore.setState({
+    currentSong: list[2],
+    queue: list,
+    queueIndex: 2,
+  });
+
+  state().shuffleQueue();
+  const after = state();
+  assert.equal(after.queueIndex, 0);
+  assert.equal(after.queue[0].id, 973);
+  assert.equal(after.queue.length, 5);
+  assert.deepEqual(
+    after.queue.map((s) => s.id).sort((a, b) => a - b),
+    [971, 972, 973, 974, 975]
+  );
+});

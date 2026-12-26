@@ -5,7 +5,7 @@ import { reportPlaybackOutcome, resolveSongAudio } from "./backend";
 import { usePlayerStore } from "./store";
 import { useToastStore } from "./toast-store";
 import { useEQStore } from "./eq-store";
-import { setupEQForElement, clearActiveEQFor, setEQBypass, applyBands, getAnalyser } from "./equalizer";
+import { setupEQForElement, clearActiveEQFor, updateAudioDSP, applyBands, getAnalyser } from "./equalizer";
 import { effectiveCrossfadeSec, equalPowerGain, softRampGain } from "./audio-transitions";
 
 type SongStartCallback = (el: HTMLAudioElement) => void;
@@ -295,7 +295,13 @@ class AudioPlayer {
       if (!resolved?.url || token !== this.playToken || this.candidate !== track || !this.isPlaying()) return;
       const el = new Audio();
       el.preload = "auto";
-      if (resolved.url.startsWith("http://127.0.0.1:") || resolved.url.startsWith("/") || useEQStore.getState().enabled) {
+      const eqState = useEQStore.getState();
+      if (
+        resolved.url.startsWith("http://127.0.0.1:") ||
+        resolved.url.startsWith("/") ||
+        eqState.enabled ||
+        eqState.loudnessNorm
+      ) {
         el.crossOrigin = "anonymous";
       }
       el.volume = 0;
@@ -394,8 +400,9 @@ class AudioPlayer {
         : { durationMs: 120, curve: "soft" };
 
     const isLocalProxy = url.startsWith("http://127.0.0.1:") || url.startsWith("/");
-    const eqEnabled = useEQStore.getState().enabled;
-    const useCors = isLocalProxy || eqEnabled;
+    const eqState = useEQStore.getState();
+    const dspOn = eqState.enabled || eqState.loudnessNorm;
+    const useCors = isLocalProxy || dspOn;
 
     const isCurrent = () => this.playToken === playToken;
     let handledLoad = false;
@@ -465,7 +472,8 @@ class AudioPlayer {
       this.notifyPlayState(true);
       this.notifySongStart();
       this.schedulePrebufferNext();
-      if (useCors && useEQStore.getState().enabled) {
+      const curEq = useEQStore.getState();
+      if (useCors && (curEq.enabled || curEq.loudnessNorm)) {
         this.setupEQ();
       }
     };
@@ -556,8 +564,8 @@ class AudioPlayer {
     if (!this.active || !this.loaded) return null;
     // 仅对本机 Rust StreamProxy（自带完整 CORS 头）自动挂载旁路分析节点，避免跨域静音风险
     if (this.lastUrl.startsWith("http://127.0.0.1:") && this.active.el.crossOrigin === "anonymous") {
-      const { enabled, bands } = useEQStore.getState();
-      if (setupEQForElement(this.active.el, bands, enabled)) {
+      const { enabled, loudnessNorm, bands } = useEQStore.getState();
+      if (setupEQForElement(this.active.el, bands, enabled, loudnessNorm)) {
         return getAnalyser();
       }
     }
@@ -566,9 +574,9 @@ class AudioPlayer {
 
   private setupEQ(): boolean {
     if (!this.active) return false;
-    const { enabled, bands } = useEQStore.getState();
-    const ok = setupEQForElement(this.active.el, bands, enabled);
-    if (ok && enabled) this.startEQWatchdog();
+    const { enabled, loudnessNorm, bands } = useEQStore.getState();
+    const ok = setupEQForElement(this.active.el, bands, enabled, loudnessNorm);
+    if (ok && (enabled || loudnessNorm)) this.startEQWatchdog();
     return ok;
   }
 
@@ -597,8 +605,11 @@ class AudioPlayer {
       this.eqSilentCount++;
       if (this.eqSilentCount >= 4) {
         this.stopEQWatchdog();
-        useEQStore.setState({ enabled: false });
-        try { localStorage.setItem("flowsound_eq_enabled", "0"); } catch { /* ignore */ }
+        useEQStore.setState({ enabled: false, loudnessNorm: false });
+        try {
+          localStorage.setItem("flowsound_eq_enabled", "0");
+          localStorage.setItem("flowsound_loudness_norm", "0");
+        } catch { /* ignore */ }
         this.restartCurrent();
       }
     }, 500);
@@ -883,11 +894,11 @@ class AudioPlayer {
 export const audioPlayer = AudioPlayer.getInstance();
 
 useEQStore.subscribe((state, prev) => {
-  if (state.enabled !== prev.enabled) {
-    if (state.enabled) {
+  if (state.enabled !== prev.enabled || state.loudnessNorm !== prev.loudnessNorm) {
+    if (state.enabled || state.loudnessNorm) {
       void audioPlayer.enableEQNow();
     } else {
-      setEQBypass(true);
+      updateAudioDSP(false, false);
       audioPlayer.stopEQWatchdog();
     }
   } else if (state.bands !== prev.bands) {
